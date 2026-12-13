@@ -41,6 +41,14 @@ mkdir -p data/golden
 python -c "import ref; [ref.build(True, c, bool(v)).to_pickle(f'data/golden/ref_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
 ```
 
+## Honest numbers
+
+`python honest.py` (add `--markdown` for a document) restates the baseline for a taxable margin account in USD. It changes no rule: every row is a variant measured against the baseline.
+It covers execution delay, trading cost, margin rate, cash yield, a position left to drift, 15% dividend withholding, data handling, tail scenarios, two combined cases and the paper record.
+`python vintage.py` rebuilds the finance flag from the NFCI as it was published each week and prints the revisions and their effect.
+It needs `data/vintage/NFCI.csv`: `python fetch_data.py --tickers --fred --vintage` (about 60 MB, 3 to 4 minutes). Without it, `honest.py` leaves the point-in-time rows out and says so.
+Not modelled: capital-gains tax, CAD/USD, a 2x daily ETF.
+
 ## Files
 
 | File | What it does |

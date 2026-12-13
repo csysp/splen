@@ -3,7 +3,7 @@
 **Updated:** 13 December 2026
 **Branch:** `claude/fervent-wright-ohfkgj`
 **Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (treated as frozen version 1.0)
-**Current phase:** Phases 1 to 3 largely built on the defaults; Phase 4 next. Open questions carded in `OPEN-QUESTIONS.md`.
+**Current phase:** Phases 1 to 4 built on the defaults; Phase 5 (robustness) next. Open questions carded in `OPEN-QUESTIONS.md`.
 
 ## Done so far
 
@@ -29,6 +29,20 @@
 - CI has not run yet on GitHub; it runs on the next push if Actions is enabled for the repo.
 - Legacy sector-rotation files are still in the top folder (FND-06 not done).
 - `data/events.json` is still missing, so `run_all.py` cannot run on real data (FND-03).
+
+## Phase 4: honest numbers (13 December 2026, margin account)
+
+Full tables: `phases/04-RESULTS.md`. Code: `honest.py`, `vintage.py`, `fetch_data.py --vintage`. 399 tests pass. Two independent checkers recomputed the numbers with their own scripts; 36 of 43 checks confirmed outright, the rest are caveats recorded in the results file.
+
+| Case | Return/yr | Sharpe excess | Worst drawdown |
+| --- | --- | --- | --- |
+| Baseline | 15.83% | 0.84 | −20.68% |
+| Realistic margin account | 14.25% | 0.78 | −20.65% |
+| Realistic + point-in-time NFCI | 13.66% | 0.74 | −23.33% |
+| Pessimistic + point-in-time NFCI | 12.54% | 0.67 | −26.10% |
+| SPY with the same dividend tax | 10.01% | 0.50 | −55.39% |
+
+New cards from this phase: Q-25 (adopt point-in-time NFCI?) and Q-26 (SPY dividend data).
 
 ## Results (2005 to 11 Dec 2026, revised FRED data)
 
@@ -68,6 +82,5 @@ Planning phase: no building beyond what the owner asks for explicitly.
 
 ## Blockers
 
-- Answers to Q-01 to Q-07 and Q-24 in `OPEN-QUESTIONS.md`.
-- ALFRED vintages (HON-01) need a FRED API key.
+- Answers to Q-01 to Q-07 and Q-24 to Q-26 in `OPEN-QUESTIONS.md`.
 - Cboe put/call history is not yet in this session's `data/` (run `python fetch_data.py --cboe --cftc`).

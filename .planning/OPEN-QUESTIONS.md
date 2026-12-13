@@ -22,12 +22,16 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 - **Spec:** D13 and section 4.8 trade at the close after every signal (about 25 changes a year, 19 in the six-month paper run). D15 and section 7 run the tracker once a week, on Saturday.
 - **Owner said (13 Dec):** the signal is acted on daily and the weekly report is a recap.
 - **Gap:** nothing in the repo or the spec runs daily. A Saturday-only check acts up to four sessions late on most changes, and at 200% that delay is the largest unmodelled risk.
+- **Measured 13 Dec 2026:** acting one session late gives 16.11%/yr with a −22.70% drawdown; acting only on the week's last session gives 17.06% and −24.35%; five sessions late 15.67% and −24.95%. Delay deepens drawdowns by 2 to 4 points; it does not reduce the long-run return in this sample.
 - **Default:** plan assumes a daily run will be built (Phase 6). Until then the results describe a process that is not being operated.
 
 ### Q-04 Account, instrument and currency
 - **Spec:** section 2 allows a 2× daily ETF (SSO or HSU) in an RRSP or TFSA, or margin in a taxable account, and lists Canadian-listed funds. The owner said "margin" on 13 December.
 - **Gap:** every figure is a USD margin model at fed funds + 1.5%. Not modelled: a daily-reset 2× ETF (fees, path dependence), how 50% and 100% are held alongside it, CAD/USD moves in unhedged funds, CAD cash rates, dividend withholding. The paper account's currency is not stated.
 - **Measured:** margin at fed funds + 3% gives 15.31%/yr. With the margin loan left to drift between trades, leverage peaked at 2.16× (a margin call needs 4×).
+- **Owner said (13 Dec, later):** margin account for now.
+- **Measured:** a realistic margin account earns 14.25%/yr (cost 5 bp, margin at fed funds + 2.5%, 15% dividend withholding, cash at fed funds − 0.15%, drifting margin). Each extra basis point of trading cost takes about 0.22 points a year.
+- **Still open:** the broker's actual margin rate and commissions, CAD or USD, and capital-gains tax.
 - **Default:** USD margin model only.
 
 ### Q-05 Where does the track record start?
@@ -62,6 +66,17 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 - **Default:** QE means `WSHOSHO` as in D8, all security types summed, measured when settled. No change to code.
 - **To settle it:** the owner states which of the grey areas matter. Any alternative definition (Treasuries only, announcement dates, excluding bill purchases) is a new rule and goes through a full-history test in Phase 5 (ROB-11).
 
+### Q-25 Should point-in-time NFCI become the rule's input?
+- **Finding:** today's NFCI history is smoother than what was published each week. Built only from what was known at the time, the finance flag differs on 418 sessions since May 2011; the strategy earns 0.8 points a year less and its 2022 drawdown is −22.9%, not −18.2%. The paper replay moves the other way: $100,662, not $94,999.
+- **Why it matters live:** the tracker downloads today's revised history each run, so a past flag can change between runs. A point-in-time input would stop that.
+- **Default:** baseline and tracker stay on revised NFCI so spec section 6 reproduces. Results are reported both ways (`.planning/phases/04-RESULTS.md`).
+- **Recommendation:** adopt point-in-time NFCI for backtest and tracker, and restate section 6.
+
+### Q-26 SPY dividend data
+- **Finding:** the Twelve Data price file shows no SPY dividend on 16 December 2005 or in September 2012. The spec's own build used Alpha Vantage dividends.
+- **Effect:** small on results; it slightly understates SPY and the strategy in those two years.
+- **Default:** keep the Twelve Data series. Cross-check against a second dividend source before Phase 5.
+
 ## B. Wording gaps: small effect, default chosen
 
 | ID | Grey area | Spec | Code | Measured effect | Default |
@@ -75,7 +90,7 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 | Q-14 | Zero-flag day during an override with the exit on | Floor is 100% | Floor is 100% | Identical in history | As coded |
 | Q-15 | Top-risk "narrow" signal | RSP/SPY total-return ratio | **Fixed:** the tracker uses adjusted closes when the price files have them and reports which basis it used | Context only | Done |
 | Q-16 | 130% rows of the results table | 13.3%/yr and −20.6% with the exit | 13.35%/yr and −20.32% | Within data-vendor noise | Note only |
-| Q-17 | "First-release macro data where available" | Section 6 header | The six flags use no first-release data; NFCI is revised | Unknown until vintages are run | Treat the claim as untrue for the final strategy |
+| Q-17 | "First-release macro data where available" | Section 6 header | The six flags used no first-release data; NFCI was revised | **Measured 13 Dec 2026:** from the first vintage (May 2011) point-in-time NFCI gives 15.11%/yr and −22.87% against 15.92% and −18.16% | Baseline stays on revised NFCI so the spec reproduces; point-in-time is reported beside it. Owner to decide whether it becomes the default (Q-25) |
 | Q-18 | One-day liquidity flip | Not covered | In the old tracker, core liquidity read −1.3% on 9 Dec 2026 on a weekday count and +0.1% on a trading-day count; the backtest shows a similar one-day dip on 10 Dec | No effect (re-entry active) | Tracker side explained by Q-12; backtest dip still to investigate |
 
 ## C. Not covered by the spec

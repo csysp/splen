@@ -4,6 +4,7 @@
   python fetch_data.py --refresh        download them again; the files they replace go to data/previous/
   python fetch_data.py --cboe --cftc    also the Cboe put/call history and CFTC positioning
   python fetch_data.py --tickers --fred --cboe     only the Cboe files (no names = skip prices and FRED)
+  python fetch_data.py --tickers --fred --vintage  only the NFCI history as it was known on each release date
   python fetch_data.py --out /tmp/x --tickers SPY --fred DFF DGS2     a small test run
 
 Prices: Twelve Data time_series, daily, full history, 5000 rows per call. Each ticker is fetched
@@ -14,10 +15,14 @@ data.load_prices reads. The key is read from TWELVEDATA_API_KEY and is never pri
 FRED: fredgraph.csv with curl, no browser user-agent (spec section 3) -> data/fred_{ID}.csv.
 Cboe (--cboe): data/sent/equitypc.csv, data/sent/indexpc.csv and data/sent/daily/{date}.json,
 the layout putcall.py reads. CFTC (--cftc): data/cot/tff_sp.json, read by positioning.py and flows.py.
+Vintages (--vintage): data/vintage/NFCI.csv with vintage_date,observation_date,value, read by vintage.py.
+The release dates come from ALFRED's download page for the series, and the history as known on each
+date from alfredgraph.csv (no API key), 12 dates per call and at most 4 calls at a time. Values are
+kept as text, because the earlier vintages were published with two decimals and the later with three.
 
 What the script will not do:
-  - replace a price or FRED file that is already there, unless --refresh is given. It then lists
-    the files and stops before any download. Cboe and CFTC files that are already there are kept
+  - replace a price, FRED or vintage file that is already there, unless --refresh is given. It then
+    lists the files and stops before any download. Cboe and CFTC files that are already there are kept
     and only the missing ones are downloaded, unless --refresh is given.
   - leave data/ half updated. Everything is downloaded into data/.incoming first. Files move into
     data/ only when every requested download succeeded; otherwise data/ is left as it was and the
@@ -30,11 +35,14 @@ What the script will not do:
 Not covered: first-release (ALFRED) files data/first_{ID}.csv, which need the owner's FRED API key.
 """
 import argparse
+import concurrent.futures
+import csv
 import datetime
 import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -63,6 +71,12 @@ CBOE_NO_FILE = ("403", "404")       # what Cboe answers for a holiday or a day n
 CBOE_DAILY_FILES = "sent/daily/*.json"
 CFTC_URL = "https://publicreporting.cftc.gov/resource/gpe5-46if.json"
 CFTC_CODE = "13874A"                # E-mini S&P 500
+VINTAGE_SERIES = ["NFCI"]           # series whose whole history is re-estimated at every release
+ALFRED_DATES_URL = "https://alfred.stlouisfed.org/series/downloaddata?seid={id}"
+ALFRED_URL = "https://alfred.stlouisfed.org/graph/alfredgraph.csv?id={ids}&vintage_date={dates}"
+ALFRED_DATES_LIST = "form_selected_vintage_dates"   # id of the list of vintage dates on the download page
+ALFRED_BATCH = 12                   # one graph returns at most 12 series; a longer request is cut short
+ALFRED_PARALLEL = 4                 # calls in flight at once
 TIMEOUT = "120"
 INCOMING = ".incoming"              # downloads wait here until the whole run has succeeded
 PREVIOUS = "previous"               # --refresh keeps the replaced files here
@@ -229,6 +243,72 @@ def fetch_fred(s, stage, when):
     rel = f"fred_{s}.csv"
     write_text(os.path.join(stage, rel), txt)
     return record(rel, url, len(d), d.iloc[0, 0], d.iloc[-1, 0], when)
+
+
+# ----------------------------------------------------------------------------- ALFRED vintages
+def vintage_dates(s):
+    """The dates on which ALFRED recorded a new or changed history for the series, oldest first."""
+    url = ALFRED_DATES_URL.format(id=s)
+    page = curl(["--retry", "4", "--retry-all-errors", url])
+    if page is None or ALFRED_DATES_LIST not in page:
+        raise FetchError(f"ALFRED: no list of vintage dates for {s}")
+    block = page.split(ALFRED_DATES_LIST, 1)[1].split("</select>", 1)[0]
+    dates = sorted(set(re.findall(r'<option value="(\d{4}-\d{2}-\d{2})"', block)))
+    if not dates:
+        raise FetchError(f"ALFRED: the list of vintage dates for {s} is empty")
+    return dates
+
+
+def vintage_batch(s, dates):
+    """The history as known on each of up to ALFRED_BATCH dates: a list of (vintage, date, value) text rows."""
+    ids = ",".join([s] * len(dates))
+    url = ALFRED_URL.format(ids=ids, dates=",".join(dates))
+    where = f"ALFRED: {s} vintages {dates[0]} to {dates[-1]}"
+    txt = curl(["--retry", "4", "--retry-all-errors", url])
+    if txt is None:
+        raise FetchError(f"{where}: download failed")
+    table = list(csv.reader(io.StringIO(txt)))
+    expected = ["observation_date"] + [f"{s}_{d.replace('-', '')}" for d in dates]
+    if not table or table[0] != expected:
+        raise FetchError(f"{where}: the reply does not have one column per requested date")
+    rows = []
+    for k, vintage in enumerate(dates):
+        known = [(vintage, line[0], line[k + 1]) for line in table[1:] if line[k + 1] not in ("", ".")]
+        if not known:
+            raise FetchError(f"{where}: no values for {vintage}")
+        if max(r[1] for r in known) > vintage:
+            raise FetchError(f"{where}: {vintage} holds an observation dated after it")
+        rows += known
+    return rows
+
+
+def fetch_vintages(s, stage, when):
+    """Every vintage of one series in one tidy file: vintage_date, observation_date, value."""
+    began = time.time()
+    dates = vintage_dates(s)
+    batches = [dates[k:k + ALFRED_BATCH] for k in range(0, len(dates), ALFRED_BATCH)]
+    with concurrent.futures.ThreadPoolExecutor(ALFRED_PARALLEL) as pool:
+        parts = list(pool.map(lambda batch: vintage_batch(s, batch), batches))      # raises the first failure
+    rows = [r for part in parts for r in part]
+    # a date on which nothing changed is not a release date; count them so the manifest shows it
+    history = {}
+    for vintage, date, value in rows:
+        history.setdefault(vintage, []).append((date, value))
+    unchanged = [b for a, b in zip(dates, dates[1:]) if history[a] == history[b]]
+    rel = os.path.join("vintage", f"{s}.csv")
+    text = io.StringIO()
+    out = csv.writer(text, lineterminator="\n")
+    out.writerow(["vintage_date", "observation_date", "value"])
+    out.writerows(rows)
+    write_text(os.path.join(stage, rel), text.getvalue())
+    rec = record(rel, ALFRED_URL.format(ids=s, dates="<each vintage date>"), len(rows),
+                 min(r[1] for r in rows), max(r[1] for r in rows), when)
+    rec["vintages"] = len(dates)
+    rec["first_vintage"] = dates[0]
+    rec["last_vintage"] = dates[-1]
+    rec["vintages_equal_to_the_one_before"] = unchanged
+    rec["seconds"] = round(time.time() - began)
+    return rec
 
 
 # ----------------------------------------------------------------------------- Cboe put/call
@@ -412,6 +492,8 @@ def main():
     ap.add_argument("--cboe", action="store_true", help="also fetch the Cboe put/call history into sent/")
     ap.add_argument("--cboe-start", default=CBOE_DAILY_START, help="first day of the Cboe daily files")
     ap.add_argument("--cftc", action="store_true", help="also fetch CFTC positioning into cot/tff_sp.json")
+    ap.add_argument("--vintage", action="store_true",
+                    help="also fetch every ALFRED vintage of NFCI into vintage/NFCI.csv (about 5 minutes)")
     ap.add_argument("--refresh", action="store_true",
                     help="replace files that are already there; the replaced files are kept in previous/")
     ap.add_argument("--keep-today", action="store_true",
@@ -423,8 +505,10 @@ def main():
     today = pd.Timestamp(when[:10])     # the current UTC date
     out = os.path.abspath(a.out)
 
-    # 1. refuse to replace price or FRED files unless asked to
+    # 1. refuse to replace price, FRED or vintage files unless asked to
     wanted = [f"{t}.csv" for t in a.tickers] + [f"fred_{s}.csv" for s in a.fred]
+    if a.vintage:
+        wanted += [os.path.join("vintage", f"{s}.csv") for s in VINTAGE_SERIES]
     present = [rel for rel in wanted if os.path.exists(os.path.join(out, rel))]
     if present and not a.refresh:
         print(f"{len(present)} of the requested files are already in {out}:")
@@ -456,6 +540,12 @@ def main():
             records += cboe_records
         if a.cftc:
             records += fetch_cftc(out, stage, when, a.refresh)
+        if a.vintage:
+            for s in VINTAGE_SERIES:
+                e = fetch_vintages(s, stage, when)
+                print(f"vintage/{s}: {e['vintages']} vintages, {e['first_vintage']} to {e['last_vintage']}, "
+                      f"{e['rows']} rows, {e['seconds']} s")
+                records.append(e)
 
         # 3. every part succeeded: move the files into place and write the manifest
         replaced = move_into_place(out, stage)

@@ -72,6 +72,6 @@ If the numbers do not reproduce, stop and find out why before Phase 4.
 | 1 Foundation and data | Built 13 Dec 2026, except moving legacy files and `data/events.json` |
 | 2 One rule set, safe tracker | Built 13 Dec 2026 on the defaults; Q-01, Q-02, Q-06 answers still to be written into the spec |
 | 3 Reproduce the record | Section 6 and paper value reproduced; look-ahead test passing; re-entry breakdown by type remains |
-| 4 Honest numbers | Not started |
+| 4 Honest numbers | Done 13 Dec 2026 for a USD margin account (`phases/04-RESULTS.md`); capital-gains tax, CAD/USD and the 2× ETF route not modelled |
 | 5 Robustness and go / no-go | Not started (200% and the volatility exit were adopted by the spec without these tests) |
 | 6 Live operations | Not started |

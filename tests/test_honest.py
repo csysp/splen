@@ -1,0 +1,665 @@
+"""honest.py on the synthetic dataset: the baseline row is the strategy's own return, each friction moves the
+result in the direction it must, and the drifting account agrees with the daily-reset one where it has to."""
+import dataclasses
+import os
+import shutil
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import honest as H
+import report
+import strategy
+import synthetic
+import vintage
+from test_vintage import made_up_vintages, write_vintages
+
+TINY = 1e-12
+
+
+@pytest.fixture(scope="module")
+def market(synthetic_dir):
+    return H.load_market(synthetic_dir, start=None)
+
+
+@pytest.fixture(scope="module")
+def market_with_vintages(synthetic_dir, tmp_path_factory):
+    """The synthetic dataset copied to its own folder, with a made-up NFCI vintage file added."""
+    folder = str(tmp_path_factory.mktemp("honest_vintage") / "data")
+    shutil.copytree(synthetic_dir, folder)
+    write_vintages(folder, made_up_vintages(folder))
+    return H.load_market(folder, start=None)
+
+
+def total(ret):
+    return float((1 + ret).prod())
+
+
+def never_higher(worse, better):
+    return bool((worse <= better + TINY).all())
+
+
+# ------------------------------------------------------------------ baseline
+def test_rules_are_the_spec_defaults():
+    assert H.RULES == strategy.Params()
+    assert H.rules_for(H.Account()) == strategy.Params()
+
+
+def test_baseline_is_strategy_build_exactly(market, synthetic_frame):
+    want = synthetic_frame["strat_ret"].loc[market.index]
+    assert market.frame.equals(synthetic_frame)
+    assert H.baseline_return(market).equals(want)
+    assert H.case_return(market, H.Account()).equals(want)
+
+
+def test_baseline_row_is_report_statistics_of_strategy_build(market, synthetic_frame):
+    want = report.st(synthetic_frame["strat_ret"].loc[market.index], market.rf)
+    table = H.summary({"baseline": H.baseline_return(market)}, market)
+    row = table[table["period"] == "2005-end"].iloc[0]
+    assert row["return %/yr"] == want["CAGR_%"]
+    assert row["vol %"] == want["Vol_%"]
+    assert row["Sharpe excess"] == want["Sharpe_excess"]
+    assert row["max drawdown %"] == want["MaxDD_%"]
+    for column in ["d return", "d vol", "d Sharpe", "d drawdown"]:
+        assert row[column] == 0.0
+
+
+def test_measured_days_have_every_delayed_position(market):
+    slowest = H.held_position(market.frame["target"], H.Account(extra_delay=H.MAX_EXTRA_DELAY))
+    assert slowest.loc[market.index].notna().all()
+    assert market.frame["spy_ret"].loc[market.index].notna().all()
+
+
+def test_term_by_term_return_equals_the_spec_formula(market):
+    """account_return builds the return from separate calls of strategy.daily_return when a friction is on.
+    A withholding rate too small to matter forces that path."""
+    account = H.Account(withholding=1e-300)
+    assert not H.uses_spec_formula(account)
+    pos = market.frame["held"]
+    got = H.account_return(pos, market, account).loc[market.index]
+    np.testing.assert_allclose(got.values, H.baseline_return(market).values, rtol=0, atol=1e-15)
+
+
+# ------------------------------------------------------------------ a. delay
+def test_zero_delay_equals_baseline(market):
+    assert H.case_return(market, H.Account(extra_delay=0)).equals(H.baseline_return(market))
+
+
+@pytest.mark.parametrize("extra", [1, 2, 3, 4, 5])
+def test_delay_moves_the_held_position_later(market, extra):
+    held = H.held_position(market.frame["target"], H.Account(extra_delay=extra))
+    assert held.equals(market.frame["target"].shift(strategy.Params().execution_lag + extra))
+    assert held.loc[market.index].equals(market.frame["held"].shift(extra).loc[market.index])
+    assert not H.case_return(market, H.Account(extra_delay=extra)).equals(H.baseline_return(market))
+
+
+def test_week_end_target_is_read_only_on_the_last_session_of_a_week():
+    days = pd.DatetimeIndex(["2026-11-23", "2026-11-24", "2026-11-25", "2026-11-27",      # Thursday is a holiday
+                             "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03",      # no Friday session
+                             "2026-12-07", "2026-12-08"])
+    target = pd.Series([1.0, 2.0, 0.5, 0.0, 2.0, 1.0, 0.5, 1.0, 2.0, 0.0], days)
+    got = H.week_end_target(target)
+    assert np.isnan(got.iloc[0])
+    assert got.iloc[3:].tolist() == [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0]
+
+
+def test_weekly_only_changes_position_only_on_the_second_session_after_a_week_end(market):
+    held = H.held_position(market.frame["target"], H.Account(weekly_only=True)).loc[market.index]
+    week = pd.Series(market.frame.index.to_period("W"), market.frame.index)
+    week_end = week != week.shift(-1)
+    may_change = week_end.shift(strategy.Params().execution_lag, fill_value=False).loc[market.index]
+    changed = held.diff().abs() > 0
+    assert changed.sum() > 10
+    assert not (changed & ~may_change).any()
+
+
+# ------------------------------------------------------------------ b, c, d, f: direction of each friction
+def test_more_cost_never_raises_return(market):
+    costs = [0.0002, 0.0005, 0.0010, 0.0020]
+    for drift in ["none", "all"]:
+        rets = [H.case_return(market, H.Account(cost=c, drift=drift)) for c in costs]
+        for cheaper, dearer in zip(rets, rets[1:]):
+            if drift == "none":
+                assert never_higher(dearer, cheaper)          # day by day; a drifting account is path dependent
+            assert total(dearer) < total(cheaper)
+    assert H.case_return(market, H.Account(cost=0.0002)).equals(H.baseline_return(market))
+
+
+def test_higher_margin_rate_never_raises_return(market):
+    spreads = [0.015, 0.025, 0.035, 0.050]
+    for drift in ["none", "all"]:
+        rets = [H.case_return(market, H.Account(margin_spread=s, drift=drift)) for s in spreads]
+        for cheaper, dearer in zip(rets, rets[1:]):
+            if drift == "none":
+                assert never_higher(dearer, cheaper)
+            assert total(dearer) < total(cheaper)
+
+
+def test_margin_rate_changes_nothing_without_margin(market):
+    held = market.frame["held"].loc[market.index]
+    dearer = H.case_return(market, H.Account(margin_spread=0.05))
+    same = dearer == H.baseline_return(market)
+    assert same[held <= 1.0].all()
+    assert not same[held > 1.0].any()
+
+
+def test_calendar_interest_charges_calendar_days_over_360(market):
+    """ACT/360 charges calendar days / 360 where the baseline charges 1/252 per session. (On real data that is
+    365/360 of a year against 252/252; the synthetic calendar has about 261 sessions a year, so no direction
+    is asserted here.)"""
+    held = market.frame["held"].loc[market.index]
+    base = H.baseline_return(market)
+    calendar = H.case_return(market, H.Account(calendar_interest=True))
+    assert (calendar[held <= 1.0] - base[held <= 1.0]).abs().max() < 1e-15
+    rate = market.dff.loc[market.index] + strategy.Params().margin_spread
+    loan = (held - 1).clip(lower=0)
+    want = loan * rate * (market.calendar_fraction.loc[market.index] - 1 / strategy.DAYS_PER_YEAR)
+    np.testing.assert_allclose((base - calendar).values, want.values, rtol=0, atol=1e-15)
+    assert (want[held > 1.0] != 0).any()
+
+
+def test_calendar_fraction_counts_weekends():
+    days = pd.DatetimeIndex(["2026-12-03", "2026-12-04", "2026-12-07", "2026-12-08"])
+    got = H.calendar_fraction(days) * 360
+    assert got.tolist() == [1.0, 1.0, 3.0, 1.0]
+
+
+def test_lower_cash_yield_never_raises_return(market):
+    base = H.baseline_return(market)
+    fee = H.case_return(market, H.Account(cash_fee=H.CASH_FEE))
+    idle = H.case_return(market, H.Account(cash_idle=True))
+    assert never_higher(fee, base)
+    assert never_higher(idle, fee)
+    assert total(idle) < total(fee) < total(base)
+    held = market.frame["held"].loc[market.index]
+    assert (fee[held >= 1.0] - base[held >= 1.0]).abs().max() < 1e-15
+
+
+def test_cash_rate_is_never_negative(market):
+    account = H.Account(cash_fee=0.10)
+    assert (H.cash_rate(market, account) == 0.0).all()
+
+
+def test_withholding_never_raises_return(market):
+    assert (market.dividend.loc[market.index] > 0).all()
+    base = H.baseline_return(market)
+    for drift in ["none", "all"]:
+        untaxed = H.case_return(market, H.Account(drift=drift))
+        taxed = H.case_return(market, H.Account(withholding=H.WITHHOLDING, drift=drift))
+        more = H.case_return(market, H.Account(withholding=0.30, drift=drift))
+        if drift == "none":
+            assert never_higher(taxed, untaxed)
+            assert never_higher(more, taxed)
+        assert total(more) < total(taxed) < total(untaxed)
+    held = market.frame["held"].loc[market.index]
+    taxed = H.case_return(market, H.Account(withholding=H.WITHHOLDING))
+    want = held * H.WITHHOLDING * market.dividend.loc[market.index]
+    np.testing.assert_allclose((base - taxed).values, want.values, rtol=0, atol=1e-15)
+
+
+def test_dividend_return_is_total_minus_price_return(market, synthetic_dir):
+    raw = pd.read_csv(f"{synthetic_dir}/SPY.csv", parse_dates=[0], index_col=0)
+    day = market.index[100]
+    k = raw.index.get_loc(day)
+    total_ret = raw["Adj Close"].iloc[k] / raw["Adj Close"].iloc[k - 1] - 1
+    price_ret = raw["Close"].iloc[k] / raw["Close"].iloc[k - 1] - 1
+    assert market.dividend.loc[day] == pytest.approx(total_ret - price_ret, abs=1e-15)
+    assert market.spy_ret.loc[day] == pytest.approx(total_ret, abs=1e-15)
+    yearly = market.dividend.loc[market.index].mean() * 252
+    assert yearly == pytest.approx(0.015, abs=0.001)          # the synthetic SPY pays 1.5% a year
+
+
+def test_spy_after_withholding_is_below_spy(market):
+    spy = market.spy_ret.loc[market.index]
+    assert never_higher(H.spy_after_withholding(market), spy)
+    assert H.spy_after_withholding(market, rate=0.0).equals(spy)
+
+
+# ------------------------------------------------------------------ e. drift
+FRICTIONS = [H.Account(),
+             H.Account(cost=0.0010, margin_spread=0.035, extra_delay=1),
+             H.Account(cost=0.0005, margin_spread=0.025, calendar_interest=True, cash_fee=H.CASH_FEE,
+                       withholding=H.WITHHOLDING)]
+
+
+@pytest.mark.parametrize("account", FRICTIONS)
+def test_drift_equals_daily_reset_when_target_never_exceeds_100(market, account):
+    """With no margin there is no margin position to drift: targets of 0%, 50% and 100%."""
+    target = market.frame["target"].clip(upper=1.0)
+    assert set(target.unique()) == {0.0, 0.5, 1.0}
+    reset = H.account_frame(target, market, account)
+    drift = H.account_frame(target, market, dataclasses.replace(account, drift="margin"))
+    np.testing.assert_allclose(drift["ret"].values, reset["ret"].values, rtol=0, atol=TINY)
+    assert drift["traded"].equals(reset["traded"])
+    assert drift["leverage"].max() < 1.002                    # 100%, plus the cost of the last purchase
+
+
+@pytest.mark.parametrize("account", FRICTIONS)
+def test_full_drift_equals_daily_reset_when_all_in_or_all_out(market, account):
+    """A holding of 0% or 100% does not drift, so every kind of drift equals the daily reset. With drift = "all"
+    the trading cost is paid from cash, which leaves a loan of a few hundredths of a percent at 100%, so the two
+    agree to a hundredth of a percent a day, not to the last digit."""
+    target = (market.frame["target"] >= 1.0).astype(float)
+    reset = H.account_frame(target, market, account)
+    for drift, tolerance in [("margin", TINY), ("all", 1e-4)]:
+        got = H.account_frame(target, market, dataclasses.replace(account, drift=drift, band=H.REBALANCE_BAND))
+        np.testing.assert_allclose(got["ret"].values, reset["ret"].values, rtol=0, atol=tolerance)
+        assert got["traded"].equals(reset["traded"])
+        assert total(got["ret"]) == pytest.approx(total(reset["ret"]), rel=2e-3)
+
+
+def test_margin_drift_differs_from_daily_reset_only_above_100(market):
+    reset = H.account_frame(market.frame["target"], market, H.Account())
+    drift = H.account_frame(market.frame["target"], market, H.Account(drift="margin"))
+    held = market.frame["held"].loc[market.index]
+    before = market.frame["held"].shift(1).loc[market.index]
+    unlevered = (held <= 1.0) & (before <= 1.0)               # leaving a drifted margin position trades its drift
+    assert (drift["ret"][unlevered] - reset["ret"][unlevered]).abs().max() < TINY
+    assert (drift["ret"][held > 1.0] - reset["ret"][held > 1.0]).abs().max() > 1e-6
+    assert drift["leverage"].max() > 2.0
+
+
+def test_drift_without_cost_is_report_drift_ret(market):
+    """report.drift_ret is the same account; its returns leave the trading cost out, so cost is set to zero."""
+    held = market.frame["held"].loc[market.index]
+    want, want_leverage = report.drift_ret(held, market.spy_ret.loc[market.index], market.dff.loc[market.index])
+    got = H.account_frame(market.frame["target"], market, H.Account(drift="all", cost=0.0))
+    np.testing.assert_allclose(got["ret"].values, want.values, rtol=0, atol=TINY)
+    with_cost = H.account_frame(market.frame["target"], market, H.Account(drift="all"))
+    assert total(with_cost["ret"]) < total(got["ret"])
+    # report.drift_ret does take the cost out of equity, so its leverage is the one of the account with cost
+    np.testing.assert_allclose(with_cost["leverage"].values, want_leverage.values, rtol=0, atol=1e-3)
+
+
+def test_band_keeps_leverage_within_one_day_of_the_band(market):
+    free = H.account_frame(market.frame["target"], market, H.Account(drift="all"))
+    banded = H.account_frame(market.frame["target"], market, H.Account(drift="all", band=0.02))
+    held = market.frame["held"].loc[market.index]
+    assert banded["traded"].sum() > free["traded"].sum()
+    assert free["traded"].equals(held.diff().abs().gt(0) | (held != market.frame["held"].shift(1).loc[market.index]))
+    worst_day = market.spy_ret.loc[market.index].abs().max()
+    off = (banded["leverage"] / held - 1).abs()[held > 0]
+    assert off.max() < 0.02 + 3 * worst_day
+
+
+def test_breach_fall():
+    assert H.breach_fall(2.0) == pytest.approx(1 / 3)
+    assert H.breach_fall(4.0) == pytest.approx(0.0)
+    fall = H.breach_fall(2.5)
+    position = 2.5 * (1 - fall)
+    equity = 1 - 2.5 * fall
+    assert equity / position == pytest.approx(H.MAINTENANCE)
+
+
+def test_leverage_table(market):
+    table = H.leverage_table(market).set_index("case")
+    reset = table.iloc[0]
+    assert reset["highest leverage"] == 2.0
+    assert reset["lowest equity / position %"] == 50.0
+    assert reset["one-day SPY fall to breach from there %"] == pytest.approx(100 / 3)
+    assert (table["highest leverage"].iloc[1:] > 2.0).all()
+    assert (table["one-day SPY fall to breach from there %"].iloc[1:] < 100 / 3).all()
+
+
+# ------------------------------------------------------------------ g. data handling
+def test_reverse_repo_blanks_as_zero(market, synthetic_dir):
+    inputs = H.rrp_blank_as_zero_inputs(market)
+    change = inputs.core_liquidity - market.inputs.core_liquidity
+    raw = pd.read_csv(f"{synthetic_dir}/fred_RRPONTSYD.csv")
+    blank = pd.to_datetime(raw.loc[raw.iloc[:, 1].isna(), raw.columns[0]])
+    assert len(blank) > 10
+    assert (change.dropna() >= 0).all()                       # a zero reverse repo can only raise core liquidity
+    changed = change.index[change > 0]
+    assert len(changed) > 10
+    seen_blank = blank + pd.Timedelta(days=1)                 # the day a blank is public
+    for day in changed:
+        latest = seen_blank[seen_blank <= day].max()
+        assert (day - latest).days <= 5                       # a blank shows until the next value is public
+    frame = H.rerun(market, inputs)
+    assert not frame["core_liq_13w"].equals(market.frame["core_liq_13w"])
+
+
+def test_reverse_repo_variant_without_blanks_is_the_baseline(market, copy_of_synthetic):
+    path = f"{copy_of_synthetic}/fred_RRPONTSYD.csv"
+    raw = pd.read_csv(path)
+    raw.dropna().to_csv(path, index=False)
+    clean = H.load_market(copy_of_synthetic, start=None)
+    inputs = H.rrp_blank_as_zero_inputs(clean)
+    assert inputs.core_liquidity.equals(clean.inputs.core_liquidity)
+    assert clean.frame.equals(market.frame)                   # carrying forward = dropping the blank rows
+
+
+@pytest.mark.parametrize("month, day", [
+    ("2024-10-01", "2024-11-01"),     # first Friday of the next month
+    ("2019-02-01", "2019-03-08"),     # second Friday: the third Friday after the week of the 12th
+    ("2020-12-01", "2021-01-08"),     # 1 January is a Friday: a week later
+    ("2025-12-01", "2026-01-09"),     # 2 January: a week later
+    ("2025-06-01", "2025-07-03"),     # 4 July is a Friday: the Thursday
+    ("2020-06-01", "2020-07-02"),     # 3 July is the holiday: the Thursday
+    ("2013-09-01", "2013-10-22"),     # 2013 shutdown
+    ("2025-09-01", "2025-11-20"),     # 2025 shutdown
+    ("2025-11-01", "2025-12-16"),
+    ("2026-01-01", "2026-02-11"),
+    ("2026-11-01", "2026-12-04"),
+])
+def test_jobs_report_date(month, day):
+    assert H.jobs_report_date(month) == pd.Timestamp(day)
+
+
+def test_sahm_is_known_from_the_jobs_report_day(market, synthetic_dir):
+    inputs = H.sahm_on_report_date_inputs(market)
+    raw = strategy.fred_raw("SAHMREALTIME", data_dir=synthetic_dir)
+    days = market.inputs.spy.index
+    checked = 0
+    for _, row in raw[raw["date"] >= "2019-06-01"].iterrows():
+        report_day = H.jobs_report_date(row["date"])
+        if row["date"] in [pd.Timestamp("2025-09-01"), pd.Timestamp("2025-10-01")]:
+            continue                                          # the 2025 shutdown: checked below
+        first = days[days >= report_day][0]
+        before = days[days < report_day][-1]
+        previous = raw.loc[raw["date"] < row["date"], "v"].iloc[-1]
+        assert inputs.sahm.loc[first] == row["v"]
+        assert inputs.sahm.loc[before] == previous
+        checked += 1
+    assert checked > 80
+    value = raw.set_index("date")["v"]
+    assert inputs.sahm.loc["2025-11-19"] == value.loc["2025-08-01"]       # nothing came out during the shutdown
+    assert inputs.sahm.loc["2025-11-20"] == value.loc["2025-10-01"]       # September and October on one day
+    assert not inputs.sahm.equals(market.inputs.sahm)
+    lag = H.sahm_lag_days(market)
+    assert lag.loc["2025-09-01"] == 44                        # 2025-11-20 against 2025-10-07
+    assert lag.drop(pd.Timestamp("2025-09-01")).abs().max() <= 15
+
+
+def test_data_cases_only_change_what_they_say(market):
+    cases, frames = H.data_cases(market)
+    assert list(cases)[0] == "baseline data handling"
+    assert cases["baseline data handling"].equals(H.baseline_return(market))
+    table = H.changed_days_table(market, frames).set_index("case")
+    sahm_row = table.loc["Sahm value known on the jobs-report day"]
+    assert sahm_row["days liquidity flag differs"] == 0       # the Sahm value is not in the liquidity flag
+    rrp_frame = frames["reverse-repo blanks counted as zero"]
+    for flag in ["credit", "finance", "vol", "trend", "rotation"]:
+        assert rrp_frame[flag].equals(market.frame[flag])
+
+
+# ------------------------------------------------------------------ point-in-time NFCI hook
+def test_without_the_vintage_file_the_nfci_rows_are_left_out_and_the_output_says_so(market):
+    assert not os.path.exists(H.vintage_file(market))
+    assert H.point_in_time_nfci_flags(market) is None
+    assert H.point_in_time_nfci_flag(market) is None
+    parts = H.sections(market)
+    section = [s for s in parts if s.title == "Point-in-time NFCI (HON-01)"][0]
+    assert section.table is None
+    assert section.notes[0].startswith("NOT RUN")
+    assert "--vintage" in section.notes[0]
+    text = H.render_text(parts)
+    assert H.NFCI_SUFFIX not in text
+    assert "Point-in-time NFCI rows: NOT RUN" in text
+
+
+def test_nfci_flags_are_the_flags_of_vintage_py(market_with_vintages):
+    m = market_with_vintages
+    flags = H.point_in_time_nfci_flags(m)
+    assert list(flags) == vintage.BEFORE_CHOICES
+    vintages = vintage.load_vintages(m.data_dir)
+    idx = m.inputs.spy.index
+    for before, flag in flags.items():
+        assert flag.index.equals(idx)
+        assert set(flag.dropna().unique()) == {0.0, 1.0}
+        assert flag.equals(vintage.point_in_time_flag(idx, vintages, m.inputs.nfci_flag, H.RULES, before))
+    assert H.point_in_time_nfci_flag(m).equals(flags[H.NFCI_IN_COMBINED])
+    assert H.point_in_time_nfci_flag(m, "frozen").equals(flags["frozen"])
+    first = H.first_vintage_day(m)
+    assert first == vintages["vintage_date"].min()
+    assert flags["revised"].loc[:first - pd.Timedelta(days=1)].equals(m.inputs.nfci_flag.loc[:first - pd.Timedelta(days=1)])
+    assert flags["revised"].loc[first:].equals(flags["frozen"].loc[first:])
+    assert not flags["revised"].equals(m.inputs.nfci_flag)
+
+
+def test_the_vintage_file_does_not_change_the_baseline(market, market_with_vintages):
+    assert market_with_vintages.frame.equals(market.frame)
+    assert H.baseline_return(market_with_vintages).equals(H.baseline_return(market))
+
+
+def test_nfci_choice_cases_change_only_the_finance_flag(market_with_vintages):
+    m = market_with_vintages
+    flags = H.point_in_time_nfci_flags(m)
+    cases, frames = H.nfci_choice_cases(m, flags)
+    assert list(cases) == ["baseline: revised NFCI"] + [H.NFCI_LABELS[b] for b in vintage.BEFORE_CHOICES]
+    assert cases["baseline: revised NFCI"].equals(H.baseline_return(m))
+    for before in vintage.BEFORE_CHOICES:
+        frame = frames[H.NFCI_LABELS[before]]
+        assert frame.equals(strategy.run(dataclasses.replace(m.inputs, nfci_flag=flags[before]), strategy.Params()))
+        assert cases[H.NFCI_LABELS[before]].equals(frame["strat_ret"].loc[m.index])
+        assert not frame["finance"].equals(m.frame["finance"])
+        for flag in ["credit", "vol", "trend", "rotation", "liquidity"]:
+            assert frame[flag].equals(m.frame[flag])
+
+
+def test_nfci_changed_table_counts_the_days(market_with_vintages):
+    m = market_with_vintages
+    flags = H.point_in_time_nfci_flags(m)
+    cases, frames = H.nfci_choice_cases(m, flags)
+    same = H.nfci_changed_table(m, {"same": m.frame})
+    for column in ["days flag differs", "days target differs", "days held differs"]:
+        assert (same[column] == 0).all()
+    assert (same["days flag on"] == same["baseline days flag on"]).all()
+    table = H.nfci_changed_table(m, frames)
+    label = H.NFCI_LABELS["revised"]
+    row = table[(table["case"] == label) & (table["period"] == "2005-end")].iloc[0]
+    frame = frames[label].loc[m.index]
+    base = m.frame.loc[m.index]
+    assert row["sessions"] == len(m.index)
+    assert row["days flag differs"] == int((frame["finance"] != base["finance"]).sum()) > 0
+    assert row["days target differs"] == int((frame["target"] != base["target"]).sum())
+    assert row["days flag on"] == int(frame["finance"].sum())
+
+
+def test_combined_cases_with_and_without_point_in_time_nfci(market_with_vintages):
+    m = market_with_vintages
+    same = H.combined_cases(m, m.frame["target"])
+    for label in H.COMBINED:
+        assert same[label + H.NFCI_SUFFIX].equals(same[label])     # the baseline target gives the case itself
+    flag = H.point_in_time_nfci_flag(m)
+    target = H.nfci_frame(m, flag)["target"]
+    cases = H.combined_cases(m, target)
+    plain = H.combined_cases(m)
+    labels = list(cases)
+    for label, account in H.COMBINED.items():
+        assert labels[labels.index(label) + 1] == label + H.NFCI_SUFFIX
+        assert cases[label + H.NFCI_SUFFIX].equals(H.case_return(m, account, target))
+        assert not cases[label + H.NFCI_SUFFIX].equals(cases[label])
+    for label in plain:
+        assert cases[label].equals(plain[label])                   # the extra rows change no other row
+    assert sum("benchmark" in label for label in labels) == 6
+    table = H.against_spy_table(m, cases)
+    want = ["realistic margin account", "realistic margin account + point-in-time NFCI",
+            "pessimistic", "pessimistic + point-in-time NFCI"]
+    assert list(dict.fromkeys(table["case"])) == want
+
+
+def test_output_with_the_vintage_file_has_the_nfci_rows(market_with_vintages):
+    parts = H.sections(market_with_vintages)
+    text = H.render_text(parts)
+    markdown = H.render_markdown(parts)
+    assert "NOT RUN" not in text
+    for label in H.NFCI_LABELS.values():
+        assert label in text
+        assert label in markdown
+    for label in H.COMBINED:
+        assert label + H.NFCI_SUFFIX in text
+        assert "| " + label + H.NFCI_SUFFIX + " |" in markdown
+    section = [s for s in parts if s.title == "Point-in-time NFCI (HON-01)"][0]
+    assert "first vintage-end" in set(section.table["period"])
+
+
+def test_real_data_baseline_row_and_point_in_time_rows(real_dir):
+    """The baseline row on the real data is the reported 15.83 / -20.68; the point-in-time rows run when the
+    vintage file is there."""
+    m = H.load_market(real_dir)
+    if str(m.index[-1].date()) != "2026-12-11":
+        pytest.skip("the real data is not the set the reported figures were made on")
+    row = H.summary({"baseline": H.baseline_return(m)}, m).iloc[0]
+    assert round(row["return %/yr"], 2) == 15.83
+    assert round(row["max drawdown %"], 2) == -20.68
+    flags = H.point_in_time_nfci_flags(m)
+    if flags is None:
+        pytest.skip("data/vintage/NFCI.csv not present")
+    first = H.first_vintage_day(m)
+    assert str(first.date()) == "2011-05-25"
+    cases, frames = H.nfci_choice_cases(m, flags)
+    table = H.summary(cases, m, periods=H.NFCI_PERIODS).set_index(["case", "period"])
+    for before in vintage.BEFORE_CHOICES:
+        assert table.loc[(H.NFCI_LABELS[before], "2005-end"), "d return"] < 0
+    since = "first vintage-end"
+    assert table.loc[(H.NFCI_LABELS["revised"], since), "return %/yr"] == table.loc[(H.NFCI_LABELS["frozen"], since), "return %/yr"]
+
+
+def test_nfci_cases_with_the_baseline_flag_is_the_baseline(market):
+    cases, frames = H.nfci_cases(market, market.inputs.nfci_flag)
+    assert cases["point-in-time NFCI"].equals(H.baseline_return(market))
+    assert frames["point-in-time NFCI"].equals(market.frame)
+
+
+def test_nfci_cases_with_another_flag_changes_only_the_finance_flag(market):
+    off = market.inputs.nfci_flag * 0.0
+    cases, frames = H.nfci_cases(market, off)
+    frame = frames["point-in-time NFCI"]
+    assert not frame["finance"].any()
+    assert market.frame["finance"].any()
+    for flag in ["credit", "vol", "trend", "rotation", "liquidity"]:
+        assert frame[flag].equals(market.frame[flag])
+    assert not cases["point-in-time NFCI"].equals(H.baseline_return(market))
+
+
+# ------------------------------------------------------------------ h. tail scenarios
+def test_tail_scenarios_from_200():
+    table = H.tail_scenarios(2.0)
+    assert len(table) == 6
+    one = table[table["days before the cut"] == 1].set_index("SPY fall per day %")
+    two = table[table["days before the cut"] == 2].set_index("SPY fall per day %")
+    assert one["portfolio loss %"].tolist() == pytest.approx([14.0, 20.0, 40.0])
+    assert one["equity / position %"].tolist() == pytest.approx([100 * 0.86 / 1.86, 100 * 0.8 / 1.8, 100 * 0.6 / 1.6])
+    assert (one["maintenance breached"] == "no").all()
+    assert two.loc[20.0, "portfolio loss %"] == pytest.approx(72.0)
+    assert two.loc[20.0, "maintenance breached"] == "YES"
+    assert two.loc[10.0, "maintenance breached"] == "no"
+    assert (two["portfolio loss %"] > one["portfolio loss %"]).all()
+
+
+def test_tail_scenario_breaches_exactly_past_the_breach_fall():
+    fall = H.breach_fall(2.0)
+    table = H.tail_scenarios(2.0, falls=(fall - 0.001, fall + 0.001))
+    one = table[table["days before the cut"] == 1]
+    assert one["maintenance breached"].tolist() == ["no", "YES"]
+
+
+# ------------------------------------------------------------------ i. combined
+def test_combined_definitions():
+    r = H.REALISTIC
+    assert (r.cost, r.margin_spread, r.calendar_interest, r.cash_fee, r.withholding, r.drift) == \
+        (0.0005, 0.025, True, 0.0015, 0.15, "all")
+    assert (r.extra_delay, r.weekly_only, r.cash_idle, r.band) == (0, False, False, None)
+    assert H.PESSIMISTIC == dataclasses.replace(r, cost=0.0010, margin_spread=0.035, extra_delay=1)
+
+
+def test_combined_cases(market):
+    cases = H.combined_cases(market)
+    base = H.baseline_return(market)
+    assert cases["baseline"].equals(base)
+    assert cases["SPY buy and hold, no tax"].equals(market.spy_ret.loc[market.index])
+    assert total(cases["realistic margin account"]) < total(base)
+    assert total(cases["SPY buy and hold, 15% dividend withholding"]) < total(cases["SPY buy and hold, no tax"])
+    labels = list(cases)
+    assert sum("benchmark" in label for label in labels) == 6
+    table = H.against_spy_table(market, cases)
+    assert set(table["case"]) == {"realistic margin account", "pessimistic"}
+
+
+def test_each_added_friction_lowers_the_result_up_to_the_delay(market):
+    steps = H.step_by_step_cases(market)
+    labels = list(steps)
+    assert steps[labels[0]].equals(H.baseline_return(market))
+    assert steps["+ every position drifts = realistic margin account"].equals(H.case_return(market, H.REALISTIC))
+    assert steps[labels[-1]].equals(H.case_return(market, H.PESSIMISTIC))
+    charges = [label for label in labels if "drifts" not in label and "delay" not in label and "calendar" not in label]
+    for before, after in zip(charges, charges[1:]):
+        if labels.index(after) == labels.index(before) + 1:
+            assert total(steps[after]) < total(steps[before]), after
+
+
+def test_report_mix_and_constant_mix(market):
+    spy = market.spy_ret.loc[market.index]
+    assert H.report_mix(1.0, market).equals(spy)
+    np.testing.assert_allclose(H.constant_mix(1.0, market, H.Account()).values, spy.values, rtol=0, atol=1e-15)
+    half = H.constant_mix(0.5, market, H.Account())
+    np.testing.assert_allclose(half.values, H.report_mix(0.5, market).values, rtol=0, atol=1e-15)
+    geared = H.constant_mix(1.5, market, H.REALISTIC)
+    assert never_higher(geared, H.report_mix(1.5, market))    # it pays the margin spread and the dividend tax
+
+
+# ------------------------------------------------------------------ j. paper record
+def test_paper_record_replay_and_empty_forward(market):
+    table = H.paper_record(market)
+    replay = table[table["part"] == "replay"].set_index("case")
+    forward = table[table["part"] == "forward"]
+    assert synthetic.LAST_DAY < str(H.RULES_ADOPTED.date())
+    assert (forward["sessions"] == 0).all()
+    assert forward["value $"].isna().all()
+    days = market.frame.index[market.frame.index >= H.PAPER_START]
+    assert (replay["sessions"] == len(days)).all()
+    current = replay.loc["current rules (200%, volatility exit), spec 4.8 account"]
+    assert current["value $"] == pytest.approx(H.PAPER_CAPITAL * total(market.frame["strat_ret"].loc[days]), abs=1e-6)
+    old = strategy.build(strategy.Params(calm_exposure=1.3, vol_exit_on=False), market.data_dir)
+    then = replay.loc["rules in force at the time (130%, no volatility exit)"]
+    assert then["value $"] == pytest.approx(H.PAPER_CAPITAL * total(old["strat_ret"].loc[days]), abs=1e-6)
+    spy = replay.loc["SPY buy and hold"]
+    assert spy["value $"] == pytest.approx(H.PAPER_CAPITAL * total(market.spy_ret.loc[days]), abs=1e-6)
+
+
+def test_paper_record_forward_starts_after_the_adoption_day(market):
+    adopted = market.frame.index[-11]
+    table = H.paper_record(market, adopted=adopted)
+    forward = table[table["part"] == "forward"]
+    assert (forward["sessions"] == 10).all()
+    assert (forward["from"] == str(market.frame.index[-10].date())).all()
+    replay = table[table["part"] == "replay"]
+    assert (replay["to"] == str(adopted.date())).all()
+
+
+# ------------------------------------------------------------------ output
+def test_text_and_markdown_show_the_same_tables(market):
+    parts = H.sections(market)
+    text = H.render_text(parts)
+    markdown = H.render_markdown(parts)
+    titles = [s.title for s in parts]
+    for letter in "abcdefghij":
+        assert any(t.startswith(letter + ". ") for t in titles), letter
+    assert any("Point-in-time NFCI" in t for t in titles)
+    for s in parts:
+        assert s.title in text
+        assert "## " + s.title in markdown
+        if s.table is None:
+            continue
+        shown = H.as_text(s.table, s.digits)
+        for row in shown.values:
+            assert "| " + " | ".join(row) + " |" in markdown
+            position = 0
+            for value in row:
+                position = text.index(value, position) + len(value)
+    for phrase in ["capital-gains tax", "CAD/USD", "2x daily ETF"]:
+        assert phrase in text
+        assert phrase in markdown
+    assert "SCENARIOS, NOT HISTORY" in text
+    assert "Adj Close" in text
+
+
+def test_main_prints_tables(market, synthetic_dir, monkeypatch, capsys):
+    monkeypatch.setattr("sys.argv", ["honest.py", "--data-dir", synthetic_dir, "--markdown"])
+    monkeypatch.setattr(H, "START", None)
+    H.main()
+    out = capsys.readouterr().out
+    assert out.startswith("# Honest numbers")
+    assert "| case | period | return %/yr |" in out

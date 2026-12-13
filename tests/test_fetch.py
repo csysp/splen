@@ -1,7 +1,8 @@
 """fetch_data.py run as a program against a fake curl: no network and no real key.
 
 The fake curl is a small Python script placed first on PATH. It serves a made-up daily history
-from Twelve Data's URL, a three-row series from FRED's, and Cboe daily files. A JSON file in its
+from Twelve Data's URL, a three-row series from FRED's, Cboe daily files, and ALFRED's list of
+vintage dates with the history as known on each. A JSON file in its
 folder tells it which request to break. It logs its arguments, so the tests can check that the
 key is never on a command line."""
 import json
@@ -19,6 +20,9 @@ KEY = "SECRETKEY0123456789abcdef"
 NOW = "2026-12-12T03:00:00Z"            # a Saturday, so the last bar (Friday) is finished
 ROWS = 5300                             # more than one page of 5000
 LAST_BAR = "2026-12-11"
+
+# 14 Wednesdays: more than one call of 12 dates. The list is served newest first, as a page might.
+VINTAGE_DATES = [str(d.date()) for d in pd.date_range("2026-09-09", periods=14, freq="7D")][::-1]
 
 FAKE_CURL = r'''
 import datetime, json, os, sys, urllib.parse
@@ -61,6 +65,31 @@ if "api.twelvedata.com" in url:
         else:
             print(json.dumps({"code": 400, "status": "error",
                               "message": "No data is available on the specified dates. Try setting different start/end dates."}))
+elif "alfred.stlouisfed.org/series/downloaddata" in url:
+    options = "".join('<option value="%s">%s</option>\n' % (d, d) for d in plan["vintage_dates"])
+    print('<p>Last observation: 2026-12-04</p><select id="form_selected_vintage_dates" multiple="multiple">\n'
+          + options + '</select><select id="form_file_type"><option value="2026-01-01">x</option></select>')
+elif "alfred.stlouisfed.org/graph/alfredgraph.csv" in url:
+    # the history as known on each requested date: ten Fridays ending at least five days before it, restated every time
+    dates = query["vintage_date"].split(",")
+    if set(dates) & set(plan.get("vintage_fail", [])):
+        sys.stderr.write("curl: (22) The requested URL returned error: 500\n")
+        sys.exit(22)
+    dates = dates[:plan.get("vintage_columns", 12)]
+    known = {}
+    for d in dates:
+        newest = datetime.date.fromisoformat(d) - datetime.timedelta(days=5)
+        while newest.weekday() != 4:
+            newest -= datetime.timedelta(days=1)
+        for k in range(10):
+            day = (newest - datetime.timedelta(days=7 * k)).isoformat()
+            value = "%.2f" % ((newest.toordinal() % 13) / 10 - k / 100)
+            if plan.get("vintage_frozen"):
+                value = "0.50"
+            known.setdefault(day, {})[d] = value
+    print(",".join(["observation_date"] + [query["id"].split(",")[0] + "_" + d.replace("-", "") for d in dates]))
+    for day in sorted(known):
+        print(",".join([day] + [known[day].get(d, "") for d in dates]))
 elif "fred.stlouisfed.org" in url:
     series = query["id"]
     if series in plan.get("fred_fail", []):
@@ -97,7 +126,7 @@ class Fake:
         self.plan()
 
     def plan(self, **changes):
-        plan = {"key": KEY, "rows": ROWS, "last_bar": LAST_BAR}
+        plan = {"key": KEY, "rows": ROWS, "last_bar": LAST_BAR, "vintage_dates": VINTAGE_DATES}
         plan.update(changes)
         with open(os.path.join(self.bin, "plan.json"), "w") as f:
             json.dump(plan, f)
@@ -279,3 +308,83 @@ def test_a_failed_cboe_request_fails_the_run(fake):
     r = fake.run(*CBOE_WEEK)
     assert r.returncode == 0, r.stdout + r.stderr
     assert len(os.listdir(fake.path("sent/daily"))) == 5
+
+
+ONLY_VINTAGE = ["--tickers", "--fred", "--vintage"]
+
+
+def test_vintages_are_written_as_one_tidy_file_with_a_manifest_entry(fake):
+    r = fake.run(*ONLY_VINTAGE)
+    assert r.returncode == 0, r.stdout + r.stderr
+    text = fake.read("vintage/NFCI.csv")
+    assert text.splitlines()[0] == "vintage_date,observation_date,value"
+    d = pd.read_csv(fake.path("vintage/NFCI.csv"), dtype=str)
+    assert sorted(d["vintage_date"].unique()) == sorted(VINTAGE_DATES)
+    assert list(d["vintage_date"]) == sorted(d["vintage_date"])            # oldest vintage first
+    assert (d.groupby("vintage_date").size() == 10).all()
+    assert (d["observation_date"] < d["vintage_date"]).all()
+    one = d[d["vintage_date"] == "2026-12-09"]
+    assert one["observation_date"].iloc[-1] == "2026-12-04" and one["observation_date"].is_monotonic_increasing
+    assert d["value"].str.fullmatch(r"-?\d+\.\d\d").all()                   # the text as served, not a float
+    graph_calls = [c[-1] for c in fake.calls() if "alfredgraph.csv" in c[-1]]
+    assert len(graph_calls) == 2                                           # 12 dates, then 2
+    assert all(call.count("NFCI") <= 12 for call in graph_calls)
+    assert all("-A" not in c for c in fake.calls())                        # no browser user-agent
+    e = fake.manifest()["vintage/NFCI.csv"]
+    assert e["rows"] == 140 and e["vintages"] == 14
+    assert e["first_vintage"] == "2026-09-09" and e["last_vintage"] == "2026-12-09"
+    assert e["first"] == "2026-07-03" and e["last"] == "2026-12-04"
+    assert e["vintages_equal_to_the_one_before"] == []
+    assert e["downloaded"] == NOW and len(e["sha256"]) == 64
+    assert "14 vintages" in r.stdout
+    assert not os.path.exists(fake.path(".incoming"))
+
+
+def test_a_vintage_file_is_not_replaced_without_refresh(fake):
+    assert fake.run(*ONLY_VINTAGE).returncode == 0
+    before = fake.snapshot()
+    calls_before = len(fake.calls())
+    r = fake.run(*ONLY_VINTAGE, now="2026-12-13T03:00:00Z")
+    assert r.returncode == 2
+    assert os.path.join("vintage", "NFCI.csv") in r.stdout and "--refresh" in r.stdout
+    assert fake.snapshot() == before
+    assert len(fake.calls()) == calls_before
+
+    fake.plan(vintage_dates=VINTAGE_DATES[1:])                             # one release fewer this time
+    r = fake.run(*ONLY_VINTAGE, "--refresh", now="2026-12-13T03:00:00Z")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert fake.manifest()["vintage/NFCI.csv"]["vintages"] == 13
+    assert fake.read("previous/vintage/NFCI.csv") == before["vintage/NFCI.csv"]
+
+
+def test_a_failed_vintage_call_leaves_the_folder_untouched(fake):
+    assert fake.run("--tickers", "--fred", "DFF").returncode == 0
+    before = fake.snapshot()
+    fake.plan(vintage_fail=["2026-09-16"])                                 # the second call of two fails
+    r = fake.run("--tickers", "--fred", "DFF", "--vintage", "--refresh", now="2026-12-13T03:00:00Z")
+    assert r.returncode == 1
+    assert "ALFRED" in r.stdout and "FAILED" in r.stdout
+    assert fake.snapshot() == before
+
+
+def test_a_vintage_reply_with_missing_columns_is_refused(fake):
+    fake.plan(vintage_columns=11)                                          # the server cut the request short
+    r = fake.run(*ONLY_VINTAGE)
+    assert r.returncode == 1
+    assert "one column per requested date" in r.stdout
+    assert fake.snapshot() == {}
+
+
+def test_an_empty_list_of_vintage_dates_is_refused(fake):
+    fake.plan(vintage_dates=[])
+    r = fake.run(*ONLY_VINTAGE)
+    assert r.returncode == 1
+    assert "vintage dates" in r.stdout
+    assert fake.snapshot() == {}
+
+
+def test_a_listed_date_on_which_nothing_changed_is_recorded(fake):
+    fake.plan(vintage_frozen=True, vintage_dates=["2026-12-02", "2026-12-03", "2026-12-09"])
+    r = fake.run(*ONLY_VINTAGE)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert fake.manifest()["vintage/NFCI.csv"]["vintages_equal_to_the_one_before"] == ["2026-12-03"]
