@@ -6,3 +6,4 @@ data/
 cache/
 *.parquet
 *.csv
+.DS_Store
