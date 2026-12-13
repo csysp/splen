@@ -15,8 +15,8 @@ Six phases. Each ends with something that can be checked. No rule or parameter c
 ## Phase 2: One rule set, safe tracker
 
 **Goal:** the tracker cannot disagree with the backtest and cannot print a signal from bad data.
-**Requirements:** CORE-01 to CORE-06, LIVE-01, LIVE-03
-**Needs from owner:** decisions D-01 to D-04.
+**Requirements:** CORE-01 to CORE-07, LIVE-01, LIVE-03
+**Needs from owner:** decision D-04. D-02 can wait for the Phase 3 comparison.
 **Done when:**
 1. Rule spec v1.0 is written and README matches it.
 2. Parity test shows zero mismatch days between backtest and tracker on real data.
@@ -40,7 +40,7 @@ If the numbers do not reproduce, stop and find out why before Phase 4.
 
 **Goal:** restate the results with the known biases removed.
 **Requirements:** HON-01 to HON-07
-**Needs from owner:** decision D-05.
+**Needs from owner:** account type and broker margin rate.
 **Done when:**
 1. A second table shows the results with vintage NFCI, excess-of-cash Sharpe, realistic leverage and the traded cadence.
 2. The strategy is compared with a matched-exposure SPY and cash mix.
@@ -49,10 +49,10 @@ If the numbers do not reproduce, stop and find out why before Phase 4.
 ## Phase 5: Robustness and go / no-go
 
 **Goal:** find out how much of the edge survives tests the rules were not designed against.
-**Requirements:** ROB-01 to ROB-08
+**Requirements:** ROB-01 to ROB-09
 **Done when:**
 1. Go / reduce / stop criteria are written and committed before the tests run.
-2. All seven test families have run on the frozen spec and their results are committed.
+2. All seven test families and the 2× leverage variant have run on the frozen spec and their results are committed.
 3. A one-page verdict states what was learned and whether the live allocation should change.
 
 ## Phase 6: Live operations

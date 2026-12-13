@@ -49,8 +49,9 @@ See `REQUIREMENTS.md`.
 | --- | --- |
 | Freeze the rule set as spec v1.0 before any re-test; changes go through a versioned spec | Proposed |
 | One strategy module imported by both backtest and tracker | Proposed |
-| Tracker runs after every close, not weekly | Needs owner decision (D-01) |
-| Fed-easing input: WALCL or WSHOSHO | Needs owner decision (D-02) |
-| Cancel rule: block a same-day re-fire or not | Needs owner decision (D-03) |
+| Signal is checked after every close and traded when the target changes; the weekly report is a recap only (D-01) | Decided 13 Dec 2026 |
+| Fed-easing input: WALCL or WSHOSHO (D-02) | Open; Phase 3 runs both before the owner chooses |
+| After a cancel, a re-entry may fire again only on a later day that is not itself a new 20-day low (D-03) | Decided 13 Dec 2026 |
 | Re-entry may fire when exposure was not cut | Needs owner decision (D-04) |
-| How 130% is held (margin or 2× ETF) and in which account | Needs owner decision (D-05) |
+| Leverage is held on margin (D-05) | Decided 13 Dec 2026; account type still open |
+| 2× at zero flags instead of 130% | Variant to test in Phase 5 (ROB-09); not adopted |

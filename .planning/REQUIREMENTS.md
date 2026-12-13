@@ -17,7 +17,8 @@ IDs are referenced from `ROADMAP.md`. Finding IDs in brackets refer to `.plannin
 
 - **CORE-01** A `strategy` module holds every flag, the ladder, the gate and the re-entry state machine. `ref.py` and the tracker both import it; no rule is written twice. [C-02]
 - **CORE-02** The final strategy no longer depends on the regime engine or the G3 liquidity series, which do not affect its output.
-- **CORE-03** Written rule spec v1.0 that resolves decisions D-02 to D-04 and states the 40 or 41-day timer explicitly. README matches it.
+- **CORE-03** Written rule spec v1.0 that records D-01 and D-03 as decided, resolves D-02 and D-04, and states the 40 or 41-day timer explicitly. README matches it.
+- **CORE-07** Cancel rule per D-03: on the bar a new 20-day low cancels a re-entry, no new re-entry may fire. Before and after results are reported, since this changes the backtested rule.
 - **CORE-04** Parity test: backtest and tracker produce identical targets on identical inputs, on every date.
 - **CORE-05** One price basis for signals in backtest and live (total return or raw), stated in the spec. [C-02]
 - **CORE-06** Missing data never turns a flag on or off silently; NaN handling is explicit for all six flags. [C-03]
@@ -34,8 +35,8 @@ IDs are referenced from `ROADMAP.md`. Finding IDs in brackets refer to `.plannin
 - **HON-01** Finance flag rebuilt from ALFRED NFCI vintages (full history per vintage); report the difference against revised data. [C-04]
 - **HON-02** Sharpe reported excess of cash alongside the raw figure. [C-05]
 - **HON-03** Benchmark at matched exposure: constant SPY and cash mix at the strategy's average exposure, and at its volatility. [C-08]
-- **HON-04** Backtest at the cadence actually traded (weekly decision points if D-01 stays weekly).
-- **HON-05** 130% modelled as it will be held: drifting margin position or a 70/30 SPY and 2× ETF mix with fund fees and a rebalance rule. [C-09]
+- **HON-04** Execution-delay check: results with trades delayed 1 to 5 days, to show the cost of a missed daily run (D-01 is daily).
+- **HON-05** 130% modelled as it will be held: a margin position that drifts between trades, with a stated rebalance rule and the broker's margin rate (D-05). [C-09]
 - **HON-06** After-friction variant for the owner's account: cash yield of a T-bill ETF, broker margin rate, dividend withholding and FX if applicable (D-05).
 - **HON-07** Reverse-repo blanks treated as zero, not carried forward; Sahm lag set to the actual jobs-report date. [C-12]
 
@@ -48,6 +49,7 @@ IDs are referenced from `ROADMAP.md`. Finding IDs in brackets refer to `.plannin
 - **ROB-05** Pre-2005 run using the data that exists back to the 1990s, with the rules frozen.
 - **ROB-06** Cost and delay sensitivity: 2 to 20 bp, execution delayed by 1 to 5 days.
 - **ROB-07** Other assets with frozen rules: RSP, QQQ, and at least one non-US index.
+- **ROB-09** Leverage variant: 2× at zero flags in place of 130%, with daily execution, drifting margin, maintenance-margin limits and a forced-sale check on the worst days. Reported next to the 130% version; not adopted unless ROB-08 criteria are met.
 - **ROB-08** Written go / reduce / stop criteria for the live run, set before the results are read.
 
 ### Live operations (LIVE)
@@ -55,7 +57,7 @@ IDs are referenced from `ROADMAP.md`. Finding IDs in brackets refer to `.plannin
 - **LIVE-01** Validation gate: the tracker refuses to print a signal if any series is older than its allowed age, missing, or shorter than its window. It fails closed. [C-03]
 - **LIVE-02** Append-only ledger: each run stores date, input values, flags, target, order and (entered by hand) the actual fill. Live return is computed from the ledger only. [C-03]
 - **LIVE-03** Output states plainly: position to hold after today's close, and the order for the next close.
-- **LIVE-04** Scheduled run at the cadence chosen in D-01, with an alert on a change of target or a validation failure.
+- **LIVE-04** Scheduled run after every close (D-01), plus a weekly recap, with an alert on a change of target or a validation failure.
 - **LIVE-05** Network calls have timeouts; output is always valid JSON.
 - **LIVE-06** Monthly drift report: live results against the backtest's expected range and against the ROB-08 criteria.
 
@@ -74,8 +76,8 @@ IDs are referenced from `ROADMAP.md`. Finding IDs in brackets refer to `.plannin
 | Phase | Requirements |
 | --- | --- |
 | 1 | FND-01 to FND-06 |
-| 2 | CORE-01 to CORE-06, LIVE-01, LIVE-03 |
+| 2 | CORE-01 to CORE-07, LIVE-01, LIVE-03 |
 | 3 | REPRO-01 to REPRO-04 |
 | 4 | HON-01 to HON-07 |
-| 5 | ROB-01 to ROB-08 |
+| 5 | ROB-01 to ROB-09 |
 | 6 | LIVE-02, LIVE-04 to LIVE-06 |

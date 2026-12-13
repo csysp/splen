@@ -1,7 +1,7 @@
 # State
 
 **Updated:** 13 December 2026
-**Current phase:** none started; plan awaiting owner review
+**Current phase:** none started; planning, D-04 open
 **Branch:** `claude/fervent-wright-ohfkgj`
 
 ## Done so far
@@ -9,15 +9,20 @@
 - Seed code imported (commit `194275f`).
 - Five-dimension scan with independent verification; findings in `codebase/CONCERNS.md`. Nothing was run on real data.
 
-## Blocking decisions for the owner
+## Decisions
 
-| ID | Question | Why it matters | Needed by |
-| --- | --- | --- | --- |
-| D-01 | Do you check the signal and trade after every close, or once a week? | The backtest assumes every close. Weekly trading is a different strategy with different results. | Phase 2 |
-| D-02 | Fed easing in the re-entry rule: total balance sheet (WALCL, as backtested) or QE holdings only (WSHOSHO, as the tracker does)? | They differ when emergency lending jumps, as in March 2023. | Phase 2 |
-| D-03 | When a new 20-day low cancels a re-entry, may it fire again the same day? | Today it can, which makes the cancel do nothing on those days. | Phase 2 |
-| D-04 | May a re-entry fire when exposure is already 100% (only slow flags on)? | Today it can, and it then blocks cuts for 40 days. | Phase 2 |
-| D-05 | How is 130% held, and in what account type? | Decides what Phase 4 models: margin rate, 2× ETF, withholding, FX. | Phase 4 |
+| ID | Question | Status |
+| --- | --- | --- |
+| D-01 | When is the signal acted on? | **Decided:** checked after every close, traded when the target changes. The weekly report is a recap only. The tracker must run daily. |
+| D-02 | Fed easing: total balance sheet (WALCL, as backtested) or securities held outright (WSHOSHO, as the tracker does)? | **Open.** Phase 3 runs both; recommendation is WSHOSHO. |
+| D-03 | May a cancelled re-entry fire again the same day? | **Decided:** no. It may fire again only on a later day that is not itself a new 20-day low. |
+| D-04 | May a re-entry fire when exposure is already 100% (only slow flags on)? | **Open.** Recommendation: no, fire only from a cut position. Needed for Phase 2. |
+| D-05 | How is leverage held? | **Decided:** margin. Account type and broker rate still needed for Phase 4. |
+| D-06 | 2× at zero flags instead of 130%? | **Not adopted.** Tested as a variant in Phase 5 (ROB-09). |
+
+## Instruction from owner
+
+Planning phase only: no code is to be built or run until the owner says so.
 
 ## Blockers
 
