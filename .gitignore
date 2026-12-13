@@ -1,0 +1,9 @@
+.env
+*.key
+__pycache__/
+*.pyc
+data/
+cache/
+*.parquet
+*.csv
+.DS_Store
