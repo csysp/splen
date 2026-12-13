@@ -135,6 +135,7 @@ def main():
     cur = fl.iloc[-1]
     print("\nCurrent flags (as of", idx[-1].date(), "):", {k: bool(v) for k, v in cur.items()}, "count", int(n.iloc[-1]))
     print("Current exposure:", ex.iloc[-1].to_dict())
+    os.makedirs(os.path.join(HERE, "results"), exist_ok=True)
     R.to_csv(os.path.join(HERE, "results", "stress_overlay_daily.csv"))
     fl.assign(count=n).to_csv(os.path.join(HERE, "results", "stress_flags.csv"))
 

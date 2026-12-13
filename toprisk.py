@@ -11,7 +11,7 @@ High top-risk = score >= 3.  All data known at the close; trades lag two closes 
 """
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import numpy as np, pandas as pd, ref, data as D, stress_overlay as S
+import numpy as np, pandas as pd, ref, strategy, data as D, stress_overlay as S
 
 def score_frame(df):
     idx = df.index; spy = df.spy
@@ -40,23 +40,25 @@ def score_frame(df):
     return s, score, near
 
 def run(target, df):
-    idx = df.index; spy = df.spy_ret
-    dff = S.asof(S.fred_raw("DFF", 1), idx) / 100
-    pos = target.shift(2)
-    return pos * spy + (1 - pos).clip(lower=0) * dff / 252 - (pos - 1).clip(lower=0) * (dff + 0.015) / 252 - pos.diff().abs().fillna(0) * 2e-4
+    p = strategy.Params()
+    dff = S.asof(S.fred_raw("DFF", 1), df.index) / 100
+    return strategy.daily_return(strategy.held_position(target, p), df.spy_ret, dff, p)
 
 def targets(df, calm, score=None, cap=False, tighten=False, volexit=True):
-    fast = df[["credit", "finance", "vol", "trend"]].sum(axis=1); n6 = df["n"]
+    """Daily target under the ladder and volatility exit of strategy.py, with two study options near a risky top:
+    cap = at most 100%; tighten = a single fast flag counts as two. Re-entry days are taken from df."""
+    p = strategy.Params(calm_exposure=calm, vol_exit_on=volexit)
+    fast = df[strategy.FAST_FLAGS].sum(axis=1)
+    n6 = df["n"]
     hi = (score >= 3) if score is not None else pd.Series(False, df.index)
     n_eff = n6 + ((fast >= 1) & (n6 == 1) & hi & tighten).astype(int)        # 1 fast flag counts as 2 near a risky top
-    base = pd.Series(np.select([n_eff == 0, n_eff <= 1, n_eff <= 3], [calm, 1.0, 0.5], 0.0), df.index)
-    base = base.where(~(fast == 0), np.where(n6 == 0, calm, 1.0))
-    if cap: base = base.where(~hi, base.clip(upper=1.0))
-    if volexit:
-        rv10 = df.spy_ret.rolling(10).std() * np.sqrt(252)
-        base = base.where(~(rv10 > 2 * rv10.rolling(252).median()), 0.0)
+    base = strategy.base_exposure(n_eff, fast, p)
+    if cap:
+        base = base.where(~hi, base.clip(upper=1.0))
+    if p.vol_exit_on:
+        base = strategy.apply_volatility_exit(base, strategy.volatility_exit(df.spy_ret, p), p)
     ovr = df.override_days_left > 0
-    return base.where(~ovr, np.maximum(base, 1.0))
+    return base.where(~ovr, np.maximum(base, p.override_floor))
 
 if __name__ == "__main__":
     df = ref.build(final=True, calm=1.3); idx = df.index; spy = df.spy

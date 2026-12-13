@@ -149,6 +149,7 @@ def main():
     print("\nCalendar-year returns %:")
     print(yr.round(1).T.to_string())
     out = os.path.join(os.path.dirname(os.path.abspath(__file__)), "results")
+    os.makedirs(out, exist_ok=True)
     tab.to_csv(os.path.join(out, "long_only.csv"), index=False)
     pd.DataFrame(res).to_csv(os.path.join(out, "long_only_daily.csv"))
 

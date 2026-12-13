@@ -279,7 +279,7 @@ def regime_fit(reg, mf):
     col = {s: j for j, s in enumerate(SECTORS)}
     real = mf["DFII10"].values
     for k, (q, l) in enumerate(zip(reg["quadrant"].values, reg["liq_state"].values)):
-        if q is None:
+        if pd.isna(q):          # no quadrant yet: None, or NaN once pandas stores the column as strings
             continue
         longs, shorts = QUADRANT_TILTS[q]
         row = np.zeros(len(SECTORS))

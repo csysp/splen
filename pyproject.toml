@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "splen"
+version = "1.0.0"
+description = "Backtest and tracker for a SPY exposure overlay driven by six stress flags"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "pandas>=3.0,<4",
+    "numpy>=2.0,<3",
+]
+
+[project.optional-dependencies]
+# data.fetch_prices (Yahoo) and the plotting in reversal_backtest.py
+legacy = ["yfinance", "matplotlib"]
+test = ["pytest>=8"]
+
+# The scripts are run from the repository root and are not installed as a package:
+# "pip install .[test]" only brings in the dependencies.
+[tool.setuptools]
+py-modules = []
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

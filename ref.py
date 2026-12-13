@@ -1,48 +1,23 @@
-"""Reference strategy: exposure series + diagnostics (B6 + liquidity-gated re-entry)."""
+"""Reference strategy: exposure series + diagnostics (B6 + liquidity-gated re-entry).
+
+The rules live in strategy.py; this module keeps the build() call and the year trace."""
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import numpy as np, pandas as pd, data as D, engine as E, stress_overlay as S, v_bottom as V, liquidity as LQ
+import pandas as pd
+import strategy
+
+COLUMNS = ["credit", "finance", "vol", "trend", "rotation", "liquidity", "n", "target", "held", "override_days_left",
+           "reentry_fired", "reentry_cancelled", "rec_vol_crush", "rec_breadth", "rec_credit_turn", "rec_fed_easing",
+           "spy", "spy_ret", "strat_ret", "core_liq_13w", "vix"]
+
 
 def build(final=True, calm=2.0, volexit=True):
     """Defaults are the current rules of TRADING_ENGINE_MASTER_SPEC.md (200% at zero flags, volatility exit on).
     final=True: current strategy - slow flags (rotation, liquidity) cannot cut on their own;
     re-entry gate = core liquidity expanding OR (2y yield down >= 0.25pp in 21 days AND real-time Sahm < 0.30)."""
-    P = D.load_prices(); px = P["SPY"]["close"]; idx = px.index
-    f = E.build_inputs(P, D.load_fred_first(idx))
-    fl = S.flags_frame(P, f, idx, {"credit_pp": 0.25, "vix_mult": 1.25, "ma": 200})
-    L = LQ.liquidity(idx)
-    fl["liquidity"] = ~L["usc_exp"]
-    cols = ["credit", "finance", "vol", "trend", "rotation", "liquidity"]
-    n6 = fl[cols].sum(axis=1)
-    base = pd.Series(np.select([n6 == 0, n6 <= 1, n6 <= 3], [calm, 1.0, 0.5], 0.0), idx)
-    gate = L["usc_exp"].copy()
-    if final:
-        nfast = fl[["credit", "finance", "vol", "trend"]].sum(axis=1)
-        base = pd.Series(np.where(nfast == 0, np.where(n6 == 0, calm, 1.0), base), idx)
-        y2 = S.asof(S.fred_raw("DGS2", 1), idx); sahm = S.asof(S.fred_raw("SAHMREALTIME", 36), idx)
-        gate = gate | ((y2.diff(21) <= -0.25) & (sahm < 0.30))
-    if volexit:   # 10-day realized vol above 2x its 1-year median -> 0% (does not override an active re-entry)
-        rv10 = px.pct_change().rolling(10).std() * np.sqrt(252)
-        base = base.where(~(rv10 > 2 * rv10.rolling(252).median()), 0.0)
-    rec = V.recovery_flags(P, idx); cnt = rec.sum(axis=1).values
-    low = (px <= px.rolling(20).min()).values
-    out = base.values.copy(); ov = np.zeros(len(idx), int); fire = np.zeros(len(idx), bool); cancel = np.zeros(len(idx), bool); left = 0
-    for k in range(len(idx)):
-        if left > 0:
-            if low[k]: left = 0; cancel[k] = True
-            else:
-                left -= 1; out[k] = max(out[k], 1.0); ov[k] = left + 1; continue
-        if n6.values[k] >= 2 and cnt[k] >= 2 and gate.values[k]:
-            left = 40; out[k] = max(out[k], 1.0); ov[k] = 41; fire[k] = True
-    dff = S.asof(S.fred_raw("DFF", 1), idx) / 100
-    pos = pd.Series(out, idx).shift(2)
-    spy = px.pct_change()
-    ret = pos * spy + (1 - pos).clip(lower=0) * dff / 252 - (pos - 1).clip(lower=0) * (dff + 0.015) / 252 - pos.diff().abs().fillna(0) * 2e-4
-    df = fl[cols].copy(); df["n"] = n6; df["target"] = out; df["held"] = pos; df["override_days_left"] = ov
-    df["reentry_fired"] = fire; df["reentry_cancelled"] = cancel
-    df = df.join(rec.add_prefix("rec_")); df["spy"] = px; df["spy_ret"] = spy; df["strat_ret"] = ret
-    df["core_liq_13w"] = L["us_core_13w"]; df["vix"] = S.asof(S.fred_raw("VIXCLS", 1), idx)
-    return df
+    p = strategy.Params(calm_exposure=calm, slow_flags_cannot_cut_alone=final, vol_exit_on=volexit)
+    return strategy.build(p)[COLUMNS]
+
 
 if __name__ == "__main__":
     yr = sys.argv[1] if len(sys.argv) > 1 else "2019"
