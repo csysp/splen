@@ -14,7 +14,9 @@ Scan of 13 December 2026 on commit `194275f`. Five reviewers (timing, return acc
 
 ## Major
 
-### C-01 No script produces the headline results
+### C-01 No script produces the headline results (resolved 13 December 2026)
+`report.py` now computes them and they reproduce on fresh data; see `.planning/STATE.md`. Original finding:
+
 `ref.py:43-66` prints a one-year trace only. Nothing computes return per year, Sharpe, drawdown, trades per year or the re-entry count for `build(final=True)`. The stats in `stress_overlay.py`, `v_bottom.py` and `liquidity.py` are for earlier five-flag variants. No outputs are committed and git history is one commit, so 12.6%, 0.81 / 1.14, −21% and "rules fixed before the first run" cannot be checked.
 
 ### C-02 The live tracker is not the backtested rule set

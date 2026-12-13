@@ -70,7 +70,7 @@ If the numbers do not reproduce, stop and find out why before Phase 4.
 | --- | --- |
 | 1 Foundation and data | Not started |
 | 2 One rule set, safe tracker | Not started |
-| 3 Reproduce the record | Not started |
+| 3 Reproduce the record | Headline reproduced 13 Dec 2026; truncation test and re-entry breakdown remain |
 | 4 Honest numbers | Not started |
-| 5 Robustness and go / no-go | Not started |
+| 5 Robustness and go / no-go | 2x variant run once (see STATE.md); rest not started |
 | 6 Live operations | Not started |

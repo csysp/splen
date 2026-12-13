@@ -1,0 +1,95 @@
+"""Headline results for the final strategy (ref.build(final=True)), with fairness checks.
+
+    python report.py                 # headline table, yearly returns, matched-exposure benchmarks
+    python report.py --green 2.0     # same, with exposure on zero-flag days set to 2.0 instead of 1.3
+
+Sharpe is shown raw (as in the build record) and excess of cash (fed funds). The matched benchmarks
+are constant SPY/cash mixes at the strategy's average exposure and at its volatility.
+With --green, a second simulation lets the margin position drift between trades instead of
+rebalancing to the target every day, and reports the highest leverage reached.
+"""
+import argparse
+import numpy as np, pandas as pd
+import ref, stress_overlay as S
+
+MARGIN_SPREAD, TC = 0.015, 2e-4
+PERIODS = [("2005-end", slice(None)), ("2005-17", slice("2005", "2017")), ("2018-end", slice("2018", None)), ("2015-25", slice("2015", "2025"))]
+
+
+def st(r, rf):
+    r = r.dropna(); rf = rf.reindex(r.index)
+    eq = (1 + r).cumprod()
+    return {"CAGR_%": ((1 + r).prod() ** (252 / len(r)) - 1) * 100, "Vol_%": r.std() * 252 ** .5 * 100,
+            "Sharpe_raw": r.mean() / r.std() * 252 ** .5, "Sharpe_excess": (r - rf).mean() / r.std() * 252 ** .5,
+            "MaxDD_%": (eq / eq.cummax() - 1).min() * 100}
+
+
+def model_ret(pos, spy, dff, spread=MARGIN_SPREAD):
+    """Same formula as ref.py: exposure reset to target every day, cost only when the target changes."""
+    return pos * spy + (1 - pos).clip(lower=0) * dff / 252 - (pos - 1).clip(lower=0) * (dff + spread) / 252 - pos.diff().abs().fillna(0) * TC
+
+
+def drift_ret(pos, spy, dff, spread=MARGIN_SPREAD):
+    """Trade only when the target changes; between trades shares and loan are left alone, so leverage drifts."""
+    p, r, f = pos.values, spy.values, dff.values
+    eq, assets, cash = 1.0, p[0], 1.0 - p[0]
+    out, lev = np.zeros(len(p)), np.zeros(len(p))
+    for k in range(len(p)):
+        if k and p[k] != p[k - 1]:                      # rebalance at the prior close to the new target
+            new = p[k] * eq
+            eq -= abs(new - assets) * TC
+            assets, cash = p[k] * eq, eq - p[k] * eq
+        e0 = eq
+        assets *= 1 + r[k]
+        cash *= 1 + ((f[k] + spread) if cash < 0 else f[k]) / 252
+        eq = assets + cash
+        out[k] = eq / e0 - 1
+        lev[k] = assets / eq if eq > 0 else np.inf
+    return pd.Series(out, pos.index), pd.Series(lev, pos.index)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--green", type=float, default=1.3, help="exposure on zero-flag days (default 1.3)")
+    a = ap.parse_args()
+    df = ref.build(final=True).loc["2005-01-01":]
+    idx = df.index
+    dff = S.asof(S.fred_raw("DFF", 1), idx) / 100; rf = dff / 252
+    spy = df["spy_ret"]
+    held = df["held"].where(df["held"] < 1.25, a.green)
+    strat = model_ret(held, spy, dff)
+    avg = held.mean(); volm = strat.std() / spy.std()
+    series = {"strategy": strat, "SPY": spy, f"mix {avg:.0%} SPY (same avg exposure)": avg * spy + (1 - avg) * rf,
+              f"mix {volm:.0%} SPY (same vol)": volm * spy + (1 - volm) * rf}
+    drift = lev = None
+    if a.green != 1.3:
+        series["strategy at 130% (reference)"] = df["strat_ret"]
+        drift, lev = drift_ret(held, spy, dff)
+        series["strategy, margin left to drift"] = drift
+        series["strategy, margin at fed funds + 3%"] = model_ret(held, spy, dff, 0.03)
+    print(f"{idx[0].date()} to {idx[-1].date()}, {len(df)} days; exposure on zero-flag days = {a.green:.0%}")
+    rows = {(nm, lab): st(r.loc[sl], rf) for nm, sl in PERIODS for lab, r in series.items()}
+    print(pd.DataFrame(rows).T.round(2).to_string())
+    yrs = len(df) / 252
+    print(f"\navg exposure {avg:.1%}; days exposure changes per year {(held.diff().abs() > 1e-9).sum() / yrs:.1f}; turnover per year {held.diff().abs().sum() / yrs:.1f}x")
+    print("days at each exposure:", held.round(2).value_counts().sort_index().to_dict())
+    f, c = df["reentry_fired"], df["reentry_cancelled"]
+    print(f"re-entry fires {int(f.sum())}; cancels {int(c.sum())}; cancel and fire on the same day {int((f & c).sum())}")
+    m = pd.DataFrame({"s": strat, "b": spy}).resample("ME").agg(lambda r: (1 + r).prod() - 1)
+    print(f"capture of SPY up months {m.s[m.b > 0].sum() / m.b[m.b > 0].sum():.0%}, down months {m.s[m.b < 0].sum() / m.b[m.b < 0].sum():.0%}")
+    y = pd.DataFrame({k: v for k, v in series.items() if not k.startswith("mix")}).groupby(idx.year).agg(lambda r: ((1 + r).prod() - 1) * 100).round(1)
+    print("\nYearly returns, %"); print(y.T.to_string())
+    if lev is not None:
+        g = held >= 1.25
+        w = (1 + strat).rolling(5).apply(np.prod, raw=True) - 1
+        print(f"\nWorst day {strat.min():.1%} on {strat.idxmin().date()} (SPY {spy[strat.idxmin()]:.1%}); worst 5 days {w.min():.1%} ending {w.idxmin().date()}")
+        print(f"Worst SPY day while at {a.green:.0%}: {spy[g].min():.1%} on {spy[g].idxmin().date()}")
+        print(f"Margin left to drift: highest leverage reached {lev.max():.2f}x on {lev.idxmax().date()} (a 25% maintenance requirement is breached at 4.00x)")
+        seg = (g != g.shift()).cumsum()[g]
+        runs = pd.DataFrame({"days": g[g].groupby(seg).size(), "spy_%": spy[g].groupby(seg).apply(lambda r: ((1 + r).prod() - 1) * 100),
+                             "end": pd.Series(idx[g], idx[g]).groupby(seg).last()})
+        print(f"Zero-flag runs: {len(runs)}; median length {runs.days.median():.0f} days; SPY return over a run: median {runs['spy_%'].median():.1f}%, worst {runs['spy_%'].min():.1f}% (ending {runs.loc[runs['spy_%'].idxmin(), 'end'].date()}); runs that lost money {int((runs['spy_%'] < 0).sum())}")
+
+
+if __name__ == "__main__":
+    main()
