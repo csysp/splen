@@ -3,7 +3,7 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, pandas as pd, data as D, engine as E, stress_overlay as S, v_bottom as V, liquidity as LQ
 
-def build(final=True):
+def build(final=True, calm=1.3, volexit=False):
     """final=True: current strategy - slow flags (rotation, liquidity) cannot cut on their own;
     re-entry gate = core liquidity expanding OR (2y yield down >= 0.25pp in 21 days AND real-time Sahm < 0.30)."""
     P = D.load_prices(); px = P["SPY"]["close"]; idx = px.index
@@ -13,13 +13,16 @@ def build(final=True):
     fl["liquidity"] = ~L["usc_exp"]
     cols = ["credit", "finance", "vol", "trend", "rotation", "liquidity"]
     n6 = fl[cols].sum(axis=1)
-    base = pd.Series(np.select([n6 == 0, n6 <= 1, n6 <= 3], [1.3, 1.0, 0.5], 0.0), idx)
+    base = pd.Series(np.select([n6 == 0, n6 <= 1, n6 <= 3], [calm, 1.0, 0.5], 0.0), idx)
     gate = L["usc_exp"].copy()
     if final:
         nfast = fl[["credit", "finance", "vol", "trend"]].sum(axis=1)
-        base = pd.Series(np.where(nfast == 0, np.where(n6 == 0, 1.3, 1.0), base), idx)
+        base = pd.Series(np.where(nfast == 0, np.where(n6 == 0, calm, 1.0), base), idx)
         y2 = S.asof(S.fred_raw("DGS2", 1), idx); sahm = S.asof(S.fred_raw("SAHMREALTIME", 36), idx)
         gate = gate | ((y2.diff(21) <= -0.25) & (sahm < 0.30))
+    if volexit:   # 10-day realized vol above 2x its 1-year median -> 0% (does not override an active re-entry)
+        rv10 = px.pct_change().rolling(10).std() * np.sqrt(252)
+        base = base.where(~(rv10 > 2 * rv10.rolling(252).median()), 0.0)
     rec = V.recovery_flags(P, idx); cnt = rec.sum(axis=1).values
     low = (px <= px.rolling(20).min()).values
     out = base.values.copy(); ov = np.zeros(len(idx), int); fire = np.zeros(len(idx), bool); cancel = np.zeros(len(idx), bool); left = 0

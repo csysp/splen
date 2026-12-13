@@ -5,7 +5,8 @@ or 'datetime,close'). FRED and Cboe are fetched here. Prints one JSON object.
 
 Rules:
   stress flags: fast = credit, finance (NFCI), vol (VIX), trend (SPY<200d); slow = rotation, liquidity
-  exposure: 0 flags 130%; only slow flags on -> 100%; else 1 flag 100%, 2-3 50%, 4-6 0%
+  exposure: 0 flags 200%; only slow flags on -> 100%; else 1 flag 100%, 2-3 50%, 4-6 0%
+  volatility exit: SPY 10-day realized vol > 2x its 1-year median -> 0% (an active re-entry still sets 100%)
   re-entry: exposure cut (2+ flags) AND 2+ recovery flags AND (core liquidity up 13w OR
             (2y yield down >= 0.25pp in 21 days AND real-time Sahm < 0.30)) -> 100% for 40 trading days,
             cancelled by a new 20-day SPY low
@@ -16,7 +17,8 @@ import io, json, os, subprocess, sys
 import numpy as np
 import pandas as pd
 
-LIVE_START = pd.Timestamp("2026-12-11")
+LIVE_START = pd.Timestamp("2026-05-31")   # paper run starts with the 1 June 2026 session
+CAPITAL = 100_000
 SECT = ["XLK", "XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLRE", "XLU"]
 LAGS = {"ICSA": 6, "CFNAI": 57, "INDPRO": 48, "CPILFESL": 45, "T5YIE": 1, "BAA10Y": 1, "NFCI": 5, "VIXCLS": 1,
         "WSHOSHO": 2, "WTREGEN": 2, "RRPONTSYD": 1, "DFF": 1, "DGS2": 1, "SAHMREALTIME": 36}
@@ -120,7 +122,7 @@ def regime(D, idx):
     return R, w
 
 
-def main(folder):
+def main(folder, since=None):
     D = {s: fred(s) for s in LAGS}
     today = pd.Timestamp.today().normalize()
     spy = load_px(folder, "SPY")
@@ -150,8 +152,11 @@ def main(folder):
     fl["liquidity"] = ~(core13 > 0)
     fast = fl[["credit", "finance", "vol", "trend"]].sum(axis=1)
     n6 = fast + fl[["rotation", "liquidity"]].sum(axis=1)
-    base = np.select([n6 == 0, n6 <= 1, n6 <= 3], [1.3, 1.0, 0.5], 0.0)
-    base = np.where(fast == 0, np.where(n6 == 0, 1.3, 1.0), base)
+    base = np.select([n6 == 0, n6 <= 1, n6 <= 3], [2.0, 1.0, 0.5], 0.0)
+    base = np.where(fast == 0, np.where(n6 == 0, 2.0, 1.0), base)
+    rv10 = spy.pct_change().rolling(10).std() * np.sqrt(252)
+    volx = (rv10 > 2 * rv10.rolling(252).median()).values
+    base = np.where(volx, 0.0, base)          # volatility exit; an active re-entry still lifts exposure to 100%
     # re-entry
     hi = vix.rolling(20).max()
     ma10 = C.rolling(10).mean(); valid = ma10.notna()
@@ -205,6 +210,22 @@ def main(folder):
         sm = pcs.rolling(10).mean().dropna()
         hedge = {"index_pc_10d": round(float(sm.iloc[-1]), 2),
                  "rank_vs_past_year": round(float((sm.iloc[-253:-1] < sm.iloc[-1]).mean()), 2)}
+    # top-risk score (context only): divergences counted while SPY is within 5% of its 52-week high
+    rsp = load_px(folder, "RSP")
+    near = bool(spy.iloc[-1] >= 0.95 * spy.rolling(252, min_periods=60).max().iloc[-1])
+    ma50 = C.rolling(50).mean(); v50 = ma50.notna()
+    top = {}
+    if rsp is not None:
+        ratio = rsp.reindex(idx) / spy
+        top["narrow"] = bool(ratio.iloc[-1] / ratio.iloc[-64] - 1 <= -0.02)
+    last_ok = ma50.iloc[-1].notna() & C.iloc[-1].notna()
+    top["breadth"] = bool((C.iloc[-1][last_ok] > ma50.iloc[-1][last_ok]).mean() < 0.5)
+    top["credit"] = bool(baa.iloc[-1] >= baa.rolling(63).min().iloc[-1] + 0.20)
+    top["vol_w_price"] = bool((vix.iloc[-1] / vix.iloc[-22] - 1 >= 0.15) and (spy.iloc[-1] / spy.iloc[-22] - 1 > 0))
+    top["complacent"] = bool(hedge is not None and hedge["rank_vs_past_year"] <= 0.2)
+    top["defensive"] = bool(fl["rotation"].iloc[-1])
+    top["late_cycle"] = bool(sahm.iloc[-1] - sahm.iloc[-64] >= 0.15)
+    top_score = sum(top.values()) if near else 0
     R, w = regime(D, pd.bdate_range("2003-01-01", today))
     k = -1
     out = {
@@ -218,6 +239,9 @@ def main(folder):
         "verbal_pivot": {"y2_change_21d_pp": round(float(y2.diff(21).iloc[k]), 2), "sahm": round(float(sahm.iloc[k]), 2),
                          "on": bool(pivot.iloc[k])},
         "reentry_override_active": bool(override[-1]),
+        "volatility_exit_on": bool(volx[-1]), "realized_vol_10d_pct": round(float(rv10.iloc[-1]) * 100, 1),
+        "realized_vol_exit_level_pct": round(float(2 * rv10.rolling(252).median().iloc[-1]) * 100, 1),
+        "top_risk": {"score": int(top_score), "near_52w_high": near, "signals": top},
         "reentry_events_last_60d": [f"fired {d.date()}" for d in idx[-60:][fired[-60:]]] +
                                    [f"cancelled {d.date()}" for d in idx[-60:][cancelled[-60:]]],
         "correction_over_since": over_since,
@@ -229,8 +253,15 @@ def main(folder):
         "institutional_hedging": hedge,
         "week": {"spy_pct": round(wk_spy * 100, 2), "strategy_pct": round(wk_strat * 100, 2),
                  "days": {str(d.date()): {"target": int(round(exp.loc[d] * 100)), "flags": int(n6.loc[d])} for d in wk}},
-        "live_since_2026_12_11": {"spy_pct": round(live_spy * 100, 2), "strategy_pct": round(live_strat * 100, 2),
-                                  "trading_days": int(live.sum())},
+        "paper_run_since_2026_06_01": {"portfolio_usd": round(CAPITAL * (1 + live_strat)), "spy_usd": round(CAPITAL * (1 + live_spy)),
+                                       "strategy_pct": round(live_strat * 100, 2), "spy_pct": round(live_spy * 100, 2),
+                                       "trading_days": int(live.sum()), "note": "price returns only (dividends excluded)"},
+        "since_last_row": None if since is None else {
+            "from_after": str(pd.Timestamp(since).date()),
+            "strategy_pct": round(float((1 + strat[idx > pd.Timestamp(since)]).prod() - 1) * 100, 3),
+            "spy_pct": round(float((1 + r[idx > pd.Timestamp(since)]).prod() - 1) * 100, 3),
+            "exposure_changes": [f"{d.date()}: {int(round(a*100))}%->{int(round(b*100))}%" for d, a, b in
+                                 zip(idx[1:], exp.values[:-1], exp.values[1:]) if a != b and d > pd.Timestamp(since)]},
         "regime": {"quadrant": R["quadrant"].iloc[-1], "previous_week": R["quadrant"].iloc[-2],
                    "changed_this_week": bool(R["changed"].iloc[-1]), "gauge": R["level"].iloc[-1],
                    "gauge_prev_week": R["level"].iloc[-2],
@@ -245,4 +276,4 @@ def main(folder):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "prices")
+    main(sys.argv[1] if len(sys.argv) > 1 else "prices", sys.argv[2] if len(sys.argv) > 2 else None)

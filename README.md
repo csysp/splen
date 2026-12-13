@@ -33,7 +33,6 @@ Python 3.11+, pandas, numpy, curl. Network access to fred.stlouisfed.org, plus (
 | `liquidity.py` | US net, core (QE holdings) and G3 liquidity, used as a re-entry gate and as a sixth flag |
 | `putcall.py` | Cboe put/call: retail fear vs institutional hedging |
 | `ref.py` | **Final strategy** (`build(final=True)`): exposure series and diagnostics; `python ref.py 2019` traces a year |
-| `report.py` | Headline results for the final strategy, with excess-of-cash Sharpe and matched-exposure benchmarks; `--green 2.0` tests higher exposure on zero-flag days |
 | `weekly_watch.py` | **Live tracker** for the final rules (needs ~320 days of ETF prices in a folder) |
 | `regime_watch.py`, `daily_watch.py` | Earlier live trackers (regime gauge only; pre-final daily version) |
 | `data/events.json` | FOMC, CPI and jobs-report dates, 2005–2026 |
