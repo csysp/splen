@@ -14,7 +14,7 @@ The signal that is acted on must be the rule set that was backtested, computed o
 - The spec's results reproduce from the repo code on fresh data (see `STATE.md`).
 - It is a paper run of $100,000; no real money follows it.
 - Still true from the first scan (`codebase/CONCERNS.md`): the tracker is a separate copy of the rules, gives a normal-looking signal on stale data and keeps no record; the NFCI flag uses revised data; the final rule set has no robustness tests.
-- Seven questions need the owner and sixteen smaller grey areas have defaults: `OPEN-QUESTIONS.md`.
+- Eight questions need the owner and sixteen smaller grey areas have defaults: `OPEN-QUESTIONS.md`.
 
 ## Requirements
 

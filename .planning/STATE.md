@@ -50,6 +50,6 @@ Planning phase: no building beyond what the owner asks for explicitly.
 
 ## Blockers
 
-- Answers to Q-01 to Q-07 in `OPEN-QUESTIONS.md`.
+- Answers to Q-01 to Q-07 and Q-24 in `OPEN-QUESTIONS.md`.
 - ALFRED vintages (HON-01) need a FRED API key.
 - Cboe put/call history is not downloaded, so `paper.py` and the `toprisk.py` study cannot run here.

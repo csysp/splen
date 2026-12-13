@@ -46,6 +46,22 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 - **Gap:** the volatility exit added three parameters (10 days, 2×, 252 days) on 13 December with no robustness test. Hand-set exposure cannot be backtested or checked for parity.
 - **Default:** this spec is treated as frozen version 1.0. Section 9 items stay open items and are tested on full history in Phase 5 before any adoption. Any hand override is logged in the ledger as an override.
 
+### Q-24 What counts as "QE"?
+- **Why it is open:** the owner asked on 13 December which QE is meant. The spec uses the idea in three places without defining it: the liquidity flag (4.2), the re-entry gate (4.6, D8) and the Fed-easing recovery flag (4.5).
+- **Spec and code today:** QE holdings = FRED `WSHOSHO`, the Fed's securities held outright. That is Treasuries, mortgage-backed securities and agency debt together, at face value, weekly (Wednesday level, published Thursday). "Core liquidity" is that figure minus the Treasury's cash account (TGA) minus overnight reverse repo.
+- **What it leaves out, on purpose:** emergency lending (discount window, 2008 facilities, the March 2023 bank programme) and central-bank swap lines. D8 excludes them because they made the signal read 2008 as easing.
+- **Grey areas:**
+  - **Purchases that are not stimulus.** The series rises on any purchase. The late-2019 Treasury-bill purchases were described by the Fed as reserve management, not QE, yet they count here.
+  - **Treasuries against mortgage bonds.** They are summed. A run-off in one offset by buying the other reads as no change.
+  - **QT.** Shrinking holdings turn the liquidity flag on and close the gate; a slower pace of QT does not count as easing.
+  - **Announcement against settlement.** The series moves when purchases settle, days or weeks after an announcement. Markets move on the announcement.
+  - **TGA and reverse repo are not QE.** They are in "core liquidity", so the flag and gate can flip with no change in Fed holdings (a debt-ceiling drawdown, for example).
+  - **Level against pace.** The flag uses the 13-week change of core liquidity; the recovery flag uses a 4-week rise of 3% or more in the balance sheet. The two can disagree.
+  - **Which series for the recovery flag.** See Q-01: the spec text says holdings, the backtest uses total assets.
+  - **Other central banks.** ECB and Bank of Japan holdings were tested as a gate and rejected (spec section 8); they are not part of the definition.
+- **Default:** QE means `WSHOSHO` as in D8, all security types summed, measured when settled. No change to code.
+- **To settle it:** the owner states which of the grey areas matter. Any alternative definition (Treasuries only, announcement dates, excluding bill purchases) is a new rule and goes through a full-history test in Phase 5 (ROB-11).
+
 ## B. Wording gaps: small effect, default chosen
 
 | ID | Grey area | Spec | Code | Measured effect | Default |
