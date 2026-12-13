@@ -15,8 +15,8 @@ Six phases. Each ends with something that can be checked. No rule or parameter c
 ## Phase 2: One rule set, safe tracker
 
 **Goal:** the tracker cannot disagree with the backtest and cannot print a signal from bad data.
-**Requirements:** CORE-01 to CORE-07, LIVE-01, LIVE-03
-**Needs from owner:** decision D-04. D-02 can wait for the Phase 3 comparison.
+**Requirements:** CORE-01 to CORE-08, LIVE-01, LIVE-03
+**Needs from owner:** nothing further. D-02 waits for the Phase 3 comparison.
 **Done when:**
 1. Rule spec v1.0 is written and README matches it.
 2. Parity test shows zero mismatch days between backtest and tracker on real data.

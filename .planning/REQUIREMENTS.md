@@ -17,7 +17,8 @@ IDs are referenced from `ROADMAP.md`. Finding IDs in brackets refer to `.plannin
 
 - **CORE-01** A `strategy` module holds every flag, the ladder, the gate and the re-entry state machine. `ref.py` and the tracker both import it; no rule is written twice. [C-02]
 - **CORE-02** The final strategy no longer depends on the regime engine or the G3 liquidity series, which do not affect its output.
-- **CORE-03** Written rule spec v1.0 that records D-01 and D-03 as decided, resolves D-02 and D-04, and states the 40 or 41-day timer explicitly. README matches it.
+- **CORE-03** Written rule spec v1.0 that records D-01 and D-03 as decided, records D-04 as decided, resolves D-02, and states the 40 or 41-day timer explicitly. README matches it.
+- **CORE-08** Re-entry trigger per D-04: fires only when the target exposure before the override is below 100%. Before and after results are reported.
 - **CORE-07** Cancel rule per D-03: on the bar a new 20-day low cancels a re-entry, no new re-entry may fire. Before and after results are reported, since this changes the backtested rule.
 - **CORE-04** Parity test: backtest and tracker produce identical targets on identical inputs, on every date.
 - **CORE-05** One price basis for signals in backtest and live (total return or raw), stated in the spec. [C-02]
@@ -76,7 +77,7 @@ IDs are referenced from `ROADMAP.md`. Finding IDs in brackets refer to `.plannin
 | Phase | Requirements |
 | --- | --- |
 | 1 | FND-01 to FND-06 |
-| 2 | CORE-01 to CORE-07, LIVE-01, LIVE-03 |
+| 2 | CORE-01 to CORE-08, LIVE-01, LIVE-03 |
 | 3 | REPRO-01 to REPRO-04 |
 | 4 | HON-01 to HON-07 |
 | 5 | ROB-01 to ROB-09 |

@@ -52,6 +52,6 @@ See `REQUIREMENTS.md`.
 | Signal is checked after every close and traded when the target changes; the weekly report is a recap only (D-01) | Decided 13 Dec 2026 |
 | Fed-easing input: WALCL or WSHOSHO (D-02) | Open; Phase 3 runs both before the owner chooses |
 | After a cancel, a re-entry may fire again only on a later day that is not itself a new 20-day low (D-03) | Decided 13 Dec 2026 |
-| Re-entry may fire when exposure was not cut | Needs owner decision (D-04) |
+| A re-entry fires only from a cut position, exposure below 100% (D-04) | Decided 13 Dec 2026 |
 | Leverage is held on margin (D-05) | Decided 13 Dec 2026; account type still open |
 | 2× at zero flags instead of 130% | Variant to test in Phase 5 (ROB-09); not adopted |
