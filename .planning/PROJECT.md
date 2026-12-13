@@ -2,29 +2,27 @@
 
 ## What this is
 
-A long-only exposure overlay on SPY. Six stress flags set exposure between 0% and 130%, a gated re-entry rule catches V-bottoms, and a weekly tracker reports the live signal. It replaced a sector-rotation engine that failed every test; that engine's code is kept as a record only.
+A long-only exposure overlay on SPY, defined by `TRADING_ENGINE_MASTER_SPEC.md`. Six stress flags set exposure between 0% and 200%, a volatility exit goes to cash when realized volatility spikes, a gated re-entry rule catches V-bottoms, and a weekly tracker reports the signal. It replaced a sector-rotation engine that failed every test; that engine's code is kept as a record and for the regime gauge.
 
 ## Core value
 
-The live signal must be the same rule set that was backtested, computed on data that was available at the time, and its track record must be auditable. If that fails, nothing else matters.
+The signal that is acted on must be the rule set that was backtested, computed on data that was available at the time, with an auditable record. If that fails, nothing else matters.
 
 ## Current state (13 December 2026)
 
-- Seed commit `194275f`: 17 Python files, about 3,000 lines, no data, no tests, no outputs.
-- The strategy is reported live since the close of 11 December 2026.
-- A verified scan (`.planning/codebase/CONCERNS.md`) found no look-ahead in the signal-to-return path, but:
-  - no script reproduces the headline results (12.6%/yr, Sharpe 0.81 / 1.14, −21% drawdown);
-  - the live tracker is a hand-copied re-implementation that differs from the backtest in four inputs;
-  - the tracker fails open on stale or missing data and keeps no record;
-  - the first-release data claim does not hold for the final strategy (NFCI is revised data);
-  - no robustness test exists for the final rule set.
+- The spec is the authority and is treated as frozen version 1.0.
+- The spec's results reproduce from the repo code on fresh data (see `STATE.md`).
+- It is a paper run of $100,000; no real money follows it.
+- Still true from the first scan (`codebase/CONCERNS.md`): the tracker is a separate copy of the rules, gives a normal-looking signal on stale data and keeps no record; the NFCI flag uses revised data; the final rule set has no robustness tests.
+- Seven questions need the owner and sixteen smaller grey areas have defaults: `OPEN-QUESTIONS.md`.
 
 ## Requirements
 
 ### Validated
 
-- Signal at close t, trade at close t+1 (`shift(2)`), trailing windows only: confirmed by reading and by a synthetic truncation test.
-- Exposure ladder, slow-flag rule, re-entry gate and timer are the same in `ref.py` and `weekly_watch.py`.
+- Signal at close t, trade at close t+1; trailing windows only.
+- Spec section 6 and the paper-run value reproduce (REPRO-01, REPRO-02).
+- The edge is not explained by average exposure or volatility: matched constant mixes earn 9.6% to 10.8% a year against 15.8%.
 
 ### Active
 
@@ -32,26 +30,23 @@ See `REQUIREMENTS.md`.
 
 ### Out of scope
 
-- Reviving sector rotation, long/short or the macro layer: all failed and are documented.
-- New signals or parameter changes before Phase 5 is complete: any change made now adds to the hindsight problem.
+- Everything in spec section 8 (sector rotation, shorting, macro sizing and the other rejected ideas).
+- New parameters or tuning on 2026 data (spec section 10).
 - Broker integration and automated order placement.
 
 ## Constraints
 
 - **Data**: Twelve Data (basic plan, 5,000 rows per call) and Alpha Vantage keys; FRED, ALFRED, CFTC and Cboe hosts must be allowed in the environment. AAII is not obtainable.
-- **Sample**: about three bear markets and 23 re-entries. No test can make this a large sample.
-- **Hindsight**: the 2018–26 window is no longer out of sample; live results from 11 December 2026 are the only clean test.
+- **Sample**: about three bear markets and 26 re-entries. No test can make this a large sample.
+- **Hindsight**: the 2018–26 window is no longer out of sample; results after 13 December 2026, when the current rules were fixed, are the only clean test.
 - **Stack**: Python 3.11+, pandas 3, numpy 2.
 
 ## Key decisions
 
 | Decision | Status |
 | --- | --- |
-| Freeze the rule set as spec v1.0 before any re-test; changes go through a versioned spec | Proposed |
-| One strategy module imported by both backtest and tracker | Proposed |
-| Signal is checked after every close and traded when the target changes; the weekly report is a recap only (D-01) | Decided 13 Dec 2026 |
-| Fed-easing input: WALCL or WSHOSHO (D-02) | Open; Phase 3 runs both before the owner chooses |
-| After a cancel, a re-entry may fire again only on a later day that is not itself a new 20-day low (D-03) | Decided 13 Dec 2026 |
-| A re-entry fires only from a cut position, exposure below 100% (D-04) | Decided 13 Dec 2026 |
-| Leverage is held on margin (D-05) | Decided 13 Dec 2026; account type still open |
-| 2× at zero flags instead of 130% | Variant to test in Phase 5 (ROB-09); not adopted |
+| The master spec's D1 to D15 | Adopted as written |
+| The spec is frozen as version 1.0; changes go through an open item and a full-history test | Proposed (Q-07) |
+| One strategy module with one parameter object, imported by backtest, tracker and studies | Required by spec section 10 |
+| Rows of the paper run before 13 December 2026 are labelled replay | Proposed (Q-05) |
+| Open questions | `OPEN-QUESTIONS.md` |

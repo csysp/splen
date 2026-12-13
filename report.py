@@ -1,11 +1,11 @@
 """Headline results for the final strategy (ref.build(final=True)), with fairness checks.
 
-    python report.py                 # headline table, yearly returns, matched-exposure benchmarks
-    python report.py --green 2.0     # same, with exposure on zero-flag days set to 2.0 instead of 1.3
+    python report.py                          # current spec rules: 200% on zero-flag days, volatility exit on
+    python report.py --green 1.3 --no-volexit # the earlier 130% rules
 
 Sharpe is shown raw (as in the build record) and excess of cash (fed funds). The matched benchmarks
 are constant SPY/cash mixes at the strategy's average exposure and at its volatility.
-With --green, a second simulation lets the margin position drift between trades instead of
+A second simulation lets the margin position drift between trades instead of
 rebalancing to the target every day, and reports the highest leverage reached.
 """
 import argparse
@@ -50,24 +50,24 @@ def drift_ret(pos, spy, dff, spread=MARGIN_SPREAD):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--green", type=float, default=1.3, help="exposure on zero-flag days (default 1.3)")
+    ap.add_argument("--green", type=float, default=2.0, help="exposure on zero-flag days (default 2.0, spec D5)")
+    ap.add_argument("--no-volexit", action="store_true", help="turn the volatility exit (spec D6) off")
     a = ap.parse_args()
-    df = ref.build(final=True).loc["2005-01-01":]
+    df = ref.build(final=True, calm=a.green, volexit=not a.no_volexit).loc["2005-01-01":]
     idx = df.index
     dff = S.asof(S.fred_raw("DFF", 1), idx) / 100; rf = dff / 252
     spy = df["spy_ret"]
-    held = df["held"].where(df["held"] < 1.25, a.green)
-    strat = model_ret(held, spy, dff)
+    held = df["held"]
+    strat = df["strat_ret"]
     avg = held.mean(); volm = strat.std() / spy.std()
     series = {"strategy": strat, "SPY": spy, f"mix {avg:.0%} SPY (same avg exposure)": avg * spy + (1 - avg) * rf,
               f"mix {volm:.0%} SPY (same vol)": volm * spy + (1 - volm) * rf}
     drift = lev = None
-    if a.green != 1.3:
-        series["strategy at 130% (reference)"] = df["strat_ret"]
+    if a.green > 1:
         drift, lev = drift_ret(held, spy, dff)
         series["strategy, margin left to drift"] = drift
         series["strategy, margin at fed funds + 3%"] = model_ret(held, spy, dff, 0.03)
-    print(f"{idx[0].date()} to {idx[-1].date()}, {len(df)} days; exposure on zero-flag days = {a.green:.0%}")
+    print(f"{idx[0].date()} to {idx[-1].date()}, {len(df)} days; exposure on zero-flag days = {a.green:.0%}; volatility exit {'off' if a.no_volexit else 'on'}")
     rows = {(nm, lab): st(r.loc[sl], rf) for nm, sl in PERIODS for lab, r in series.items()}
     print(pd.DataFrame(rows).T.round(2).to_string())
     yrs = len(df) / 252
@@ -80,7 +80,7 @@ def main():
     y = pd.DataFrame({k: v for k, v in series.items() if not k.startswith("mix")}).groupby(idx.year).agg(lambda r: ((1 + r).prod() - 1) * 100).round(1)
     print("\nYearly returns, %"); print(y.T.to_string())
     if lev is not None:
-        g = held >= 1.25
+        g = held > 1.0
         w = (1 + strat).rolling(5).apply(np.prod, raw=True) - 1
         print(f"\nWorst day {strat.min():.1%} on {strat.idxmin().date()} (SPY {spy[strat.idxmin()]:.1%}); worst 5 days {w.min():.1%} ending {w.idxmin().date()}")
         print(f"Worst SPY day while at {a.green:.0%}: {spy[g].min():.1%} on {spy[g].idxmin().date()}")

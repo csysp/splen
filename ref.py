@@ -3,8 +3,9 @@ import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, pandas as pd, data as D, engine as E, stress_overlay as S, v_bottom as V, liquidity as LQ
 
-def build(final=True, calm=1.3, volexit=False):
-    """final=True: current strategy - slow flags (rotation, liquidity) cannot cut on their own;
+def build(final=True, calm=2.0, volexit=True):
+    """Defaults are the current rules of TRADING_ENGINE_MASTER_SPEC.md (200% at zero flags, volatility exit on).
+    final=True: current strategy - slow flags (rotation, liquidity) cannot cut on their own;
     re-entry gate = core liquidity expanding OR (2y yield down >= 0.25pp in 21 days AND real-time Sahm < 0.30)."""
     P = D.load_prices(); px = P["SPY"]["close"]; idx = px.index
     f = E.build_inputs(P, D.load_fred_first(idx))

@@ -2,6 +2,8 @@
 
 Scan of 13 December 2026 on commit `194275f`. Five reviewers (timing, return accounting, rule parity, evidence, code health), each followed by an independent verifier who re-read the cited lines and re-ran the checks. Only findings the verifier confirmed are listed, at the verifier's severity.
 
+**Status 13 December 2026, after the spec-v2 merge:** this scan was of the seed code (130%, no volatility exit). C-01 is resolved. C-02 to C-18 still apply to the merged code unless `STATE.md` says otherwise; the rule drift found against the new spec is in `OPEN-QUESTIONS.md`.
+
 **Limits:** no market data is in the repo, so nothing here was measured on real data. Day counts from synthetic runs show that code paths differ, not how often they differ in real markets.
 
 ## What holds up

@@ -1,0 +1,83 @@
+# Open questions and grey areas
+
+Updated 13 December 2026. The master spec (`TRADING_ENGINE_MASTER_SPEC.md`) is followed wherever it gives an answer. Each card below is a point where the spec is silent, contradicts itself, contradicts the code, or contradicts something the owner said on 13 December. Until a card is answered, the **default** listed on it applies.
+
+Measured figures come from the repo code on data downloaded 13 December 2026 (2005 to 11 Dec 2026). The baseline is the spec's current rules: 15.83%/yr, worst drawdown −20.68%.
+
+## A. Needs the owner: changes results or the live position
+
+### Q-01 Fed easing: which balance-sheet series?
+- **Spec:** section 4.5 and D8 say securities held outright (WSHOSHO). The section 6 results and the $94,998 paper figure only reproduce with total assets (WALCL), which is what `v_bottom.py:30` uses. The tracker uses WSHOSHO.
+- **Effect:** WSHOSHO gives 15.59%/yr and −21.96%, with 30 re-entries, not 26. The gap is in 2009 and 2023. No difference since June 2026.
+- **Default:** backtest stays on WALCL so the spec's numbers reproduce; tracker stays on WSHOSHO. This means backtest and tracker run different rules.
+- **Recommendation:** WSHOSHO everywhere, and restate section 6.
+
+### Q-02 Re-entry rules: the spec's pseudo-code or the owner's two decisions of 13 December?
+- **Owner said:** no re-entry on the day a new 20-day low cancels one; a re-entry fires only from a cut position (exposure below 100%).
+- **Spec:** section 4.7 has neither condition. After a cancel the same day can fire again, and a fire needs only two or more flags.
+- **Effect:** none in history with WALCL. With WSHOSHO the same-day re-fire happens three times (23 Feb, 27 Feb and 2 Mar 2009); blocking it gives 15.63%/yr and −21.39%. The cut-position rule has never mattered in history but could live: a fire at 100% would block cuts and the volatility exit for 41 days.
+- **Default:** the spec's pseudo-code, as coded. The two decisions are parked, not applied.
+
+### Q-03 Who acts on the signal each day?
+- **Spec:** D13 and section 4.8 trade at the close after every signal (about 25 changes a year, 19 in the six-month paper run). D15 and section 7 run the tracker once a week, on Saturday.
+- **Owner said (13 Dec):** the signal is acted on daily and the weekly report is a recap.
+- **Gap:** nothing in the repo or the spec runs daily. A Saturday-only check acts up to four sessions late on most changes, and at 200% that delay is the largest unmodelled risk.
+- **Default:** plan assumes a daily run will be built (Phase 6). Until then the results describe a process that is not being operated.
+
+### Q-04 Account, instrument and currency
+- **Spec:** section 2 allows a 2× daily ETF (SSO or HSU) in an RRSP or TFSA, or margin in a taxable account, and lists Canadian-listed funds. The owner said "margin" on 13 December.
+- **Gap:** every figure is a USD margin model at fed funds + 1.5%. Not modelled: a daily-reset 2× ETF (fees, path dependence), how 50% and 100% are held alongside it, CAD/USD moves in unhedged funds, CAD cash rates, dividend withholding. The paper account's currency is not stated.
+- **Measured:** margin at fed funds + 3% gives 15.31%/yr. With the margin loan left to drift between trades, leverage peaked at 2.16× (a margin call needs 4×).
+- **Default:** USD margin model only.
+
+### Q-05 Where does the track record start?
+- **Spec:** "live paper run (2× rules) from 2026-06-01". D5 and D6 adopted 200% and the volatility exit on 13 December 2026.
+- **Gap:** June to 11 December is a replay under rules chosen after seeing that period. Under the rules in force at the time the same period ends near $90,540, not $94,998.
+- **Default:** follow the spec's $100,000 from 1 June, but label rows before 13 December as replay in the plan and reports. The clean test starts 14 December 2026.
+
+### Q-06 Volatility exit and a fresh re-entry
+- **Spec:** D6 says the exit "does not override an active re-entry". It does not say whether a new re-entry may fire while the exit is on.
+- **Code:** it can. This is the current position: the exit was on from 30 November to 7 December, the re-entry fired on 30 November, and the target has been 100% since, where the exit alone would say 0%.
+- **Related:** an exit at 0 or 1 flags cannot be lifted by a re-entry, because a fire needs two flags.
+- **Default:** as coded.
+
+### Q-07 Is the spec frozen?
+- **Spec:** section 10 forbids new parameters or tuning on 2026 data. Section 9 lists seven open items that would change exposure, including "no 2× until the correction is over" and an intraday emergency cut. D11 lets a top-risk score of 3 or more prompt a hand-set 130%.
+- **Gap:** the volatility exit added three parameters (10 days, 2×, 252 days) on 13 December with no robustness test. Hand-set exposure cannot be backtested or checked for parity.
+- **Default:** this spec is treated as frozen version 1.0. Section 9 items stay open items and are tested on full history in Phase 5 before any adoption. Any hand override is logged in the ledger as an override.
+
+## B. Wording gaps: small effect, default chosen
+
+| ID | Grey area | Spec | Code | Measured effect | Default |
+| --- | --- | --- | --- | --- | --- |
+| Q-08 | Override length | "left = 40" | Fire day plus 40 days: 41 days at the floor | None between code and spec | 41 days, as coded |
+| Q-09 | Price basis for trend, 20-day low, realized volatility | "SPY_close"; backtests use total returns, tracker uses price | Backtest: total-return closes. Tracker: raw closes | Price closes in the backtest: 15.58%/yr, −20.23%, 28 fires | Backtest as coded; tracker difference stays a known gap |
+| Q-10 | Missing reverse-repo values | "A missing RRP value counts as 0" | Blanks are carried forward; only dates before the first value are 0 | Blank as 0: 15.68%/yr, liquidity flag flips on 87 days | As coded, until the spec says which blanks |
+| Q-11 | Window calendar for VIX median and credit average | "FRED's full daily history" | Backtest rolls on trading days; tracker on FRED's rows | 5 to 7 days differ; 15.86%/yr at most | As coded |
+| Q-12 | Tracker liquidity window | 63 trading days | Tracker counts 63 weekdays including holidays | Can flip the flag near zero; matches today (+0.37%) | Fix in Phase 2 |
+| Q-13 | Sahm publication lag | 36 days | 36 days | One day early in 21 of 262 months | Spec's 36 days |
+| Q-14 | Zero-flag day during an override with the exit on | Floor is 100% | Floor is 100% | Identical in history | As coded |
+| Q-15 | Top-risk "narrow" signal | RSP/SPY total-return ratio | `toprisk.py`: total return. Tracker: price ratio | Context only | Fix tracker in Phase 2 |
+| Q-16 | 130% rows of the results table | 13.3%/yr and −20.6% with the exit | 13.35%/yr and −20.32% | Within data-vendor noise | Note only |
+| Q-17 | "First-release macro data where available" | Section 6 header | The six flags use no first-release data; NFCI is revised | Unknown until vintages are run | Treat the claim as untrue for the final strategy |
+| Q-18 | One-day liquidity flip | Not covered | Core liquidity read −1.3% on 10 Dec 2026, +0.4% the day before and after | No effect (re-entry active) | Investigate in Phase 2; likely a date-alignment artefact |
+
+## C. Not covered by the spec
+
+- **Q-19 Stale or missing data.** The spec has no rule. The tracker prints a normal signal with frozen or missing inputs. Default: build a fail-closed check in Phase 2.
+- **Q-20 Record keeping.** The spec carries dollar values forward from the doc's weekly log. Nothing stores the daily signal, target and fill. Default: add an append-only ledger in Phase 6; the doc log stays the owner's view.
+- **Q-21 Cboe history.** `paper.py` and `toprisk.py` need put/call files under `data/sent`; no download script exists, so neither runs from a clean checkout.
+- **Q-22 The scheduled Saturday task** lives outside the repo (a Claude scheduled task). Its prompt is not in version control.
+- **Q-23 Spec section 9 open items** (liquidity lag, SPY against RSP switching, black-swan response, review rules, pivot signal, whipsaw filter, no 2× until correction over): none has a test yet. Planned for Phase 5.
+
+## Answered by the spec (no longer open)
+
+| Earlier question | Answer taken from the spec |
+| --- | --- |
+| 2× on zero-flag days? | Yes, 200% (D5). Now the code default. |
+| Volatility exit? | Yes (D6). Now the code default. |
+| Liquidity gate definition | Core liquidity: WSHOSHO − TGA − reverse repo (D8). |
+| Is real money following this? | No: paper run of $100,000 (status line, D14). |
+| Benchmark | SPY total return (D14). |
+| Context indicators | Top-risk, hedging, regime gauge, decline statistics and positioning are reported only and never change the target (D11, D12). |
+| Sector rotation and the other rejected ideas | Not to be rebuilt without new evidence (section 8). |

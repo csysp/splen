@@ -3,7 +3,7 @@ import sys, os, json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, pandas as pd, ref, data as D, engine as E, stress_overlay as S, toprisk as TR
 START, CAP = pd.Timestamp("2026-06-01"), 100_000.0
-CALM = float(sys.argv[1]) if len(sys.argv) > 1 else 1.3
+CALM = float(sys.argv[1]) if len(sys.argv) > 1 else 2.0
 df = ref.build(final=True, calm=CALM, volexit=True)
 idx = df.index
 P = D.load_prices(); f = E.build_inputs(P, D.load_fred_first(idx))
@@ -59,5 +59,5 @@ for m, gm in live.groupby(live.index.to_period("M")):
     })
 print(json.dumps(out, indent=1))
 dd = (eq / eq.cummax() - 1).min(); sdd = (spy_eq / spy_eq.cummax() - 1).min()
-print(f"Max drawdown since June 1: strategy {dd*100:.1f}%  SPY {sdd*100:.1f}%; days at 130/100/50/0:",
+print(f"Max drawdown since June 1: strategy {dd*100:.1f}%  SPY {sdd*100:.1f}%; days at each exposure:",
       live.held.round(2).value_counts().sort_index(ascending=False).to_dict())
