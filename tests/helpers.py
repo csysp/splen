@@ -49,6 +49,23 @@ def cut_csv(path, keep):
     d.to_csv(path, index=False)
 
 
+def edit_csv(folder, name, change):
+    """Rewrite one csv of a data folder as change(frame)."""
+    path = os.path.join(folder, name)
+    change(pd.read_csv(path)).to_csv(path, index=False)
+
+
+def add_price_row(folder, ticker, date, factor=1.0):
+    """Append a row to a price file: the last row with a new date and every price multiplied by factor."""
+    def add(d):
+        row = d.iloc[[-1]].copy()
+        row.iloc[0, 0] = date
+        prices = [c for c in d.columns[1:] if c != "Volume"]
+        row[prices] = row[prices] * factor
+        return pd.concat([d, row])
+    edit_csv(folder, f"{ticker}.csv", add)
+
+
 def folder_as_of(src, dst, date):
     """Copy a data folder keeping only rows dated on or before `date` (the files as they were that day)."""
     os.makedirs(dst, exist_ok=True)

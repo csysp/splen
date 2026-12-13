@@ -61,7 +61,7 @@ def test_params_are_the_spec_numbers():
         crush_ratio=0.7, crush_window=20, crush_min_high=25.0, breadth_window=10, breadth_high=0.8, breadth_low=0.2,
         credit_turn_window=20, credit_turn_drop=0.15, fed_funds_drop=-0.25, fed_funds_window=21,
         fed_easing_series="WALCL", fed_assets_weeks=4, fed_assets_rise=0.03,
-        gate_yield_drop=-0.25, gate_yield_window=21, gate_sahm_max=0.30,
+        gate_yield_drop=-0.25, gate_yield_window=21, gate_sahm_max=0.30, gate_yield_leg_on=True,
         override_min_stress=2, override_min_recovery=2, override_days=40, override_low_window=20, override_floor=1.00,
         execution_lag=2, margin_spread=0.015, cost=0.0002)
     assert dataclasses.asdict(S.Params()) == expected

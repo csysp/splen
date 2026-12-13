@@ -69,9 +69,9 @@ If the numbers do not reproduce, stop and find out why before Phase 4.
 
 | Phase | Status |
 | --- | --- |
-| 1 Foundation and data | Not started |
-| 2 One rule set, safe tracker | Not started |
-| 3 Reproduce the record | Spec section 6 and paper value reproduced 13 Dec 2026; look-ahead test, re-entry breakdown and `paper.py` run remain |
+| 1 Foundation and data | Built 13 Dec 2026, except moving legacy files and `data/events.json` |
+| 2 One rule set, safe tracker | Built 13 Dec 2026 on the defaults; Q-01, Q-02, Q-06 answers still to be written into the spec |
+| 3 Reproduce the record | Section 6 and paper value reproduced; look-ahead test passing; re-entry breakdown by type remains |
 | 4 Honest numbers | Not started |
 | 5 Robustness and go / no-go | Not started (200% and the volatility exit were adopted by the spec without these tests) |
 | 6 Live operations | Not started |

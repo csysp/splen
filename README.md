@@ -8,17 +8,38 @@ No market data is included: re-download it as described below.
 
 ## Requirements
 
-Python 3.11+, pandas, numpy, curl. Network access to fred.stlouisfed.org, plus (for the extras) api.stlouisfed.org, publicreporting.cftc.gov and cdn.cboe.com.
+Python 3.11+, pandas, numpy, curl (`pip install .[test]` installs the Python packages and pytest). A Twelve Data API key in the environment variable `TWELVEDATA_API_KEY`. Network access to api.twelvedata.com and fred.stlouisfed.org, plus cdn.cboe.com and publicreporting.cftc.gov for the extras.
 
 ## Getting the data
 
-1. **ETF prices** → `data/px/<TICKER>_<n>.csv`. These are Twelve Data `time_series` exports (daily, semicolon-separated `datetime;open;high;low;close;volume`). Tickers: SPY, RSP, XLK, XLC, XLY, XLP, XLE, XLF, XLV, XLI, XLB, XLRE, XLU. The basic plan returns at most 5,000 rows per call, so split long histories into several files. Note that `end_date` is exclusive.
-2. **Dividends** → `data/div/<TICKER>.csv`, with no header and rows `YYYY-MM-DD,amount`. Source: Alpha Vantage `DIVIDENDS`. These amounts are not split-adjusted; `build_prices.py` handles the known splits and drops the bad records.
-3. Run `python build_prices.py`. It writes `data/<TICKER>.csv` with total-return `Adj Close`.
-4. **FRED series** → `data/fred_<ID>.csv`. Download each from `https://fred.stlouisfed.org/graph/fredgraph.csv?id=<ID>`. The series needed are listed in `data.py` (`FRED_SERIES`, `FIRST_RELEASE`) and in the scripts.
-5. **First-release values (optional)** → `data/first_<ID>.csv`, with columns `date,value,realtime_start`. Source: the FRED API with `output_type=4`, which needs a free API key.
-6. **CFTC positioning (optional)** → `data/cot/tff_sp.json`, from `publicreporting.cftc.gov/resource/gpe5-46if.json`.
-7. **Cboe put/call (optional)** → `data/sent/`. Historical CSVs are at `cdn.cboe.com/resources/options/volume_and_call_put_ratios/`, and daily JSON at `cdn.cboe.com/data/us/options/market_statistics/daily/<date>_daily_options`.
+One command fills `data/` (git-ignored):
+
+```
+export TWELVEDATA_API_KEY=...        # never printed, stored or put on a command line
+python fetch_data.py                 # 13 ETF price files and 22 FRED series
+python fetch_data.py --tickers --fred --cboe --cftc    # the extras only: Cboe put/call (data/sent/) and CFTC positioning (data/cot/)
+```
+
+- **Prices** → `data/<TICKER>.csv`. `Close` is split-adjusted and `Adj Close` is Twelve Data's dividend-adjusted close. The spec describes a different build (Alpha Vantage dividends through `build_prices.py`); with the Twelve Data series the four strategy rows of spec section 6 reproduce to within 0.05% a year (SPY itself comes out at 10.3% a year against the spec's 10.4%).
+- **FRED** → `data/fred_<ID>.csv`, from `fredgraph.csv`.
+- **Manifest** → `data/manifest.json` lists every file with its source, row count, first and last date, SHA-256 and download time.
+- **Existing files are safe.** The script stops if a requested price or FRED file is already there. `--refresh` downloads again and keeps the replaced files in `data/previous/`. Cboe and CFTC files already present are kept, and only missing ones are downloaded, unless `--refresh` is given.
+- **All or nothing.** Downloads go to a temporary folder and move into `data/` only when every requested part succeeded. On any failure `data/` is unchanged and the exit code is 1. A price history shorter than the file in place is refused.
+- **Today's bar.** A price bar dated on the current UTC date is dropped as unfinished and noted in the manifest; `--keep-today` keeps it.
+- **Not covered:** first-release values `data/first_<ID>.csv` (columns `date,value,realtime_start`, FRED API with `output_type=4`, needs a FRED key). `engine.py` and `paper.py` read them.
+
+## Tests
+
+```
+python -m pytest -q
+```
+
+Tests on real data are skipped when `data/SPY.csv` is absent. The golden-frame test compares `ref.build` with saved frames in `data/golden/` (git-ignored; set `SPLEN_GOLDEN_DIR` for another folder). To make them, save the output of `ref.build` for each variant before a change:
+
+```
+mkdir -p data/golden
+python -c "import ref; [ref.build(True, c, bool(v)).to_pickle(f'data/golden/ref_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
+```
 
 ## Files
 
@@ -42,7 +63,15 @@ Python 3.11+, pandas, numpy, curl. Network access to fred.stlouisfed.org, plus (
 | `regime_watch.py`, `daily_watch.py` | Earlier live trackers (regime gauge only; pre-final daily version) |
 | `data/events.json` | FOMC, CPI and jobs-report dates, 2005–2026 |
 
-## Final rules (as implemented in `ref.py` and `weekly_watch.py`)
+## Running the tracker
+
+`python weekly_watch.py <price folder> [PREV_DATE]` prints one JSON object. It refuses to print a signal, and exits with status 1 and an `error` object, when an input is missing, stale, implausible or too short. Options:
+
+- `--close-is-final`: accept a price bar dated on the run date (use only after the close).
+- `--allow-stale`: turn the overridable checks into warnings. Corrupt files are still an error.
+- `--fred-dir <dir>`, `--no-cboe`, `--today YYYY-MM-DD`: offline and test runs.
+
+## Final rules (as implemented in `strategy.py`)
 
 - **Fast flags:**
   - Credit: Baa spread above its 126-day average + 0.25 pp.

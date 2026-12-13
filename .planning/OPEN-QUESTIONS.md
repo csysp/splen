@@ -70,19 +70,19 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 | Q-09 | Price basis for trend, 20-day low, realized volatility | "SPY_close"; backtests use total returns, tracker uses price | Backtest: total-return closes. Tracker: raw closes | Price closes in the backtest: 15.58%/yr, −20.23%, 28 fires | Backtest as coded; tracker difference stays a known gap |
 | Q-10 | Missing reverse-repo values | "A missing RRP value counts as 0" | Blanks are carried forward; only dates before the first value are 0 | Blank as 0: 15.68%/yr, liquidity flag flips on 87 days | As coded, until the spec says which blanks |
 | Q-11 | Window calendar for VIX median and credit average | "FRED's full daily history" | Backtest rolls on trading days; tracker on FRED's rows | 5 to 7 days differ; 15.86%/yr at most | As coded |
-| Q-12 | Tracker liquidity window | 63 trading days | Tracker counts 63 weekdays including holidays | Can flip the flag near zero; matches today (+0.37%) | Fix in Phase 2 |
+| Q-12 | Tracker liquidity window | 63 trading days | **Fixed 13 Dec 2026:** tracker now counts 63 trading days, as the backtest does | Tracker target changed on 10 of the last 320 days; its own since-June figure went from $93,931 to $92,355 on a 320-bar window; today's target unchanged (100%); core liquidity reads +0.44%, not +0.37% | Done |
 | Q-13 | Sahm publication lag | 36 days | 36 days | One day early in 21 of 262 months | Spec's 36 days |
 | Q-14 | Zero-flag day during an override with the exit on | Floor is 100% | Floor is 100% | Identical in history | As coded |
-| Q-15 | Top-risk "narrow" signal | RSP/SPY total-return ratio | `toprisk.py`: total return. Tracker: price ratio | Context only | Fix tracker in Phase 2 |
+| Q-15 | Top-risk "narrow" signal | RSP/SPY total-return ratio | **Fixed:** the tracker uses adjusted closes when the price files have them and reports which basis it used | Context only | Done |
 | Q-16 | 130% rows of the results table | 13.3%/yr and −20.6% with the exit | 13.35%/yr and −20.32% | Within data-vendor noise | Note only |
 | Q-17 | "First-release macro data where available" | Section 6 header | The six flags use no first-release data; NFCI is revised | Unknown until vintages are run | Treat the claim as untrue for the final strategy |
-| Q-18 | One-day liquidity flip | Not covered | Core liquidity read −1.3% on 10 Dec 2026, +0.4% the day before and after | No effect (re-entry active) | Investigate in Phase 2; likely a date-alignment artefact |
+| Q-18 | One-day liquidity flip | Not covered | In the old tracker, core liquidity read −1.3% on 9 Dec 2026 on a weekday count and +0.1% on a trading-day count; the backtest shows a similar one-day dip on 10 Dec | No effect (re-entry active) | Tracker side explained by Q-12; backtest dip still to investigate |
 
 ## C. Not covered by the spec
 
-- **Q-19 Stale or missing data.** The spec has no rule. The tracker prints a normal signal with frozen or missing inputs. Default: build a fail-closed check in Phase 2.
+- **Q-19 Stale or missing data.** The spec has no rule. **Built 13 Dec 2026:** the tracker now refuses to print a signal when an input is missing, behind by more than one session or release, implausible (close at or below zero, a one-day move over 25%, a FRED value outside a wide band), has gaps, or carries an unfinished bar dated today. Still open for the owner: the limits themselves (`MAX_MISSED`, `MAX_DAILY_MOVE`, `FRED_RANGE` in `weekly_watch.py`) are my choices, and a frozen feed that repeats the same close is not detected.
 - **Q-20 Record keeping.** The spec carries dollar values forward from the doc's weekly log. Nothing stores the daily signal, target and fill. Default: add an append-only ledger in Phase 6; the doc log stays the owner's view.
-- **Q-21 Cboe history.** `paper.py` and `toprisk.py` need put/call files under `data/sent`; no download script exists, so neither runs from a clean checkout.
+- **Q-21 Cboe history.** **Built 13 Dec 2026:** `python fetch_data.py --cboe --cftc` downloads the put/call and positioning files; a full run takes about 17 minutes. It has not been run into this session's `data/` yet, so `paper.py` has only been run on a scratch copy.
 - **Q-22 The scheduled Saturday task** lives outside the repo (a Claude scheduled task). Its prompt is not in version control.
 - **Q-23 Spec section 9 open items** (liquidity lag, SPY against RSP switching, black-swan response, review rules, pivot signal, whipsaw filter, no 2× until correction over): none has a test yet. Planned for Phase 5.
 

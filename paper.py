@@ -1,7 +1,7 @@
 """Paper run of the final strategy from 2026-06-01 with $100,000; monthly snapshots (last trading day of each Friday-ending week in the month)."""
 import sys, os, json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import numpy as np, pandas as pd, ref, data as D, engine as E, stress_overlay as S, toprisk as TR
+import numpy as np, pandas as pd, ref, strategy, data as D, engine as E, stress_overlay as S, toprisk as TR
 START, CAP = pd.Timestamp("2026-06-01"), 100_000.0
 CALM = float(sys.argv[1]) if len(sys.argv) > 1 else 2.0
 df = ref.build(final=True, calm=CALM, volexit=True)
@@ -16,9 +16,10 @@ hr = sm["ix"].rolling(252, min_periods=126).apply(lambda x: (x[:-1] < x[-1]).mea
 d = df.loc[START - pd.Timedelta(days=1):].copy()
 live = d.loc[START:]
 eq = CAP * (1 + live.strat_ret).cumprod(); spy_eq = CAP * (1 + live.spy_ret).cumprod()
-flagcols = ["credit", "finance", "vol", "trend", "rotation", "liquidity"]
+RULES = strategy.Params()
+flagcols = strategy.FLAGS
 _sig, TOPSCORE, _near = TR.score_frame(df)
-rv10 = df.spy_ret.rolling(10).std() * np.sqrt(252); VOLX = rv10 > 2 * rv10.rolling(252).median()
+VOLX = strategy.volatility_exit(df.spy_ret, RULES)
 calm = (df.n <= 1).astype(int); run = calm.groupby((calm != calm.shift()).cumsum()).cumsum()
 out = []
 for m, gm in live.groupby(live.index.to_period("M")):
@@ -49,7 +50,7 @@ for m, gm in live.groupby(live.index.to_period("M")):
         "events_in_month": changes,
         "core_liq_13w": round(float(df.core_liq_13w.loc[last]) * 100, 1),
         "vix": round(float(df.vix.loc[last]), 1),
-        "spy_vs_200d": round(float(df.spy.loc[last] / df.spy.rolling(200).mean().loc[last] - 1) * 100, 1),
+        "spy_vs_200d": round(float(df.spy.loc[last] / df.spy.rolling(RULES.trend_window).mean().loc[last] - 1) * 100, 1),
         "decline": f"{depth*100:.1f}% ({pk:%b %d}→{tr:%b %d}, {nd} days)" if depth < -0.05 else "none >5%",
         "correction_over_since": over,
         "inst_hedging_rank": None if np.isnan(hr.loc[last]) else round(float(hr.loc[last]) * 100),

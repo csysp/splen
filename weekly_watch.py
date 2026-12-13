@@ -7,7 +7,10 @@ Usage: python weekly_watch.py PRICE_DIR [PREV_DATE] [options]
   --fred-dir D  read fred_<ID>.csv from D instead of downloading from FRED
   --no-cboe     skip the Cboe put/call download (institutional hedging is then not available)
   --today DATE  run as if today were DATE (YYYY-MM-DD)
-  --allow-stale print the signal even when an input is stale or short; the failures go to "warnings"
+  --close-is-final  the session of the run date has closed: a price row dated on the run date is its final
+                close. Without this option such a row is refused, because a bar fetched during market
+                hours is not a close.
+  --allow-stale print the signal even when an input check fails; the failures go to "warnings"
 
 Prints one JSON object. The trading rules are strategy.py (spec section 4); nothing in this file decides
 exposure. The tracker differs from the backtest only in its inputs:
@@ -15,8 +18,17 @@ exposure. The tracker differs from the backtest only in its inputs:
   fed easing   securities held outright, WSHOSHO (Q-01)
   VIX median and credit average are rolled on FRED's own rows, not on trading days (Q-11)
 
-Fail closed: if an input is missing, stale or too short, the output is {"error": ..., "problems": [...]}
-with no target, and the exit status is 1. A missing or unreadable file is an error even with --allow-stale.
+Fail closed: if an input is missing, stale, too short, has holes or holds a value that cannot be right, the
+output is {"error": ..., "problems": [...]} with no target, and the exit status is 1. The same holds for a
+PREV_DATE that is not a date and for any error inside the tracker. The checks:
+  prices   no row dated on the run date (unless --close-is-final) or on a weekend; SPY has a close for every
+           session but at most one before the run date; no gap of more than 4 calendar days between SPY rows;
+           no sector or RSP row on a date SPY lacks; no blank close; no one-day move beyond 25%;
+           enough rows for every figure printed
+  FRED     at most MAX_MISSED observations that should be public are absent; values inside FRED_RANGE;
+           enough history for the rolling windows
+A missing or unreadable file, fewer than 64 price rows, a close that is not positive and a date with two
+different values are errors even with --allow-stale.
 
 Execution: signal at close t, trade at close t+1.
 """
@@ -53,9 +65,24 @@ FREQUENCY = {"BAA10Y": "daily", "VIXCLS": "daily", "RRPONTSYD": "daily", "DFF": 
              "T5YIE": "daily",
              "NFCI": "weekly", "WSHOSHO": "weekly", "WTREGEN": "weekly", "WALCL": "weekly", "ICSA": "weekly",
              "SAHMREALTIME": "monthly", "CFNAI": "monthly", "INDPRO": "monthly", "CPILFESL": "monthly"}
-# Oldest allowed last observation, in calendar days before the run date.
-# A monthly series is allowed its publication lag on top of the limit.
-MAX_AGE_DAYS = {"prices": 5, "daily": 6, "weekly": 16, "monthly": 70}
+# Staleness limits. Prices: sessions (weekdays) after the last close that should already have a close.
+# FRED: observations after the file's last one that should already be public (observation date + lag <= run date).
+#   prices   1 = one market holiday
+#   daily    1 = FRED often adds Friday's value only on Monday
+#   weekly   0
+#   monthly  1 = the release day moves by a week or more around the fixed lag
+MAX_MISSED = {"prices": 1, "daily": 1, "weekly": 0, "monthly": 1}
+MAX_CLOSURE_DAYS = 4                      # longest gap between two SPY rows: a weekend plus a Monday or Friday holiday
+MAX_DAILY_MOVE = 0.25                     # a larger one-day move in SPY or a sector is taken for a data error
+WEEK_ROWS = 5                             # days in the "week" block of the output
+
+# A value must lie strictly between these bounds. They are sanity bands, far outside anything on record
+# (VIX 9 to 83, Baa spread 1.2 to 6.2, 2-year yield 0.09 to 17, fed funds 0.04 to 22, TGA 3.7bn and up).
+FRED_RANGE = {"VIXCLS": (5, 200), "BAA10Y": (0.1, 15), "DGS2": (-2, 25), "DFF": (0, 25),
+              "NFCI": (-5, 10), "SAHMREALTIME": (-2, 20),
+              "WSHOSHO": (1e5, 5e7), "WALCL": (1e5, 5e7), "WTREGEN": (1e3, 5e6),     # millions of dollars
+              "RRPONTSYD": (-0.001, 1e4),                                            # billions; zero is real
+              "ICSA": (0, math.inf), "INDPRO": (0, math.inf), "CPILFESL": (0, math.inf)}
 
 QMAP = {(True, False): "Goldilocks", (True, True): "Reflation", (False, False): "Deflation", (False, True): "Stagflation"}
 
@@ -77,11 +104,21 @@ def fred(s, fred_dir=None):
         txt = curl(f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={s}")
     else:
         txt = open(os.path.join(fred_dir, f"fred_{s}.csv")).read()
-    d = pd.read_csv(io.StringIO(txt))
+    d = pd.read_csv(io.StringIO(txt), keep_default_na=False, na_values=["", "."])    # FRED leaves holidays blank
     d.columns = ["date", "value"]
     d["date"] = pd.to_datetime(d["date"])
-    d["value"] = pd.to_numeric(d["value"], errors="coerce")
-    d = d.dropna().sort_values("date")
+    text = d["value"]
+    d["value"] = pd.to_numeric(text, errors="coerce")
+    unreadable = d[d["value"].isna() & text.notna()]
+    if len(unreadable):
+        raise ValueError(f"value {text[unreadable.index[0]]!r} on {unreadable['date'].iloc[0].date()} is not a number")
+    d = d.dropna().sort_values("date", kind="stable")
+    if np.isinf(d["value"]).any():
+        raise ValueError(f"value on {d['date'][np.isinf(d['value'])].iloc[0].date()} is not finite")
+    d = d.drop_duplicates()
+    twice = d["date"][d["date"].duplicated()]
+    if len(twice):
+        raise ValueError(f"two different values for {twice.iloc[0].date()}")
     d["public"] = d["date"] + pd.Timedelta(days=LAGS.get(s, S.FRED_LAG_DAYS.get(s)))
     return d
 
@@ -95,9 +132,10 @@ def robust_z(sig, w):
     return np.tanh(sig / mad)
 
 
-def load_px(folder, t, adjusted=False):
-    """Closes of one ticker, or None when there is no file. adjusted=True returns the dividend-adjusted
-    close, or None when the file has no such column."""
+def read_closes(folder, t, adjusted=False):
+    """Every row of one ticker's file as date and close, in file order; the close is NaN where the file has no
+    number. None when there is no file. adjusted=True reads the dividend-adjusted close, or gives None when the
+    file has no such column."""
     p = os.path.join(folder, f"{t}.csv")
     if not os.path.exists(p):
         return None
@@ -111,8 +149,20 @@ def load_px(folder, t, adjusted=False):
         if not found:
             return None
         col = found[0]
-    s = pd.Series(pd.to_numeric(d[col], errors="coerce").values, index=pd.to_datetime(d[dc])).sort_index()
+    return pd.DataFrame({"date": pd.to_datetime(d[dc]).values, "close": pd.to_numeric(d[col], errors="coerce").values})
+
+
+def clean_closes(rows):
+    """Rows of read_closes as a series by date: sorted, one row per date, rows without a close left out."""
+    s = pd.Series(rows["close"].values, index=pd.DatetimeIndex(rows["date"])).sort_index(kind="stable")
     return s[~s.index.duplicated(keep="last")].dropna()
+
+
+def load_px(folder, t, adjusted=False):
+    """Closes of one ticker, or None when there is no file. adjusted=True returns the dividend-adjusted
+    close, or None when the file has no such column."""
+    rows = read_closes(folder, t, adjusted)
+    return None if rows is None else clean_closes(rows)
 
 
 def cboe_index_pc(days):
@@ -234,15 +284,23 @@ def signal_frame(spy, sectors, D, p=PARAMS, fred_row_windows=True):
 
 # ------------------------------------------------------------------ fail-closed checks
 def rows_for_signal(p):
-    """Price rows needed for today's target: the volatility exit, and stress flags that are valid on
-    every day an override still running today could have fired."""
+    """Price rows needed for one day's target: the volatility exit, and stress flags that are valid on
+    every day an override still running that day could have fired."""
     exit_rows = p.vol_exit_window + p.vol_exit_median_window
     flag_rows = max(p.trend_window, p.rotation_window, p.liquidity_window + 1) + p.override_days
     return max(exit_rows, flag_rows)
 
 
+def rows_for_output(p):
+    """Price rows needed for every figure of the output that has a fixed reach. The week's strategy return
+    reaches furthest: it needs the position held on each of its days and on the day before (the trading cost
+    is charged on the change), and a held position is the target of execution_lag days earlier.
+    (since_last_row and the paper run reach back further; window_warnings covers them.)"""
+    return rows_for_signal(p) + WEEK_ROWS + p.execution_lag
+
+
 def fred_rows_needed(p):
-    """Rows each rule series must have before the first trading day that counts for today's signal."""
+    """Rows each rule series must have before the first trading day that counts for the output."""
     need = {s: 1 for s in RULE_SERIES}
     need["VIXCLS"] = p.vix_window
     need["BAA10Y"] = p.credit_window
@@ -251,37 +309,106 @@ def fred_rows_needed(p):
     return need
 
 
+def sessions_missed(last, today, close_is_final):
+    """Weekdays after the last close that should already have a close: those before the run date, and the
+    run date itself when its session has closed."""
+    first = last + pd.Timedelta(days=1)
+    end = today + pd.Timedelta(days=1) if close_is_final else today
+    return max(0, int(np.busday_count(first.date(), end.date())))
+
+
+def observations_missed(s, last, today, closed):
+    """Observations of series s after `last` that should be public on the run date (date + lag <= run date).
+    closed: weekdays on which the stock market was shut; a daily series has no value to miss on those."""
+    newest_public = today - pd.Timedelta(days=LAGS.get(s, S.FRED_LAG_DAYS.get(s)))
+    if newest_public <= last:
+        return 0
+    if FREQUENCY[s] == "daily":
+        return len(pd.bdate_range(last + pd.Timedelta(days=1), newest_public).difference(closed))
+    if FREQUENCY[s] == "weekly":
+        return (newest_public - last).days // 7
+    return (newest_public.year - last.year) * 12 + newest_public.month - last.month    # dated the 1st of a month
+
+
 def check_fred(D, today, idx, p):
     problems = []
     need_rows = fred_rows_needed(p)
-    first_needed = idx[-min(len(idx), rows_for_signal(p))]
+    first_needed = idx[-min(len(idx), rows_for_output(p))]
+    closed = pd.bdate_range(idx[0], idx[-1]).difference(idx)
     for s, d in D.items():
         freq = FREQUENCY[s]
-        limit = MAX_AGE_DAYS[freq]
-        if freq == "monthly":
-            limit += LAGS.get(s, S.FRED_LAG_DAYS.get(s))
         last = d["date"].iloc[-1]
-        age = (today - last).days
-        if age > limit:
-            problems.append(f"FRED {s}: last value is for {last.date()}, {age} days before the run date "
-                            f"(limit for a {freq} series: {limit})")
+        missed = observations_missed(s, last, today, closed)
+        if missed > MAX_MISSED[freq]:
+            problems.append(f"FRED {s}: last value is for {last.date()}; {missed} later {freq} observations "
+                            f"should be public by the run date (limit: {MAX_MISSED[freq]})")
         have = int((d["public"] <= first_needed).sum())
         if have < need_rows.get(s, 0):
             problems.append(f"FRED {s}: {have} rows before {first_needed.date()}, {need_rows[s]} needed")
+        if s in FRED_RANGE:
+            low, high = FRED_RANGE[s]
+            odd = d[(d["value"] <= low) | (d["value"] >= high)]
+            if len(odd):
+                problems.append(f"FRED {s}: value {odd['value'].iloc[-1]:g} on {odd['date'].iloc[-1].date()} is not "
+                                f"between {low:g} and {high:g} ({len(odd)} such rows)")
     return problems
 
 
-def check_prices(spy, sectors, today, p):
+def corrupt_price_rows(t, rows):
+    """Defects that no option waves through: a close that is not a positive number, a date with two closes."""
+    out = []
+    bad = rows[(rows["close"] <= 0) | np.isinf(rows["close"])]
+    if len(bad):
+        out.append(f"{t}: close {bad['close'].iloc[-1]:g} on {bad['date'].iloc[-1].date()} is not a positive "
+                   f"number ({len(bad)} such rows)")
+    values_per_date = rows.dropna().groupby("date")["close"].nunique()
+    twice = values_per_date[values_per_date > 1]
+    if len(twice):
+        out.append(f"{t}: {len(twice)} dates have two different closes, the last is {twice.index[-1].date()}")
+    return out
+
+
+def check_price_rows(t, rows, today, close_is_final):
+    """Rows of one price file that cannot be a final daily close."""
+    out = []
+    blank = rows[rows["close"].isna()]
+    if len(blank):
+        out.append(f"{t}: {len(blank)} rows have no readable close, the last is {blank['date'].max().date()}")
+    weekend = rows[rows["date"].dt.dayofweek >= 5]
+    if len(weekend):
+        out.append(f"{t}: {len(weekend)} rows are dated on a weekend, the last is {weekend['date'].max().date()}")
+    if not close_is_final and (rows["date"] == today).any():
+        out.append(f"{t}: has a row dated on the run date {today.date()}; a session that may still be open has "
+                   f"no final close (pass --close-is-final once it has closed)")
+    return out
+
+
+def check_prices(spy, sectors, today, p, close_is_final=False):
+    """spy: closes by date. sectors: the sector closes on SPY's dates."""
     problems = []
     idx = spy.index
-    need = rows_for_signal(p)
+    need = rows_for_output(p)
     last = idx[-1]
-    age = (today - last).days
-    if age > MAX_AGE_DAYS["prices"]:
-        problems.append(f"SPY: last close is {last.date()}, {age} days before the run date "
-                        f"(limit: {MAX_AGE_DAYS['prices']})")
+    window = idx[-min(len(idx), need):]
+
+    missed = sessions_missed(last, today, close_is_final)
+    if missed > MAX_MISSED["prices"]:
+        problems.append(f"SPY: last close is {last.date()}; {missed} later sessions should have a close by the "
+                        f"run date (limit: {MAX_MISSED['prices']})")
     if len(idx) < need:
-        problems.append(f"SPY: {len(idx)} rows, {need} needed for today's signal")
+        problems.append(f"SPY: {len(idx)} rows, {need} needed for the figures of the output")
+    gap = window.to_series().diff().dt.days
+    for day in window[gap.values > MAX_CLOSURE_DAYS]:
+        before = idx[idx.get_loc(day) - 1]
+        problems.append(f"SPY: no row between {before.date()} and {day.date()} ({(day - before).days} calendar days, "
+                        f"the limit is {MAX_CLOSURE_DAYS}): rows are missing")
+    for t in ["SPY"] + SECT:
+        s = spy if t == "SPY" else sectors[t].dropna()
+        move = s.pct_change().abs().reindex(window)
+        if (move > MAX_DAILY_MOVE).any():
+            day = move.idxmax()
+            problems.append(f"{t}: the close moved {move[day] * 100:.0f}% on {day.date()} "
+                            f"(limit for one day: {MAX_DAILY_MOVE * 100:.0f}%)")
     for t in SECT:
         s = sectors[t].dropna()
         if s.empty or s.index[-1] != last:
@@ -292,6 +419,18 @@ def check_prices(spy, sectors, today, p):
         if missing:
             problems.append(f"{t}: {missing} of the last {rows} SPY trading days have no close")
     return problems
+
+
+def check_dates_against_spy(t, closes, spy, need):
+    """A sector or RSP row on a date for which SPY has none means SPY rows are missing (or the file is wrong)."""
+    idx = spy.index
+    window_start = idx[-min(len(idx), need)]
+    if closes.index[-1] > idx[-1]:
+        return [f"{t}: ends {closes.index[-1].date()}, after SPY ({idx[-1].date()})"]
+    extra = closes.index[closes.index >= window_start].difference(idx)
+    if len(extra):
+        return [f"{t}: {len(extra)} rows on dates for which SPY has no row, the last is {extra[-1].date()}"]
+    return []
 
 
 def window_warnings(idx, since, p):
@@ -321,9 +460,12 @@ def window_warnings(idx, since, p):
     if live_pos < len(idx):
         check("paper_run_since_2026_06_01", live_pos)
     if since is not None:
-        since_pos = int((idx <= pd.Timestamp(since)).sum())
+        since_pos = int((idx <= since).sum())
         if since_pos < len(idx):
             check("since_last_row", since_pos)
+        if since > idx[-1]:
+            out.append(f"since_last_row: PREV_DATE {since.date()} is after the last close {idx[-1].date()}; "
+                       f"the figures cover no session")
     return out
 
 
@@ -387,18 +529,16 @@ def hedging(today, use_cboe):
     return hedge, pcs.index[-1]
 
 
-def top_risk(folder, spy, sectors, inp, rotation_on, hedge, warnings):
-    """Divergences counted while SPY is within 5% of its 52-week high."""
+def top_risk(folder, spy, sectors, rsp, inp, rotation_on, hedge, warnings):
+    """Divergences counted while SPY is within 5% of its 52-week high. rsp: RSP closes up to the run date, or
+    None when the file is absent or unusable (main has then put the reason in the warnings)."""
     idx = spy.index
     near = bool(spy.iloc[-1] >= 0.95 * spy.rolling(252, min_periods=60).max().iloc[-1])
     top = {}
     basis = None
-    rsp = load_px(folder, "RSP")
-    if rsp is None:
-        warnings.append("RSP.csv not found: top-risk 'narrow' is left out")
-    elif rsp.index[-1] != idx[-1] or len(idx) < CONTEXT_ROWS:
-        warnings.append(f"RSP ends {rsp.index[-1].date()} or the window is too short: top-risk 'narrow' is left out")
-    else:
+    if rsp is not None and rsp.index[-1] != idx[-1]:
+        warnings.append(f"RSP ends {rsp.index[-1].date()}, SPY ends {idx[-1].date()}: top-risk 'narrow' is left out")
+    elif rsp is not None:
         rsp_adj = load_px(folder, "RSP", adjusted=True)
         spy_adj = load_px(folder, "SPY", adjusted=True)
         if rsp_adj is not None and spy_adj is not None:
@@ -444,14 +584,36 @@ def correction_over_since(n):
 
 
 # ------------------------------------------------------------------ main
-def main(folder, since=None, fred_dir=None, use_cboe=True, today=None, allow_stale=False, p=PARAMS):
-    today = pd.Timestamp.today().normalize() if today is None else pd.Timestamp(today)
+def parse_date(text, name):
+    """A date given on the command line, or the documented error."""
+    try:
+        day = pd.Timestamp(text)
+    except (ValueError, TypeError):
+        day = pd.NaT
+    if pd.isna(day):
+        fail([f"{name} {text!r} is not a date (use YYYY-MM-DD)"])
+    return day.normalize()
+
+
+def main(folder, since=None, fred_dir=None, use_cboe=True, today=None, allow_stale=False, p=PARAMS,
+         close_is_final=False):
+    """Print the tracker's JSON. Whatever goes wrong, the output is the documented error with exit status 1."""
+    try:
+        run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final)
+    except Exception as e:
+        fail([f"the tracker stopped on an error it does not handle ({type(e).__name__}: {e})"])
+
+
+def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final):
+    today = pd.Timestamp.today().normalize() if today is None else parse_date(today, "the run date")
+    if since is not None:
+        since = parse_date(since, "PREV_DATE")
     warnings = []
 
-    # 1. read everything; anything missing or unreadable stops the run
+    # 1. read everything; anything missing, unreadable or corrupt stops the run
     fatal = []
     D = {}
-    for s in LAGS:
+    for s in list(LAGS) + [x for x in [p.fed_easing_series] if x not in LAGS]:
         try:
             d = fred(s, fred_dir)
             D[s] = d[d["date"] <= today]
@@ -459,28 +621,49 @@ def main(folder, since=None, fred_dir=None, use_cboe=True, today=None, allow_sta
                 raise ValueError("no rows")
         except Exception as e:
             fatal.append(f"FRED {s}: could not be read ({type(e).__name__}: {e})")
-    closes = {}
-    for t in ["SPY"] + SECT:
+    rows = {}                                              # rows on or before the run date, as they are in the file
+    for t in ["SPY"] + SECT + ["RSP"]:
+        optional = t == "RSP"                              # context only: without it 'narrow' is left out
         try:
-            closes[t] = load_px(folder, t)
+            found = read_closes(folder, t)
         except Exception as e:
-            closes[t] = None
-            fatal.append(f"{t}: price file could not be read ({type(e).__name__}: {e})")
+            if optional:
+                warnings.append(f"RSP.csv could not be read ({type(e).__name__}): top-risk 'narrow' is left out")
+            else:
+                fatal.append(f"{t}: price file could not be read ({type(e).__name__}: {e})")
             continue
-        if closes[t] is None or closes[t].empty:
-            fatal.append(f"{t}: price file {os.path.join(folder, t + '.csv')} is missing or empty")
+        if found is not None:
+            found = found[found["date"] <= today]
+        if found is None or found["close"].notna().sum() == 0:
+            if optional:
+                warnings.append("RSP.csv not found or empty: top-risk 'narrow' is left out")
+            else:
+                fatal.append(f"{t}: price file {os.path.join(folder, t + '.csv')} is missing or has no close "
+                             f"on or before {today.date()}")
+            continue
+        fatal += corrupt_price_rows(t, found)
+        rows[t] = found
     if fatal:
         fail(fatal)
 
+    closes = {t: clean_closes(rows[t]) for t in rows}
     spy = closes["SPY"]
-    idx = spy.index[spy.index <= today]
+    idx = spy.index
     if len(idx) < 2:
         fail([f"SPY: {len(idx)} rows on or before {today.date()}"])
-    spy = spy.reindex(idx)
     C = pd.DataFrame({t: closes[t] for t in SECT}).reindex(idx)
+    rsp = closes.get("RSP")
 
-    # 2. every input must be current and long enough
-    problems = check_prices(spy, C, today, p) + check_fred(D, today, idx, p)
+    # 2. every input must be final, complete, current, plausible and long enough
+    problems = []
+    for t in rows:
+        problems += check_price_rows(t, rows[t], today, close_is_final)
+    for t in rows:
+        if t != "SPY":
+            problems += check_dates_against_spy(t, closes[t], spy, rows_for_output(p))
+    problems += check_prices(spy, C, today, p, close_is_final) + check_fred(D, today, idx, p)
+    if len(idx) < CONTEXT_ROWS:
+        fail(problems + [f"SPY: {len(idx)} rows; nothing can be computed on fewer than {CONTEXT_ROWS}"])
     if problems and not allow_stale:
         fail(problems)
     warnings += problems
@@ -503,7 +686,7 @@ def main(folder, since=None, fred_dir=None, use_cboe=True, today=None, allow_sta
     live = idx > LIVE_START
     live_spy = compound(r[live]) if live.any() else 0.0
     live_strat = compound(strat[live]) if live.any() else 0.0
-    wk = idx[-5:]
+    wk = idx[-WEEK_ROWS:]
     warnings += window_warnings(idx, since, p)
 
     # 5. context
@@ -513,7 +696,7 @@ def main(folder, since=None, fred_dir=None, use_cboe=True, today=None, allow_sta
     elif hedge is None:
         warnings.append("Cboe put/call data incomplete: institutional_hedging and the top-risk 'complacent' "
                         "signal are not available")
-    top = top_risk(folder, spy, C, inp, df["rotation"].iloc[-1], hedge, warnings)
+    top = top_risk(folder, spy, C, rsp, inp, df["rotation"].iloc[-1], hedge, warnings)
 
     held_after_close = pct(exp.iloc[-2])
     target_now = pct(exp.iloc[-1])
@@ -526,10 +709,10 @@ def main(folder, since=None, fred_dir=None, use_cboe=True, today=None, allow_sta
 
     since_out = None
     if since is not None:
-        after = idx > pd.Timestamp(since)
+        after = idx > since
         changes = [f"{d.date()}: {pct(a)}%->{pct(b)}%" for d, a, b in zip(idx[1:], exp.values[:-1], exp.values[1:])
-                   if a != b and d > pd.Timestamp(since)]
-        since_out = {"from_after": str(pd.Timestamp(since).date()),
+                   if a != b and d > since]
+        since_out = {"from_after": str(since.date()),
                      "strategy_pct": num(compound(strat[after]) * 100, 3),
                      "spy_pct": num(compound(r[after]) * 100, 3),
                      "exposure_changes": changes}
@@ -590,10 +773,13 @@ def parse_args(argv):
     ap.add_argument("--fred-dir", default=None, help="read fred_<ID>.csv from this folder instead of downloading")
     ap.add_argument("--no-cboe", action="store_true", help="skip the Cboe put/call download")
     ap.add_argument("--today", default=None, help="run date, YYYY-MM-DD")
+    ap.add_argument("--close-is-final", action="store_true",
+                    help="the session of the run date has closed: accept a price row dated on the run date")
     ap.add_argument("--allow-stale", action="store_true", help="print the signal even if an input check fails")
     return ap.parse_args(argv)
 
 
 if __name__ == "__main__":
     a = parse_args(sys.argv[1:])
-    main(a.folder, a.since, fred_dir=a.fred_dir, use_cboe=not a.no_cboe, today=a.today, allow_stale=a.allow_stale)
+    main(a.folder, a.since, fred_dir=a.fred_dir, use_cboe=not a.no_cboe, today=a.today, allow_stale=a.allow_stale,
+         close_is_final=a.close_is_final)

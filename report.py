@@ -9,24 +9,27 @@ A second simulation lets the margin position drift between trades instead of
 rebalancing to the target every day, and reports the highest leverage reached.
 """
 import argparse
+import dataclasses
 import numpy as np, pandas as pd
-import ref, stress_overlay as S
+import ref, strategy
 
-MARGIN_SPREAD, TC = 0.015, 2e-4
+RULES = strategy.Params()
+MARGIN_SPREAD, TC = RULES.margin_spread, RULES.cost
+DAYS = strategy.DAYS_PER_YEAR
 PERIODS = [("2005-end", slice(None)), ("2005-17", slice("2005", "2017")), ("2018-end", slice("2018", None)), ("2015-25", slice("2015", "2025"))]
 
 
 def st(r, rf):
     r = r.dropna(); rf = rf.reindex(r.index)
     eq = (1 + r).cumprod()
-    return {"CAGR_%": ((1 + r).prod() ** (252 / len(r)) - 1) * 100, "Vol_%": r.std() * 252 ** .5 * 100,
-            "Sharpe_raw": r.mean() / r.std() * 252 ** .5, "Sharpe_excess": (r - rf).mean() / r.std() * 252 ** .5,
+    return {"CAGR_%": ((1 + r).prod() ** (DAYS / len(r)) - 1) * 100, "Vol_%": r.std() * DAYS ** .5 * 100,
+            "Sharpe_raw": r.mean() / r.std() * DAYS ** .5, "Sharpe_excess": (r - rf).mean() / r.std() * DAYS ** .5,
             "MaxDD_%": (eq / eq.cummax() - 1).min() * 100}
 
 
 def model_ret(pos, spy, dff, spread=MARGIN_SPREAD):
-    """Same formula as ref.py: exposure reset to target every day, cost only when the target changes."""
-    return pos * spy + (1 - pos).clip(lower=0) * dff / 252 - (pos - 1).clip(lower=0) * (dff + spread) / 252 - pos.diff().abs().fillna(0) * TC
+    """The spec section 4.8 return (strategy.daily_return) with another margin spread."""
+    return strategy.daily_return(pos, spy, dff, dataclasses.replace(RULES, margin_spread=spread))
 
 
 def drift_ret(pos, spy, dff, spread=MARGIN_SPREAD):
@@ -41,7 +44,7 @@ def drift_ret(pos, spy, dff, spread=MARGIN_SPREAD):
             assets, cash = p[k] * eq, eq - p[k] * eq
         e0 = eq
         assets *= 1 + r[k]
-        cash *= 1 + ((f[k] + spread) if cash < 0 else f[k]) / 252
+        cash *= 1 + ((f[k] + spread) if cash < 0 else f[k]) / DAYS
         eq = assets + cash
         out[k] = eq / e0 - 1
         lev[k] = assets / eq if eq > 0 else np.inf
@@ -55,7 +58,7 @@ def main():
     a = ap.parse_args()
     df = ref.build(final=True, calm=a.green, volexit=not a.no_volexit).loc["2005-01-01":]
     idx = df.index
-    dff = S.asof(S.fred_raw("DFF", 1), idx) / 100; rf = dff / 252
+    dff = strategy.asof(strategy.fred_raw("DFF"), idx) / 100; rf = dff / DAYS
     spy = df["spy_ret"]
     held = df["held"]
     strat = df["strat_ret"]
@@ -70,7 +73,7 @@ def main():
     print(f"{idx[0].date()} to {idx[-1].date()}, {len(df)} days; exposure on zero-flag days = {a.green:.0%}; volatility exit {'off' if a.no_volexit else 'on'}")
     rows = {(nm, lab): st(r.loc[sl], rf) for nm, sl in PERIODS for lab, r in series.items()}
     print(pd.DataFrame(rows).T.round(2).to_string())
-    yrs = len(df) / 252
+    yrs = len(df) / DAYS
     print(f"\navg exposure {avg:.1%}; days exposure changes per year {(held.diff().abs() > 1e-9).sum() / yrs:.1f}; turnover per year {held.diff().abs().sum() / yrs:.1f}x")
     print("days at each exposure:", held.round(2).value_counts().sort_index().to_dict())
     f, c = df["reentry_fired"], df["reentry_cancelled"]

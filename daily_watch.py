@@ -1,5 +1,11 @@
-"""Standalone daily watch: regime gauge + stress overlay (B + core-liquidity flag + liquidity-gated re-entry).
-Usage: python daily_watch.py PRICE_DIR
+"""SUPERSEDED by weekly_watch.py and strategy.py. Do not use this file for the signal: it implements pre-spec rules.
+
+It differs from TRADING_ENGINE_MASTER_SPEC.md: 130% on zero flags instead of 200%, slow flags can cut
+on their own, no volatility exit, and an older re-entry gate and liquidity window. It is kept only as a
+record of the earlier daily tracker. Running it stops with this note unless --legacy is given.
+
+Standalone daily watch: regime gauge + stress overlay (B + core-liquidity flag + liquidity-gated re-entry).
+Usage: python daily_watch.py --legacy PRICE_DIR
 PRICE_DIR holds SPY.csv and the 11 sector csvs (XLK XLC XLY XLP XLE XLF XLV XLI XLB XLRE XLU), at least
 ~300 trading days each, columns datetime;open;high;low;close;volume (semicolon) or datetime,close (comma).
 Everything else comes from FRED (fredgraph.csv). Prints one JSON object.
@@ -180,4 +186,9 @@ def main(folder):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "prices")
+    args = sys.argv[1:]
+    if "--legacy" not in args:
+        sys.exit("daily_watch.py is superseded by weekly_watch.py and strategy.py and implements pre-spec rules.\n"
+                 "Use weekly_watch.py for the signal. To run the old rules anyway: python daily_watch.py --legacy PRICE_DIR")
+    args.remove("--legacy")
+    main(args[0] if args else "prices")

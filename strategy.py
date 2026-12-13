@@ -79,6 +79,7 @@ class Params:
     gate_yield_drop: float = -0.25
     gate_yield_window: int = 21
     gate_sahm_max: float = 0.30
+    gate_yield_leg_on: bool = True   # False leaves only the core-liquidity leg (the rules before the yield/Sahm leg)
     # 4.7 re-entry override
     override_min_stress: int = 2
     override_min_recovery: int = 2
@@ -286,7 +287,7 @@ def run(inp, p=Params()):
     if p.vol_exit_on:
         base = apply_volatility_exit(base, exit_on, p)
     rec = recovery_flags(inp, p)
-    gate = reentry_gate(inp, p, with_yield_leg=p.slow_flags_cannot_cut_alone)
+    gate = reentry_gate(inp, p, with_yield_leg=p.gate_yield_leg_on)
     ov = reentry_override(base, n, rec.sum(axis=1).values, gate, new_low(inp.spy, p), p)
     held = held_position(ov["target"], p)
     df = flags[FLAGS].copy()

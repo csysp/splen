@@ -15,7 +15,8 @@ def build(final=True, calm=2.0, volexit=True):
     """Defaults are the current rules of TRADING_ENGINE_MASTER_SPEC.md (200% at zero flags, volatility exit on).
     final=True: current strategy - slow flags (rotation, liquidity) cannot cut on their own;
     re-entry gate = core liquidity expanding OR (2y yield down >= 0.25pp in 21 days AND real-time Sahm < 0.30)."""
-    p = strategy.Params(calm_exposure=calm, slow_flags_cannot_cut_alone=final, vol_exit_on=volexit)
+    p = strategy.Params(calm_exposure=calm, vol_exit_on=volexit,
+                        slow_flags_cannot_cut_alone=final, gate_yield_leg_on=final)
     return strategy.build(p)[COLUMNS]
 
 

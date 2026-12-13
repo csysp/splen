@@ -10,7 +10,7 @@ import pytest
 import weekly_watch as ww
 
 import synthetic
-from helpers import cut_csv, folder_as_of, run_tracker, tracker_frame
+from helpers import add_price_row, cut_csv, edit_csv, folder_as_of, run_tracker, tracker_frame
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TODAY = pd.Timestamp(synthetic.TODAY)
@@ -117,6 +117,35 @@ def test_since_last_row_lists_exposure_changes(synthetic_dir, tmp_path):
         assert out["order_for_next_close"] == f"{'buy' if new > held else 'sell'} from {held}% to {new}%"
 
 
+@pytest.mark.parametrize("day, targets, order", [
+    ("2026-03-13", [50, 100, 200], "buy from 100% to 200%"),
+])
+def test_order_position_and_week_on_a_day_the_target_moved(synthetic_dir, tmp_path, day, targets, order):
+    """The three keys that say what to trade, on days where the last three targets all differ: a wrong row
+    (signal day, day before, two days before) gives a different number."""
+    folder = folder_as_of(synthetic_dir, str(tmp_path / "asof"), day)
+    today = str((pd.Timestamp(day) + pd.Timedelta(days=1)).date())
+    status, out = run_tracker(folder, since=None, today=today)
+    assert status == 0, out
+    _, df = tracker_frame(folder)
+    assert [round(x * 100) for x in df["target"].iloc[-3:]] == targets      # the fixture: three different targets
+    assert len(set(targets)) == 3
+    assert out["as_of_close"] == day
+    assert out["target_exposure_pct"] == targets[2]                         # signal of this close
+    assert out["position_after_this_close_pct"] == targets[1]               # signal of the close before
+    assert out["held_today_pct"] == targets[0]                              # signal of two closes before
+    assert out["held_today_pct"] == round(df["held"].iloc[-1] * 100)
+    assert out["order_for_next_close"] == order
+    week = df.iloc[-5:]
+    assert week["held"].nunique() > 1 and (week["held"] != 1.0).any()       # not simply SPY's own return
+    assert out["week"]["strategy_pct"] == round(compound(week["strat_ret"]) * 100, 2)
+    assert out["week"]["spy_pct"] == round(compound(week["spy_ret"]) * 100, 2)
+    assert out["week"]["strategy_pct"] != out["week"]["spy_pct"]
+    by_hand = compound(week["held"] * week["spy_ret"]) * 100                # no costs or financing
+    assert abs(out["week"]["strategy_pct"] - by_hand) < 0.1
+    assert [row["target"] for row in out["week"]["days"].values()] == [round(x * 100) for x in week["target"]]
+
+
 def test_order_text():
     assert ww.order_text(100, 100) == "none"
     assert ww.order_text(100, 200) == "buy from 100% to 200%"
@@ -183,6 +212,11 @@ def keep_until(folder, name, date):
     cut_csv(os.path.join(folder, name), lambda dates: dates <= pd.Timestamp(date))
 
 
+def drop_days(folder, tickers, days):
+    for t in tickers:
+        cut_csv(os.path.join(folder, f"{t}.csv"), lambda dates: ~dates.isin(pd.to_datetime(days)))
+
+
 def keep_last_rows(folder, name, rows):
     path = os.path.join(folder, name)
     d = pd.read_csv(path)
@@ -214,49 +248,210 @@ def test_empty_price_file(copy_of_synthetic):
     assert_fails(copy_of_synthetic, "XLE", allow_stale=True)
 
 
-@pytest.mark.parametrize("series", ["BAA10Y", "VIXCLS", "DFF", "DGS2", "RRPONTSYD"])
-def test_stale_daily_series(copy_of_synthetic, series):
-    last = TODAY - pd.Timedelta(days=ww.MAX_AGE_DAYS["daily"] + 1)
-    keep_until(copy_of_synthetic, f"fred_{series}.csv", last)
-    out = assert_fails(copy_of_synthetic, f"FRED {series}")
-    assert len(out["problems"]) == 1
+# ---- staleness: sessions and expected releases (weekly_watch.MAX_MISSED)
+DAILY = ["BAA10Y", "VIXCLS", "DFF", "DGS2", "RRPONTSYD", "T5YIE"]
 
 
-@pytest.mark.parametrize("series", ["NFCI", "WSHOSHO", "WTREGEN"])
-def test_stale_weekly_series(copy_of_synthetic, series):
-    last = TODAY - pd.Timedelta(days=ww.MAX_AGE_DAYS["weekly"] + 1)
-    keep_until(copy_of_synthetic, f"fred_{series}.csv", last)
-    out = assert_fails(copy_of_synthetic, f"FRED {series}")
-    assert len(out["problems"]) == 1
+def test_staleness_limits_are_as_documented():
+    assert ww.MAX_MISSED == {"prices": 1, "daily": 1, "weekly": 0, "monthly": 1}
+    assert ww.MAX_CLOSURE_DAYS == 4 and ww.MAX_DAILY_MOVE == 0.25
 
 
-def test_stale_monthly_series(copy_of_synthetic):
-    keep_until(copy_of_synthetic, "fred_SAHMREALTIME.csv", "2026-08-01")
-    assert_fails(copy_of_synthetic, "FRED SAHMREALTIME")
+def test_sessions_missed_counts_weekdays_without_a_close():
+    friday = pd.Timestamp("2026-12-11")
+    missed = lambda today, final=False: ww.sessions_missed(friday, pd.Timestamp(today), final)
+    assert missed("2026-12-12") == 0 and missed("2026-12-13") == 0     # the weekend
+    assert missed("2026-12-14") == 0                                   # Monday before the close
+    assert missed("2026-12-14", final=True) == 1                       # Monday after the close
+    assert missed("2026-12-15") == 1
+    assert missed("2026-12-16") == 2
+    assert missed("2026-12-15", final=True) == 2
+    assert missed("2026-12-11") == 0 and missed("2026-12-11", final=True) == 0
 
 
-def test_series_at_the_age_limit_pass(copy_of_synthetic):
-    keep_until(copy_of_synthetic, "fred_DFF.csv", TODAY - pd.Timedelta(days=ww.MAX_AGE_DAYS["daily"]))
-    keep_until(copy_of_synthetic, "fred_NFCI.csv", TODAY - pd.Timedelta(days=ww.MAX_AGE_DAYS["weekly"]))
+def test_observations_missed_counts_releases_that_should_be_public():
+    none_closed = pd.DatetimeIndex([])
+    missed = lambda s, last, today, closed=none_closed: ww.observations_missed(
+        s, pd.Timestamp(last), pd.Timestamp(today), closed)
+    # daily, public the next day: Thursday's value is the last one
+    assert missed("VIXCLS", "2026-12-10", "2026-12-11") == 0
+    assert missed("VIXCLS", "2026-12-10", "2026-12-12") == 1           # Friday's value is due on Saturday
+    assert missed("VIXCLS", "2026-12-10", "2026-12-14") == 1           # no values for the weekend
+    assert missed("VIXCLS", "2026-12-10", "2026-12-15") == 2
+    assert missed("VIXCLS", "2026-12-10", "2026-12-15", pd.DatetimeIndex(["2026-12-11"])) == 1   # market holiday
+    # weekly: NFCI is for a Friday and public 5 days later; WSHOSHO for a Wednesday, 2 days later
+    assert missed("NFCI", "2026-12-04", "2026-12-15") == 0
+    assert missed("NFCI", "2026-12-04", "2026-12-16") == 1
+    assert missed("NFCI", "2026-12-04", "2026-12-23") == 2
+    assert missed("WSHOSHO", "2026-12-09", "2026-12-17") == 0
+    assert missed("WSHOSHO", "2026-12-09", "2026-12-18") == 1
+    # monthly: SAHM is dated the 1st and public 36 days later
+    assert missed("SAHMREALTIME", "2026-11-01", "2027-01-05") == 0
+    assert missed("SAHMREALTIME", "2026-11-01", "2027-01-06") == 1
+    assert missed("SAHMREALTIME", "2026-11-01", "2027-02-05") == 1
+    assert missed("SAHMREALTIME", "2026-11-01", "2027-02-06") == 2
+
+
+# Run date Sunday 2026-12-13. (series, newest last observation that fails, oldest last observation that passes)
+STALE_CASES = [(s, "2026-12-09", "2026-12-10") for s in DAILY]         # Friday's value may be missing, not Thursday's
+STALE_CASES += [("NFCI", "2026-11-27", "2026-12-04"),                  # the 4 December value has been public since the 9th
+                ("WSHOSHO", "2026-12-02", "2026-12-09"),
+                ("WTREGEN", "2026-12-02", "2026-12-09"),
+                ("ICSA", "2026-11-28", "2026-12-05"),
+                ("SAHMREALTIME", "2026-09-01", "2026-10-01"),          # November is public, one release may be missing
+                ("CFNAI", "2026-08-01", "2026-09-01"),                 # October is public
+                ("CPILFESL", "2026-08-01", "2026-09-01")]              # October is public (45 days)
+
+
+@pytest.mark.parametrize("series, too_old, old_enough", STALE_CASES, ids=[c[0] for c in STALE_CASES])
+def test_stale_series_fail_and_series_at_the_limit_pass(copy_of_synthetic, series, too_old, old_enough):
+    keep_until(copy_of_synthetic, f"fred_{series}.csv", old_enough)
     status, out = run_tracker(copy_of_synthetic)
     assert status == 0, out
-    assert out["data_as_of"]["fred"]["DFF"] == "2026-12-07"       # 6 days old
-    assert out["data_as_of"]["fred"]["NFCI"] == "2026-11-27"      # 16 days old
+    assert out["data_as_of"]["fred"][series] == old_enough             # the cut is on a real observation day
+    keep_until(copy_of_synthetic, f"fred_{series}.csv", too_old)
+    out = assert_fails(copy_of_synthetic, f"FRED {series}: last value is for {too_old}")
+    assert len(out["problems"]) == 1
 
 
-def test_age_limits_are_as_documented():
-    assert ww.MAX_AGE_DAYS == {"prices": 5, "daily": 6, "weekly": 16, "monthly": 70}
+def test_market_holiday_is_not_a_missed_daily_observation(copy_of_synthetic):
+    """Thursday a holiday (no price row, FRED blank) and Friday's value not yet on FRED: one observation is
+    missing, not two. STALE_CASES shows the same VIX file failing when the market was open on Thursday."""
+    drop_days(copy_of_synthetic, synthetic.ETFS, ["2026-12-10"])
+    keep_until(copy_of_synthetic, "fred_VIXCLS.csv", "2026-12-09")
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out
+    assert out["data_as_of"]["fred"]["VIXCLS"] == "2026-12-09"
+    keep_until(copy_of_synthetic, "fred_VIXCLS.csv", "2026-12-08")
+    assert_fails(copy_of_synthetic, "FRED VIXCLS: last value is for 2026-12-08; 2 later daily observations")
+
+
+def test_prices_one_session_behind_pass_two_fail(synthetic_dir, tmp_path):
+    """Run date Sunday 13 December: Thursday's close may be the last one (a Friday holiday), Wednesday's may not."""
+    thursday = folder_as_of(synthetic_dir, str(tmp_path / "thursday"), "2026-12-10")
+    status, out = run_tracker(thursday, fred_dir=synthetic_dir)
+    assert status == 0, out
+    assert out["as_of_close"] == "2026-12-10"
+    wednesday = folder_as_of(synthetic_dir, str(tmp_path / "wednesday"), "2026-12-09")
+    out = assert_fails(wednesday, "SPY: last close is 2026-12-09", fred_dir=synthetic_dir)
+    assert len(out["problems"]) == 1
 
 
 def test_stale_prices(synthetic_dir, tmp_path):
-    folder = folder_as_of(synthetic_dir, str(tmp_path / "old"), "2026-12-04")      # nine days before the run date
-    out = assert_fails(folder, "SPY: last close is 2026-12-04", fred_dir=synthetic_dir)
+    folder = folder_as_of(synthetic_dir, str(tmp_path / "old"), "2026-12-04")      # five sessions before the run date
+    out = assert_fails(folder, "SPY: last close is 2026-12-04; 5 later sessions", fred_dir=synthetic_dir)
     assert len(out["problems"]) == 1
 
 
 def test_run_date_a_week_later_fails_on_everything_daily(synthetic_dir):
     out = assert_fails(synthetic_dir, "SPY", today="2026-12-21")
     assert any("FRED VIXCLS" in p for p in out["problems"])
+
+
+# ---- a bar that is not a final close
+def test_bar_dated_on_the_run_date_is_refused_unless_the_close_is_final(copy_of_synthetic):
+    """A row fetched during Monday's session must not produce Monday's order."""
+    for t in synthetic.ETFS:
+        add_price_row(copy_of_synthetic, t, "2026-12-14", factor=0.97)
+    out = assert_fails(copy_of_synthetic, "SPY: has a row dated on the run date 2026-12-14", today="2026-12-14")
+    assert len(out["problems"]) == len(synthetic.ETFS)                 # every file, nothing else
+    status, out = run_tracker(copy_of_synthetic, today="2026-12-14", close_is_final=True)
+    assert status == 0, out
+    assert out["as_of_close"] == "2026-12-14"
+    status, out = run_tracker(copy_of_synthetic, today="2026-12-15")   # the next day the row is a close
+    assert status == 0, out
+    assert out["as_of_close"] == "2026-12-14"
+
+
+def test_bar_dated_on_the_run_date_in_one_file_only(copy_of_synthetic):
+    add_price_row(copy_of_synthetic, "XLE", "2026-12-14")
+    assert_fails(copy_of_synthetic, "XLE: has a row dated on the run date", today="2026-12-14")
+
+
+@pytest.mark.parametrize("final", [False, True])
+def test_row_dated_on_a_weekend(copy_of_synthetic, final):
+    for t in synthetic.ETFS:
+        add_price_row(copy_of_synthetic, t, "2026-12-12", factor=0.97)         # a Saturday
+    assert_fails(copy_of_synthetic, "SPY: 1 rows are dated on a weekend", close_is_final=final)
+    add_price_row(copy_of_synthetic, "SPY", "2026-12-13", factor=0.97)         # Sunday, the run date itself
+    assert_fails(copy_of_synthetic, "SPY: 2 rows are dated on a weekend", close_is_final=final)
+
+
+def test_rows_dated_after_the_run_date_are_ignored(copy_of_synthetic, good):
+    """Rows the run date has not reached are not read: prices, RSP and every FRED file."""
+    for t in synthetic.ETFS:
+        add_price_row(copy_of_synthetic, t, "2026-12-14", factor=0.5)
+        add_price_row(copy_of_synthetic, t, "2026-12-15", factor=3.0)
+    for name in sorted(os.listdir(copy_of_synthetic)):
+        if name.startswith("fred_"):
+            def two_more(d):
+                later = d.iloc[[-1, -1]].copy()
+                later.iloc[:, 0] = ["2026-12-14", "2026-12-15"]
+                later.iloc[:, 1] = later.iloc[:, 1] * 3
+                return pd.concat([d, later])
+            edit_csv(copy_of_synthetic, name, two_more)
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out
+    assert out == good
+
+
+# ---- missing rows
+WEEK_BEFORE = ["2026-12-04", "2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10"]
+
+
+def test_spy_rows_missing_while_the_sectors_have_them(copy_of_synthetic):
+    drop_days(copy_of_synthetic, ["SPY"], WEEK_BEFORE)
+    out = assert_fails(copy_of_synthetic, "SPY: no row between 2026-12-03 and 2026-12-11 (8 calendar days")
+    for t in ww.SECT + ["RSP"]:
+        assert f"{t}: 5 rows on dates for which SPY has no row, the last is 2026-12-10" in out["problems"]
+
+
+def test_one_spy_row_missing_while_the_sectors_have_it(copy_of_synthetic):
+    drop_days(copy_of_synthetic, ["SPY"], ["2026-06-10"])
+    assert_fails(copy_of_synthetic, "XLK: 1 rows on dates for which SPY has no row, the last is 2026-06-10")
+
+
+@pytest.mark.parametrize("spy_ends", ["2026-12-10", "2026-12-08"])
+def test_spy_ends_before_the_sectors(copy_of_synthetic, spy_ends):
+    keep_until(copy_of_synthetic, "SPY.csv", spy_ends)
+    out = assert_fails(copy_of_synthetic, f"XLK: ends 2026-12-11, after SPY ({spy_ends})")
+    assert f"RSP: ends 2026-12-11, after SPY ({spy_ends})" in out["problems"]
+
+
+def blank_last_close(folder, t):
+    def blank(d):
+        d["Close"] = d["Close"].astype(object)
+        d.iloc[-1, d.columns.get_loc("Close")] = ""
+        return d
+    edit_csv(folder, f"{t}.csv", blank)
+
+
+def test_blank_last_close_in_spy(copy_of_synthetic):
+    blank_last_close(copy_of_synthetic, "SPY")
+    assert_fails(copy_of_synthetic, "SPY: 1 rows have no readable close, the last is 2026-12-11")
+
+
+def test_blank_last_close_in_every_file(copy_of_synthetic):
+    for t in synthetic.ETFS:
+        blank_last_close(copy_of_synthetic, t)
+    assert_fails(copy_of_synthetic, "SPY: 1 rows have no readable close, the last is 2026-12-11")
+
+
+def test_same_rows_missing_in_every_file(copy_of_synthetic):
+    drop_days(copy_of_synthetic, synthetic.ETFS, WEEK_BEFORE)
+    out = assert_fails(copy_of_synthetic, "SPY: no row between 2026-12-03 and 2026-12-11 (8 calendar days")
+    assert len(out["problems"]) == 1
+
+
+def test_market_closure_of_four_days_passes_five_fails(copy_of_synthetic):
+    """A Monday holiday leaves 4 calendar days between two rows. One more missing session is a hole."""
+    drop_days(copy_of_synthetic, synthetic.ETFS, ["2026-12-07"])
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out
+    assert "2026-12-07" not in out["week"]["days"]
+    drop_days(copy_of_synthetic, synthetic.ETFS, ["2026-12-08"])
+    out = assert_fails(copy_of_synthetic, "SPY: no row between 2026-12-04 and 2026-12-09 (5 calendar days")
+    assert len(out["problems"]) == 1
 
 
 def test_sector_ends_before_spy(copy_of_synthetic):
@@ -271,23 +466,156 @@ def test_gap_in_a_rotation_sector(copy_of_synthetic):
     assert_fails(copy_of_synthetic, "XLF: 10 of the last")
 
 
-def test_too_few_price_rows(copy_of_synthetic):
-    need = ww.rows_for_signal(ww.PARAMS)
-    assert need == 262                                     # 10 + 252 for the volatility exit
-    for t in synthetic.ETFS:
-        keep_last_rows(copy_of_synthetic, f"{t}.csv", need - 1)
-    assert_fails(copy_of_synthetic, f"SPY: {need - 1} rows, {need} needed")
+# ---- values that cannot be right
+def set_last_close(folder, t, value=None, factor=None):
+    def change(d):
+        col = d.columns.get_loc("Close")
+        d.iloc[-1, col] = value if factor is None else d.iloc[-2, col] * factor
+        return d
+    edit_csv(folder, f"{t}.csv", change)
 
 
-def test_just_enough_price_rows(copy_of_synthetic, synthetic_dir):
-    """With exactly the rows needed the tracker runs and gives the same target as on the full history."""
+@pytest.mark.parametrize("ticker", ["SPY", "XLF", "XLRE", "RSP"])
+@pytest.mark.parametrize("value", [0.0, -5.0])
+def test_close_that_is_not_positive(copy_of_synthetic, ticker, value):
+    set_last_close(copy_of_synthetic, ticker, value)
+    needle = f"{ticker}: close {value:g} on 2026-12-11 is not a positive number"
+    assert_fails(copy_of_synthetic, needle)
+    assert_fails(copy_of_synthetic, needle, allow_stale=True)          # never waved through
+
+
+@pytest.mark.parametrize("ticker", ["SPY", "XLF", "XLC"])
+def test_one_day_move_beyond_the_limit(copy_of_synthetic, ticker):
+    set_last_close(copy_of_synthetic, ticker, factor=1 + ww.MAX_DAILY_MOVE - 0.01)
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out
+    set_last_close(copy_of_synthetic, ticker, factor=1 + ww.MAX_DAILY_MOVE + 0.01)
+    assert_fails(copy_of_synthetic, f"{ticker}: the close moved 26% on 2026-12-11")
+    set_last_close(copy_of_synthetic, ticker, factor=1 - ww.MAX_DAILY_MOVE - 0.01)
+    assert_fails(copy_of_synthetic, f"{ticker}: the close moved 26% on 2026-12-11")
+    set_last_close(copy_of_synthetic, ticker, factor=10)               # a decimal slip
+    assert_fails(copy_of_synthetic, f"{ticker}: the close moved 900% on 2026-12-11")
+
+
+def test_move_beyond_the_limit_inside_the_window(copy_of_synthetic):
+    """Not only the last row: a bad close 100 rows back moves the averages the flags use."""
+    def change(d):
+        col = d.columns.get_loc("Close")
+        d.iloc[-100, col] = d.iloc[-101, col] * 2
+        return d
+    edit_csv(copy_of_synthetic, "SPY.csv", change)
+    assert_fails(copy_of_synthetic, f"SPY: the close moved 100% on {pd.read_csv(os.path.join(copy_of_synthetic, 'SPY.csv'))['Date'].iloc[-100]}")
+
+
+@pytest.mark.parametrize("ticker", ["SPY", "XLK"])
+def test_two_closes_for_one_date(copy_of_synthetic, good, ticker):
+    add_price_row(copy_of_synthetic, ticker, "2026-12-11")             # the same row twice: harmless
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out
+    assert out == good
+    add_price_row(copy_of_synthetic, ticker, "2026-12-11", factor=0.92)
+    needle = f"{ticker}: 1 dates have two different closes, the last is 2026-12-11"
+    assert_fails(copy_of_synthetic, needle)
+    assert_fails(copy_of_synthetic, needle, allow_stale=True)
+
+
+def set_last_fred_value(folder, series, value):
+    def change(d):
+        d[d.columns[1]] = d[d.columns[1]].astype(object)
+        d.iloc[-1, 1] = value
+        return d
+    edit_csv(folder, f"fred_{series}.csv", change)
+
+
+@pytest.mark.parametrize("series, value", [("VIXCLS", 0), ("VIXCLS", -3), ("VIXCLS", 2623), ("WSHOSHO", 0),
+                                           ("WTREGEN", 0), ("DFF", 0), ("BAA10Y", 0), ("BAA10Y", 156),
+                                           ("DGS2", 478), ("RRPONTSYD", -1), ("ICSA", 0)])
+def test_fred_value_outside_its_range(copy_of_synthetic, series, value):
+    set_last_fred_value(copy_of_synthetic, series, value)
+    out = assert_fails(copy_of_synthetic, f"FRED {series}: value {value:g} on ")
+    assert len(out["problems"]) == 1
+
+
+def test_fred_ranges_cover_every_rule_series_and_zero_repo_is_allowed(copy_of_synthetic):
+    assert set(ww.RULE_SERIES) <= set(ww.FRED_RANGE)
+    set_last_fred_value(copy_of_synthetic, "RRPONTSYD", 0)             # the facility was unused for years
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out
+
+
+@pytest.mark.parametrize("series", ["VIXCLS", "NFCI", "ICSA"])
+@pytest.mark.parametrize("value", ["inf", "-inf", "n/a", "12,5"])
+def test_fred_value_that_is_not_a_finite_number(copy_of_synthetic, series, value):
+    set_last_fred_value(copy_of_synthetic, series, value)
+    assert_fails(copy_of_synthetic, f"FRED {series}: could not be read")
+    assert_fails(copy_of_synthetic, f"FRED {series}: could not be read", allow_stale=True)
+
+
+def test_two_fred_values_for_one_date(copy_of_synthetic, good):
+    def repeat_last(d):
+        return pd.concat([d, d.iloc[[-1]]])
+    edit_csv(copy_of_synthetic, "fred_VIXCLS.csv", repeat_last)        # the same row twice: harmless
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0 and out == good
+    def second_value(d):
+        other = d.iloc[[-1]].copy()
+        other.iloc[0, 1] = 55.0
+        return pd.concat([d, other])
+    edit_csv(copy_of_synthetic, "fred_VIXCLS.csv", second_value)
+    assert_fails(copy_of_synthetic, "FRED VIXCLS: could not be read", allow_stale=True)
+
+
+def test_blank_fred_values_are_holidays_and_count_as_missed(copy_of_synthetic):
+    """FRED prints a blank on a holiday. One blank at the end is inside the limit, two are not."""
+    def blank_last(rows):
+        def change(d):
+            d[d.columns[1]] = d[d.columns[1]].astype(object)
+            d.iloc[-rows:, 1] = ""
+            return d
+        return change
+    edit_csv(copy_of_synthetic, "fred_VIXCLS.csv", blank_last(1))
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out
+    assert out["data_as_of"]["fred"]["VIXCLS"] == "2026-12-10"
+    edit_csv(copy_of_synthetic, "fred_VIXCLS.csv", blank_last(2))
+    assert_fails(copy_of_synthetic, "FRED VIXCLS: last value is for 2026-12-09")
+
+
+# ---- enough history for every figure printed
+def test_rows_needed():
+    assert ww.rows_for_signal(ww.PARAMS) == 262            # 10 + 252 for the volatility exit, one day's target
+    # the week's return: 5 days, the day before them for the trading cost, each held 2 days after its signal
+    assert ww.rows_for_output(ww.PARAMS) == 262 + 5 + 2
+
+
+@pytest.mark.parametrize("rows", [262, 268])
+def test_too_few_price_rows(copy_of_synthetic, rows):
+    """262 rows give today's target only; the previous targets, the order and the week table need 269."""
     for t in synthetic.ETFS:
-        keep_last_rows(copy_of_synthetic, f"{t}.csv", ww.rows_for_signal(ww.PARAMS))
-    status, short = run_tracker(copy_of_synthetic)
+        keep_last_rows(copy_of_synthetic, f"{t}.csv", rows)
+    assert_fails(copy_of_synthetic, f"SPY: {rows} rows, 269 needed")
+
+
+WINDOW_KEYS = ["target_exposure_pct", "held_today_pct", "position_after_this_close_pct", "order_for_next_close",
+               "flags", "flags_on", "volatility_exit_on", "realized_vol_exit_level_pct", "reentry_override_active"]
+
+
+@pytest.mark.parametrize("day, today", [(synthetic.LAST_DAY, synthetic.TODAY), ("2026-03-13", "2026-03-14"),
+                                        ("2025-04-11", "2025-04-12"), ("2023-10-06", "2023-10-07")])
+def test_just_enough_price_rows(synthetic_dir, tmp_path, day, today):
+    """With exactly the rows needed the tracker runs, and every figure with a fixed reach is the same as on the
+    full history: the targets, the order, the week table and the week's return."""
+    full_dir = folder_as_of(synthetic_dir, str(tmp_path / "full"), day)
+    short_dir = folder_as_of(synthetic_dir, str(tmp_path / "short"), day)
+    for t in synthetic.ETFS:
+        keep_last_rows(short_dir, f"{t}.csv", ww.rows_for_output(ww.PARAMS))
+    status, short = run_tracker(short_dir, since=None, today=today)
     assert status == 0, short
-    _, full = run_tracker(synthetic_dir)
-    for key in ["target_exposure_pct", "flags", "flags_on", "volatility_exit_on", "realized_vol_exit_level_pct"]:
+    status, full = run_tracker(full_dir, since=None, today=today)
+    assert status == 0, full
+    for key in WINDOW_KEYS:
         assert short[key] == full[key], key
+    assert short["week"] == full["week"]
 
 
 def test_too_little_fred_history(copy_of_synthetic):
@@ -297,6 +625,7 @@ def test_too_little_fred_history(copy_of_synthetic):
     assert_fails(copy_of_synthetic, "FRED NFCI")
 
 
+# ---- --allow-stale, and inputs that used to end in a traceback
 def test_allow_stale_prints_the_signal_with_warnings(copy_of_synthetic):
     keep_until(copy_of_synthetic, "fred_DGS2.csv", "2026-12-01")
     assert_fails(copy_of_synthetic, "FRED DGS2")
@@ -304,6 +633,123 @@ def test_allow_stale_prints_the_signal_with_warnings(copy_of_synthetic):
     assert status == 0
     assert "target_exposure_pct" in out
     assert any("FRED DGS2" in w for w in out["warnings"])
+
+
+@pytest.mark.parametrize("rows", [1, 15, 60, 63])
+def test_very_short_price_files_are_an_error_even_with_allow_stale(copy_of_synthetic, rows):
+    for t in synthetic.ETFS:
+        keep_last_rows(copy_of_synthetic, f"{t}.csv", rows)
+    assert_fails(copy_of_synthetic, f"SPY: {rows} rows", allow_stale=True)
+
+
+@pytest.mark.parametrize("rows", [64, 120, 268])
+def test_short_price_files_with_allow_stale_print_json(copy_of_synthetic, rows):
+    """Too short for the signal but long enough to run: the shortfall is in the warnings, not a traceback."""
+    for t in synthetic.ETFS:
+        keep_last_rows(copy_of_synthetic, f"{t}.csv", rows)
+    status, out = run_tracker(copy_of_synthetic, allow_stale=True)
+    assert status == 0, out
+    assert any(f"SPY: {rows} rows, 269 needed" in w for w in out["warnings"])
+    assert_fails(copy_of_synthetic, f"SPY: {rows} rows, 269 needed")
+
+
+@pytest.mark.parametrize("content", ["", "this is not a price file\n", "Date,Close\n"])
+def test_unusable_rsp_file_is_a_warning(copy_of_synthetic, good, content):
+    """RSP is optional context: an empty or broken file leaves 'narrow' out and changes nothing else."""
+    with open(os.path.join(copy_of_synthetic, "RSP.csv"), "w") as f:
+        f.write(content)
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out
+    assert "narrow" not in out["top_risk"]["signals"]
+    assert any(w.startswith("RSP.csv") and "'narrow' is left out" in w for w in out["warnings"])
+    assert out["target_exposure_pct"] == good["target_exposure_pct"]
+    assert out["since_last_row"] == good["since_last_row"]
+
+
+def test_rsp_ending_before_spy_is_a_warning(copy_of_synthetic):
+    keep_until(copy_of_synthetic, "RSP.csv", "2026-12-10")
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out
+    assert "narrow" not in out["top_risk"]["signals"]
+    assert "RSP ends 2026-12-10, SPY ends 2026-12-11: top-risk 'narrow' is left out" in out["warnings"]
+
+
+@pytest.mark.parametrize("since", ["garbage", "2026-13-45", ""])
+def test_previous_date_that_is_not_a_date(synthetic_dir, since):
+    assert_fails(synthetic_dir, "PREV_DATE", since=since)
+    assert_fails(synthetic_dir, "PREV_DATE", since=since, allow_stale=True)
+
+
+def test_run_date_that_is_not_a_date(synthetic_dir):
+    assert_fails(synthetic_dir, "the run date 'next week' is not a date", today="next week")
+
+
+def test_previous_date_after_the_last_close_is_warned(synthetic_dir):
+    status, out = run_tracker(synthetic_dir, since="2026-12-12")
+    assert status == 0, out
+    assert out["since_last_row"]["strategy_pct"] == 0.0
+    assert any("PREV_DATE 2026-12-12 is after the last close 2026-12-11" in w for w in out["warnings"])
+    status, out = run_tracker(synthetic_dir, since=synthetic.LAST_DAY)     # the log is up to date: no warning
+    assert not any("PREV_DATE" in w for w in out["warnings"])
+
+
+def test_value_that_cannot_be_computed_is_an_error(synthetic_dir, monkeypatch):
+    """A NaN anywhere in the output is a failed check: no signal without --allow-stale, null and a warning with it."""
+    real = ww.decline
+    def broken(spy):
+        return dict(real(spy), depth_pct=float("nan"))
+    monkeypatch.setattr(ww, "decline", broken)
+    out = assert_fails(synthetic_dir, "output value decline.depth_pct could not be computed")
+    assert len(out["problems"]) == 1
+    status, out = run_tracker(synthetic_dir, allow_stale=True)
+    assert status == 0
+    assert out["decline"]["depth_pct"] is None
+    assert any("decline.depth_pct" in w for w in out["warnings"])
+
+
+def test_missing_target_is_an_error(synthetic_dir, monkeypatch):
+    real = ww.signal_frame
+    def no_target(*args, **kwargs):
+        inp, df = real(*args, **kwargs)
+        df.loc[df.index[-1], "target"] = float("nan")
+        return inp, df
+    monkeypatch.setattr(ww, "signal_frame", no_target)
+    assert_fails(synthetic_dir, "output value target_exposure_pct could not be computed")
+
+
+def test_error_inside_the_tracker_is_the_documented_json(synthetic_dir, monkeypatch):
+    def broken(*args, **kwargs):
+        raise IndexError("single positional indexer is out-of-bounds")
+    monkeypatch.setattr(ww, "top_risk", broken)
+    assert_fails(synthetic_dir, "IndexError: single positional indexer is out-of-bounds")
+    assert_fails(synthetic_dir, "IndexError", allow_stale=True)
+
+
+def command_line(folder, *arguments):
+    cmd = [sys.executable, os.path.join(REPO, "weekly_watch.py"), folder, *arguments, "--fred-dir", folder, "--no-cboe"]
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=REPO)
+    return r.returncode, json.loads(r.stdout), r.stderr
+
+
+def test_command_line_bad_inputs_end_in_json_and_status_1(copy_of_synthetic):
+    status, out, stderr = command_line(copy_of_synthetic, "garbage", "--today", synthetic.TODAY)
+    assert status == 1 and set(out) == {"error", "problems"} and "Traceback" not in stderr
+    open(os.path.join(copy_of_synthetic, "RSP.csv"), "w").close()
+    status, out, stderr = command_line(copy_of_synthetic, synthetic.PREV_DATE, "--today", synthetic.TODAY)
+    assert status == 0 and "Traceback" not in stderr
+    for t in synthetic.ETFS[:1] + synthetic.SECTORS:
+        keep_last_rows(copy_of_synthetic, f"{t}.csv", 15)
+    status, out, stderr = command_line(copy_of_synthetic, synthetic.PREV_DATE, "--today", synthetic.TODAY, "--allow-stale")
+    assert status == 1 and set(out) == {"error", "problems"} and "Traceback" not in stderr
+
+
+def test_command_line_close_is_final(copy_of_synthetic):
+    for t in synthetic.ETFS:
+        add_price_row(copy_of_synthetic, t, "2026-12-14", factor=0.97)
+    status, out, _ = command_line(copy_of_synthetic, synthetic.PREV_DATE, "--today", "2026-12-14")
+    assert status == 1 and set(out) == {"error", "problems"}
+    status, out, _ = command_line(copy_of_synthetic, synthetic.PREV_DATE, "--today", "2026-12-14", "--close-is-final")
+    assert status == 0 and out["as_of_close"] == "2026-12-14"
 
 
 def test_good_run_has_no_input_warnings(good):

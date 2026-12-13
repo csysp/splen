@@ -3,7 +3,7 @@
 **Updated:** 13 December 2026
 **Branch:** `claude/fervent-wright-ohfkgj`
 **Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (treated as frozen version 1.0)
-**Current phase:** planning. Spec code merged; headline reproduced; open questions carded in `OPEN-QUESTIONS.md`.
+**Current phase:** Phases 1 to 3 largely built on the defaults; Phase 4 next. Open questions carded in `OPEN-QUESTIONS.md`.
 
 ## Done so far
 
@@ -11,6 +11,24 @@
 - Spec-v2 code merged (200%, volatility exit, `toprisk.py`, `paper.py`, updated tracker). `ref.build()`, `paper.py` and `report.py` now default to the spec's current rules.
 - Data downloaded in this session to `data/` (git-ignored): 13 ETFs from Twelve Data with dividend-adjusted closes, 22 FRED series.
 - Spec section 6 reproduced with `report.py` and the tracker run once against live FRED and Cboe data.
+
+## Built on 13 December 2026 (owner: "use the defaults for now and continue")
+
+- **`strategy.py`**: the single implementation of spec section 4, with one `Params` object. `ref.py`, `toprisk.py`, `paper.py`, `report.py` and `weekly_watch.py` take every rule and number from it. The backtest output is bit-for-bit unchanged (four saved frames in `data/golden`).
+- **`weekly_watch.py`** rebuilt on it: same command line and output keys as spec section 7, plus the position to hold, the next order, input dates, warnings and the rules in force. It fails closed on bad inputs (Q-19).
+- **`fetch_data.py`**: one command fills `data/` and writes a manifest; it will not overwrite existing files without `--refresh`, never replaces a longer history with a shorter one, and leaves `data/` untouched if any part fails.
+- **Tests**: 306 pass (about 2 minutes), 26 of them need real data and are skipped in CI. They include the spec's look-ahead test (inputs scrambled after a cutoff), a second implementation of section 4 written from the spec text, tracker-against-backtest parity, context indicators never changing the target, and the tracker's refusal cases. Deliberate bugs were planted to check the tests fail: 45 of 48 tracker bugs and 18 of 18 download bugs were caught.
+- **Also**: `pyproject.toml`, GitHub Actions workflow, pandas 3 crash in `engine.py` fixed, `daily_watch.py` marked superseded.
+
+**One result changed:** the tracker's liquidity window (Q-12). The backtest did not change.
+
+**Known gaps left by this round**
+- Three tracker test gaps found by the verifier (for example, the FRED history-length check has no test that fails when it is loosened).
+- `--allow-stale` still lets an implausible price through with a warning.
+- The staleness and plausibility limits are choices, not spec values (Q-19).
+- CI has not run yet on GitHub; it runs on the next push if Actions is enabled for the repo.
+- Legacy sector-rotation files are still in the top folder (FND-06 not done).
+- `data/events.json` is still missing, so `run_all.py` cannot run on real data (FND-03).
 
 ## Results (2005 to 11 Dec 2026, revised FRED data)
 
@@ -52,4 +70,4 @@ Planning phase: no building beyond what the owner asks for explicitly.
 
 - Answers to Q-01 to Q-07 and Q-24 in `OPEN-QUESTIONS.md`.
 - ALFRED vintages (HON-01) need a FRED API key.
-- Cboe put/call history is not downloaded, so `paper.py` and the `toprisk.py` study cannot run here.
+- Cboe put/call history is not yet in this session's `data/` (run `python fetch_data.py --cboe --cftc`).
