@@ -1,0 +1,63 @@
+"""Paper run of the final strategy from 2026-06-01 with $100,000; monthly snapshots (last trading day of each Friday-ending week in the month)."""
+import sys, os, json
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import numpy as np, pandas as pd, ref, data as D, engine as E, stress_overlay as S, toprisk as TR
+START, CAP = pd.Timestamp("2026-06-01"), 100_000.0
+CALM = float(sys.argv[1]) if len(sys.argv) > 1 else 1.3
+df = ref.build(final=True, calm=CALM, volexit=True)
+idx = df.index
+P = D.load_prices(); f = E.build_inputs(P, D.load_fred_first(idx))
+we = f["is_week_end"]; reg = f["regime"]; W = E.regime_warning(f["macro"], reg, we)
+# institutional hedging rank
+__file__p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "putcall.py")
+g = {"__file__": __file__p}; exec(open(__file__p).read().split("P = D.load_prices()")[0], g)
+pc = g["pc"]; sm = pc.rolling(10).mean().reindex(idx).ffill(limit=3)
+hr = sm["ix"].rolling(252, min_periods=126).apply(lambda x: (x[:-1] < x[-1]).mean(), raw=True)
+d = df.loc[START - pd.Timedelta(days=1):].copy()
+live = d.loc[START:]
+eq = CAP * (1 + live.strat_ret).cumprod(); spy_eq = CAP * (1 + live.spy_ret).cumprod()
+flagcols = ["credit", "finance", "vol", "trend", "rotation", "liquidity"]
+_sig, TOPSCORE, _near = TR.score_frame(df)
+rv10 = df.spy_ret.rolling(10).std() * np.sqrt(252); VOLX = rv10 > 2 * rv10.rolling(252).median()
+calm = (df.n <= 1).astype(int); run = calm.groupby((calm != calm.shift()).cumsum()).cumsum()
+out = []
+for m, gm in live.groupby(live.index.to_period("M")):
+    # snapshot = last week of the month (last 5 trading days)
+    last = gm.index[-1]; wk = live.loc[:last].index[-5:]
+    k = idx.get_loc(last)
+    seg = df.spy.iloc[max(0, k - 252):k + 1]; pk = seg.idxmax(); tr = df.spy.loc[pk:last].idxmin()
+    depth = df.spy.loc[tr] / df.spy.loc[pk] - 1; nd = max(idx.get_loc(tr) - idx.get_loc(pk), 1)
+    wl = W.loc[:last].iloc[-1]; wprev = W.loc[:last].iloc[-2]
+    changes = []
+    prev = df.target.shift(1)
+    for dt in gm.index:
+        if df.target.loc[dt] != prev.loc[dt]:
+            changes.append(f"{dt:%b %d}: {int(prev.loc[dt]*100)}%→{int(df.target.loc[dt]*100)}% ({int(df.n.loc[dt])} flags)")
+        if df.reentry_fired.loc[dt]: changes.append(f"{dt:%b %d}: re-entry fired")
+        if df.reentry_cancelled.loc[dt]: changes.append(f"{dt:%b %d}: re-entry cancelled (new 20-day low)")
+    over = None
+    if run.loc[last] >= 10: over = str(idx[k - int(run.loc[last]) + 10].date())
+    out.append({
+        "week_ending": str(last.date()),
+        "portfolio": round(float(eq.loc[last])), "spy_portfolio": round(float(spy_eq.loc[last])),
+        "since_start_pct": round((eq.loc[last] / CAP - 1) * 100, 1), "spy_since_start_pct": round((spy_eq.loc[last] / CAP - 1) * 100, 1),
+        "month_pct": round(((1 + gm.strat_ret).prod() - 1) * 100, 1), "spy_month_pct": round(((1 + gm.spy_ret).prod() - 1) * 100, 1),
+        "week_pct": round(((1 + live.strat_ret.loc[wk]).prod() - 1) * 100, 1), "spy_week_pct": round(((1 + live.spy_ret.loc[wk]).prod() - 1) * 100, 1),
+        "target": int(df.target.loc[last] * 100), "held": int(round(df.held.loc[last] * 100)),
+        "flags_on": int(df.n.loc[last]), "flags": [c for c in flagcols if df[c].loc[last]],
+        "override_active": bool(df.override_days_left.loc[last] > 0),
+        "events_in_month": changes,
+        "core_liq_13w": round(float(df.core_liq_13w.loc[last]) * 100, 1),
+        "vix": round(float(df.vix.loc[last]), 1),
+        "spy_vs_200d": round(float(df.spy.loc[last] / df.spy.rolling(200).mean().loc[last] - 1) * 100, 1),
+        "decline": f"{depth*100:.1f}% ({pk:%b %d}→{tr:%b %d}, {nd} days)" if depth < -0.05 else "none >5%",
+        "correction_over_since": over,
+        "inst_hedging_rank": None if np.isnan(hr.loc[last]) else round(float(hr.loc[last]) * 100),
+        "regime": reg.quadrant.loc[last], "gauge": wl.level, "gauge_prev": wprev.level,
+        "growth_score": round(float(f["macro"].g_comp.loc[last]), 2),
+        "top_risk_score": int(TOPSCORE.loc[last]), "vol_exit_days_in_month": int(VOLX.loc[gm.index].sum()),
+    })
+print(json.dumps(out, indent=1))
+dd = (eq / eq.cummax() - 1).min(); sdd = (spy_eq / spy_eq.cummax() - 1).min()
+print(f"Max drawdown since June 1: strategy {dd*100:.1f}%  SPY {sdd*100:.1f}%; days at 130/100/50/0:",
+      live.held.round(2).value_counts().sort_index(ascending=False).to_dict())
