@@ -2,8 +2,80 @@
 
 **Updated:** 13 December 2026
 **Branch:** `claude/fervent-wright-ohfkgj`
-**Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (treated as frozen version 1.0)
-**Current phase:** Phases 1 to 4 built on the defaults; Phase 5 (robustness) next. Open questions carded in `OPEN-QUESTIONS.md`.
+**Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (frozen version 1.0, plus Amendment 1 of 13 December 2026)
+**Current phase:** Phases 1 to 4 built on the defaults; Phase 5 (robustness) started with Amendment 1. Open questions carded in `OPEN-QUESTIONS.md`.
+
+## Amendment 1 (13 December 2026): NFCI as published at the time
+
+The owner answered card Q-25: the finance flag now reads the NFCI as it was published at the time (ALFRED vintages), in the backtest and in the weekly tracker. This is the baseline that `phases/05-CRITERIA.md` names. Sections below this one were written before the amendment and keep their old figures.
+
+**Headline numbers, current rules, 3 January 2005 to 11 December 2026** (`python report.py`, `python honest.py`)
+
+| | Before (revised NFCI) | Amendment 1 |
+| --- | --- | --- |
+| Return per year | 15.83% | 15.25% |
+| Volatility | 16.90% | 17.04% |
+| Sharpe above cash | 0.84 | 0.81 |
+| Worst drawdown | −20.68% | −22.87% |
+| Return per year, 2015 to 2025 | 16.66% | 15.18% |
+| Sharpe above cash, 2005 to 2017 / 2018 to 2026 | 0.78 / 0.93 | 0.76 / 0.88 |
+| Re-entry fires / cancels | 26 / 13 | 26 / 13 |
+| Days the exposure changes, per year | 25.2 | 25.7 |
+| Average exposure | 108% | 109% |
+| Realistic margin account, return per year / worst drawdown | 14.25% / −20.65% | 13.66% / −23.33% |
+| Pessimistic account, return per year / worst drawdown | 13.15% / −23.42% | 12.54% / −26.10% |
+| Paper replay, $100,000 from 1 June to 11 December 2026 | $94,999 | $100,662 |
+| Paper replay, worst drawdown | −8.8% | −6.1% |
+
+- The other three rows of spec section 6 are restated in the amendment block of the spec.
+- Vintages start on 25 May 2011. Earlier days still use revised NFCI and are not point-in-time. With the 25 May 2011 history used for those days instead: 14.73% a year, same drawdown.
+- From 25 May 2011 only: 15.11% a year and −22.87%, against 15.92% and −18.16% with revised data.
+- The paper figure is a replay. The rule was adopted after the period was seen.
+
+**Tracker at the 11 December 2026 close, before and after** (320 price bars, FRED downloaded 13 December, no Cboe)
+
+| | Before (revised NFCI) | Amendment 1 |
+| --- | --- | --- |
+| Target exposure | 100% | 100% |
+| Flags on | 4: finance, vol, trend, rotation | the same 4 |
+| Re-entry | fired 30 November, active | the same |
+| Order for the next close | none | none |
+| Its own since-June figure (price returns, short window) | $92,355 | $96,323 |
+
+**What was built**
+
+- `strategy.py`: `Params.nfci_source`, default `"point_in_time"`; `"revised"` is the rule before the amendment. A missing vintage file is an error that names `python fetch_data.py --vintage`. The vintage reader and the flag moved here from `vintage.py`.
+- `ref.py`, `report.py`, `paper.py`, `toprisk.py` follow the default. `--revised-nfci` (or `ref.build(nfci="revised")`) gives the old input.
+- `weekly_watch.py`: builds the flag from the vintage file (`--vintage-dir`, default next to `--fred-dir` or `data/vintage`). It stops if the file is missing or unreadable, and treats a file whose newest release is behind as a failed check.
+- `fetch_data.py`: the default run and `--vintage` add new releases only. A whole release on disk is never downloaded again; a damaged one is.
+- `honest.py`: the baseline is the amended rule. Revised NFCI is a variant row. The combined cases have no separate point-in-time rows.
+- Golden frames: `ref_calm*_vx*.pkl` (revised) still match bit for bit. New `ref_pit_calm*_vx*.pkl` were saved from the code as it was before the amendment.
+- Tests: 480 pass with the real data present (399 before the amendment, 453 before the review fixes below). The count without `data/` was 408 passed and 45 skipped before the review fixes and was not measured again. The synthetic dataset has its own made-up vintage file. The second implementation in `tests/spec_oracle.py` covers the amended flag, on synthetic and real data.
+
+**Review fixes, 13 December 2026** (a reviewer's nine findings on the adoption; no rule and no result changed)
+
+| Finding | What was done |
+| --- | --- |
+| F1 A release missing in the middle of the vintage file went unnoticed by the tracker | Fixed. The tracker fails when two releases inside its price window are more than 9 days apart, or their last weeks more than 7 days apart. The three weeks with no release in history are named and pass. |
+| F2 Bad rows were dropped or accepted silently | Fixed in the reader that the backtest and the tracker share. A value that is not a number, a doubled row, a release with a missing week and a cut-off last line are errors. The tracker also compares the file's sha256 with `manifest.json` when one is there. |
+| F3 The incremental download never repaired a damaged release | Fixed. `fetch_data.py --vintage` checks the releases on disk and downloads the damaged ones again. A malformed line no longer gives a traceback. The tracker's stale message names `--vintage-full --refresh`. |
+| F4 The spec said the tracker no longer reads revised NFCI | Reworded. The staleness of the revised series now counts only when the price window reaches back before the first release. |
+| F5 Nothing pinned which source is used on the first vintage day | Test added. The release wins on that day. |
+| F6 A Wednesday run in a holiday week stops as stale | Not changed: the limit stays at 5 days, so the tracker fails closed. The message now says the release may come on Thursday. Owner action on the Saturday prompt stays open (Q-22). |
+| F7, F8, F9 | No code change. The spec now also gives the repo's own revised-NFCI figures next to the printed section 6 ones. |
+
+- Reproduced on real data, 320 bars, run date 13 December 2026: with the releases of July to October 2026 removed the tracker printed $93,558 with no warning. It now stops. The clean file still gives $96,323.
+- Limit of the F2 fix: one digit changed inside a value, in a file with no manifest next to it, cannot be detected.
+- Headline numbers after the fixes are the same: 15.25% a year, volatility 17.04%, Sharpe above cash 0.81, worst drawdown −22.87% (3 January 2005 to 11 December 2026); replay $100,662 (1 June to 11 December 2026).
+
+**Left open by the amendment**
+
+- The Saturday task (Q-22) must run `python fetch_data.py --vintage` before the tracker, with network access to alfred.stlouisfed.org and a vintage file that persists between runs. Until then the tracker stops with an error. Its prompt is outside the repo and was not changed.
+- The weekly log in the doc carries $94,998 forward. Whether it is restated to the replay's $100,662 is the owner's call.
+- The measured effects on the other cards of `OPEN-QUESTIONS.md` (Q-01, Q-03, Q-04, Q-09, Q-10) were made on the old baseline and have not been measured again.
+- `phases/04-RESULTS.md` is unchanged. Its "baseline" is the old one; its "point-in-time" rows are today's baseline.
+- `paper.py` was not run: the Cboe history is still not in `data/` (Q-21). The replay value comes from `honest.py` and `report.py`.
+- The tracker still downloads and range-checks revised `fred_NFCI.csv`, although it only decides days before 25 May 2011. An unreachable download still stops the tracker; a stale file no longer does when the price window starts after that date.
 
 ## Done so far
 
@@ -42,7 +114,7 @@ Full tables: `phases/04-RESULTS.md`. Code: `honest.py`, `vintage.py`, `fetch_dat
 | Pessimistic + point-in-time NFCI | 12.54% | 0.67 | −26.10% |
 | SPY with the same dividend tax | 10.01% | 0.50 | −55.39% |
 
-New cards from this phase: Q-25 (adopt point-in-time NFCI?) and Q-26 (SPY dividend data).
+New cards from this phase: Q-25 (adopt point-in-time NFCI? Answered yes on 13 December 2026, see Amendment 1 above) and Q-26 (SPY dividend data).
 
 ## Results (2005 to 11 Dec 2026, revised FRED data)
 
@@ -82,5 +154,5 @@ Planning phase: no building beyond what the owner asks for explicitly.
 
 ## Blockers
 
-- Answers to Q-01 to Q-07 and Q-24 to Q-26 in `OPEN-QUESTIONS.md`.
+- Answers to Q-01 to Q-07, Q-24 and Q-26 in `OPEN-QUESTIONS.md` (Q-25 was answered on 13 December 2026).
 - Cboe put/call history is not yet in this session's `data/` (run `python fetch_data.py --cboe --cftc`).

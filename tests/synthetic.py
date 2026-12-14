@@ -1,6 +1,7 @@
 """A deterministic made-up market, written in the file layout of data/.
 
-    write_dataset(folder)   13 ETF files and every FRED series the strategy and the tracker read
+    write_dataset(folder)   13 ETF files, every FRED series the strategy and the tracker read, and a made-up
+                            NFCI vintage file (vintage/NFCI.csv), so no test on this data needs the real one
     scramble(src, dst, cutoff, seed)   copy a data folder and replace everything not yet public at the cutoff
 
 The market has calm stretches and several sell-offs of different kinds (crash with fast rescue, slow bear,
@@ -17,6 +18,9 @@ FIRST_DAY = "2019-01-07"          # a Monday: the price history does not start a
 LAST_DAY = "2026-12-11"
 TODAY = "2026-12-13"              # run date for the tracker tests
 PREV_DATE = "2026-12-04"          # "newest row of the weekly log" for the tracker tests
+
+FIRST_VINTAGE = "2020-06-10"      # a Wednesday; before it the finance flag has no point-in-time data
+VINTAGE_FILE = os.path.join("vintage", "NFCI.csv")
 
 SECTORS = ["XLK", "XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLRE", "XLU"]
 CYCLICALS = ["XLY", "XLI", "XLF", "XLB"]
@@ -188,13 +192,55 @@ def write_dataset(folder):
     write_fred(folder, "INDPRO", to_october, indpro, 3)
     cpi = 180 * np.exp(np.cumsum(0.002 + 0.001 * np.sin(np.arange(len(months)) / 17) + rng.normal(0, 0.0008, len(months))))
     write_fred(folder, "CPILFESL", months, cpi, 3)
+
+    # ---- NFCI as it was published: one release per week from FIRST_VINTAGE, each with its own revisions
+    write_vintages(folder, made_up_vintages(folder))
     return idx
+
+
+# ------------------------------------------------------------------ NFCI vintages
+def made_up_vintages(folder, revise=True, seed=7):
+    """Rows of vintage_date, observation_date, value built from the folder's fred_NFCI.csv.
+
+    Every Friday observation is released on the following Wednesday, and each release carries the whole
+    history again, as the real series does.
+    revise=True adds to each release its own noise over the whole history, largest on the newest rows, and
+    moves every sixth release to the Thursday.
+    revise=False gives releases that are the plain history cut at the release, on Wednesdays only."""
+    rng = np.random.default_rng(seed)
+    final = pd.read_csv(os.path.join(folder, "fred_NFCI.csv"))
+    final.columns = ["date", "v"]
+    final["date"] = pd.to_datetime(final["date"])
+    final["v"] = pd.to_numeric(final["v"], errors="coerce")
+    final = final.dropna().sort_values("date")
+    parts = []
+    for k, newest in enumerate(final["date"]):
+        days_late = 5
+        if revise and k % 6 == 0:
+            days_late = 6                                   # a Thursday release
+        release = newest + pd.Timedelta(days=days_late)
+        if release < pd.Timestamp(FIRST_VINTAGE):
+            continue
+        history = final[final["date"] <= newest]
+        values = history["v"].values.copy()
+        if revise:
+            age = np.arange(len(values))[::-1]
+            values = values + rng.normal(0, 0.05, len(values)) / (1 + age / 4) + rng.normal(0, 0.03)
+        part = pd.DataFrame({"vintage_date": release, "observation_date": history["date"].values, "value": values.round(3)})
+        parts.append(part)
+    return pd.concat(parts, ignore_index=True)
+
+
+def write_vintages(folder, vintages):
+    os.makedirs(os.path.join(folder, "vintage"), exist_ok=True)
+    vintages.to_csv(os.path.join(folder, VINTAGE_FILE), index=False)
 
 
 # ------------------------------------------------------------------ scrambling the future
 def scramble(src, dst, cutoff, seed=1, only=None, skip=(), mode="noise"):
-    """Copy the data folder src to dst. Every price row dated after the cutoff, and every FRED value published
-    after the cutoff (observation date + spec lag), is replaced. Dates are kept.
+    """Copy the data folder src to dst. Every price row dated after the cutoff, every FRED value published
+    after the cutoff (observation date + spec lag), and every value of an NFCI release dated after the cutoff
+    (vintage/NFCI.csv; it follows the name "NFCI" in only and skip) is replaced. Dates are kept.
 
     mode: "noise" = random values; "high" / "low" = every replaced value far above / below the real ones
     (a rolling median moves only if the new value lands on the other side of it, so both are tried).
@@ -237,4 +283,13 @@ def scramble(src, dst, cutoff, seed=1, only=None, skip=(), mode="noise"):
                 d[col] = np.where(future, v * rng.uniform(low, high, len(d)), v)
         changed += int(future.sum())
         d.to_csv(os.path.join(dst, name), index=False)
+    if os.path.exists(os.path.join(src, VINTAGE_FILE)):
+        d = pd.read_csv(os.path.join(src, VINTAGE_FILE))
+        if (only is None or "NFCI" in only) and "NFCI" not in skip:
+            future = (pd.to_datetime(d["vintage_date"]) > cutoff).values
+            v = pd.to_numeric(d["value"], errors="coerce")
+            new = (v + rng.normal(shift, 1.0, len(d)) * float(v.std())).round(3)
+            d["value"] = np.where(future, new, v)
+            changed += int(future.sum())
+        write_vintages(dst, d)
     return changed

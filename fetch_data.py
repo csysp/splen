@@ -1,10 +1,13 @@
 """Fill data/ from a clean checkout and write data/manifest.json.
 
-  python fetch_data.py                  prices (Twelve Data) and FRED series, into an empty data/
-  python fetch_data.py --refresh        download them again; the files they replace go to data/previous/
+  python fetch_data.py                  prices (Twelve Data), FRED series and the NFCI vintages, into an empty data/
+  python fetch_data.py --refresh        download prices and FRED again (the files they replace go to
+                                        data/previous/) and add the NFCI vintages released since the last run
+  python fetch_data.py --vintage        only the NFCI vintages: add the releases that are not on disk yet
+                                        (the weekly step before the tracker; a few seconds when up to date)
   python fetch_data.py --cboe --cftc    also the Cboe put/call history and CFTC positioning
   python fetch_data.py --tickers --fred --cboe     only the Cboe files (no names = skip prices and FRED)
-  python fetch_data.py --tickers --fred --vintage  only the NFCI history as it was known on each release date
+  python fetch_data.py --vintage-full --refresh    download every NFCI vintage again (3 to 4 minutes)
   python fetch_data.py --out /tmp/x --tickers SPY --fred DFF DGS2     a small test run
 
 Prices: Twelve Data time_series, daily, full history, 5000 rows per call. Each ticker is fetched
@@ -15,15 +18,23 @@ data.load_prices reads. The key is read from TWELVEDATA_API_KEY and is never pri
 FRED: fredgraph.csv with curl, no browser user-agent (spec section 3) -> data/fred_{ID}.csv.
 Cboe (--cboe): data/sent/equitypc.csv, data/sent/indexpc.csv and data/sent/daily/{date}.json,
 the layout putcall.py reads. CFTC (--cftc): data/cot/tff_sp.json, read by positioning.py and flows.py.
-Vintages (--vintage): data/vintage/NFCI.csv with vintage_date,observation_date,value, read by vintage.py.
+Vintages: data/vintage/NFCI.csv with vintage_date,observation_date,value. strategy.py builds the finance
+flag from it (Amendment 1), so the file is part of the default run: the vintages are fetched whenever
+NFCI is among the FRED series of the run, unless --no-vintage is given, and by --vintage on its own.
 The release dates come from ALFRED's download page for the series, and the history as known on each
 date from alfredgraph.csv (no API key), 12 dates per call and at most 4 calls at a time. Values are
 kept as text, because the earlier vintages were published with two decimals and the later with three.
+The download is incremental: a whole vintage that is in the file is never downloaded again, and its rows
+are carried over as they are. Only the vintage dates ALFRED lists that the file lacks are fetched, and the
+releases on disk that are damaged (cut off, a week missing, a value that is not a number). A full
+download (808 vintages in December 2026) happens only when there is no file, or with --vintage-full.
 
 What the script will not do:
-  - replace a price, FRED or vintage file that is already there, unless --refresh is given. It then
-    lists the files and stops before any download. Cboe and CFTC files that are already there are kept
-    and only the missing ones are downloaded, unless --refresh is given.
+  - replace a price or FRED file that is already there, or download a vintage file in full again
+    (--vintage-full) over one that is there, unless --refresh is given. It then lists the files and
+    stops before any download. Cboe and CFTC files that are already there are kept and only the
+    missing ones are downloaded, unless --refresh is given. New vintages are added to the vintage file
+    without --refresh, because nothing that is on disk is replaced by another value.
   - leave data/ half updated. Everything is downloaded into data/.incoming first. Files move into
     data/ only when every requested download succeeded; otherwise data/ is left as it was and the
     exit code is 1. A Cboe request that fails (as opposed to a day Cboe has no file for) counts
@@ -41,6 +52,7 @@ import datetime
 import hashlib
 import io
 import json
+import math
 import os
 import re
 import shutil
@@ -282,31 +294,122 @@ def vintage_batch(s, dates):
     return rows
 
 
-def fetch_vintages(s, stage, when):
-    """Every vintage of one series in one tidy file: vintage_date, observation_date, value."""
+VINTAGE_HEADER = ["vintage_date", "observation_date", "value"]
+
+
+def vintage_rows_on_disk(path):
+    """The rows of a vintage file as text, exactly as they were written, and the vintage dates whose rows
+    cannot be kept (damaged_vintages). A file that is not a vintage file at all raises FetchError."""
+    with open(path, newline="") as f:
+        text = f.read()
+    table = list(csv.reader(io.StringIO(text)))
+    if not table or table[0] != VINTAGE_HEADER:
+        raise FetchError(f"{path}: not a vintage file (the first line must be {','.join(VINTAGE_HEADER)})")
+    lines = [tuple(line) for line in table[1:] if line]
+    whole = [len(line) == len(VINTAGE_HEADER) and iso_date(line[0]) is not None for line in lines]
+    if lines and not text.endswith("\n"):
+        whole[-1] = False               # the file was cut off inside its last line
+    rows = [line for line, ok in zip(lines, whole) if ok]
+    # a line that is not whole is dropped; the release it names, if it still names one, cannot be trusted.
+    # (When it names none, the release it came from is short of a week and fails damaged_vintages.)
+    cut = set(line[0] for line, ok in zip(lines, whole) if not ok and iso_date(line[0]) is not None)
+    return rows, damaged_vintages(rows) | cut
+
+
+def iso_date(text):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", text):
+        return None
+    try:
+        return datetime.date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+VINTAGE_LAG_DAYS = (5, 7)       # a release ends with a week dated 5 to 7 days before it (5 or 6 on record)
+
+
+def damaged_vintages(rows):
+    """Vintage dates among (vintage, date, value) text rows whose rows are not a whole release: a vintage
+    or observation date that is not a date, a value that is not a number, weeks that are not 7 days apart
+    (a missing or doubled week), a last week that is not 5 to 7 days before the vintage date, or fewer rows
+    than the release before it. Such a release is downloaded again."""
+    history = {}
+    for vintage, date, value in rows:
+        history.setdefault(vintage, []).append((date, value))
+    bad = set()
+    rows_before = 0
+    for vintage in sorted(history):
+        day = iso_date(vintage)
+        dates = [iso_date(d) for d, _ in history[vintage]]
+        ok = day is not None and None not in dates
+        if ok:
+            for _, value in history[vintage]:
+                try:
+                    ok = ok and math.isfinite(float(value))
+                except ValueError:
+                    ok = False
+        if ok:
+            ok = all((b - a).days == 7 for a, b in zip(dates, dates[1:]))
+        if ok:
+            ok = VINTAGE_LAG_DAYS[0] <= (day - dates[-1]).days <= VINTAGE_LAG_DAYS[1]
+        if ok and len(dates) < rows_before:
+            ok = False
+        if ok:
+            rows_before = len(dates)
+        else:
+            bad.add(vintage)
+    return bad
+
+
+def fetch_vintages(s, out, stage, when, full=False):
+    """Every vintage of one series in one tidy file: vintage_date, observation_date, value.
+
+    Incremental: the rows of the file in place are kept as they are and only the vintage dates it lacks are
+    downloaded. A release on disk that is damaged (damaged_vintages: cut off, a week missing, a value that is
+    not a number) counts as lacking and is downloaded again. full=True downloads everything again. When
+    nothing is new or repaired, no file is staged."""
     began = time.time()
+    rel = os.path.join("vintage", f"{s}.csv")
+    in_place = os.path.join(out, rel)
+    kept = []
+    damaged = set()
+    if not full and os.path.exists(in_place):
+        kept, damaged = vintage_rows_on_disk(in_place)
+        kept = [r for r in kept if r[0] not in damaged]
+    on_disk = set(r[0] for r in kept)
     dates = vintage_dates(s)
-    batches = [dates[k:k + ALFRED_BATCH] for k in range(0, len(dates), ALFRED_BATCH)]
+    lost = sorted(damaged - set(dates))
+    if lost:
+        raise FetchError(f"{in_place}: {len(lost)} releases on disk are damaged and ALFRED does not list their "
+                         f"dates ({', '.join(lost[:5])}); download the whole file again with --vintage-full --refresh")
+    missing = [d for d in dates if d not in on_disk]
+    batches = [missing[k:k + ALFRED_BATCH] for k in range(0, len(missing), ALFRED_BATCH)]
     with concurrent.futures.ThreadPoolExecutor(ALFRED_PARALLEL) as pool:
         parts = list(pool.map(lambda batch: vintage_batch(s, batch), batches))      # raises the first failure
-    rows = [r for part in parts for r in part]
+    rows = kept + [r for part in parts for r in part]
+    rows.sort(key=lambda r: r[0])       # stable: inside a vintage the rows stay in observation order
     # a date on which nothing changed is not a release date; count them so the manifest shows it
     history = {}
     for vintage, date, value in rows:
         history.setdefault(vintage, []).append((date, value))
-    unchanged = [b for a, b in zip(dates, dates[1:]) if history[a] == history[b]]
-    rel = os.path.join("vintage", f"{s}.csv")
-    text = io.StringIO()
-    out = csv.writer(text, lineterminator="\n")
-    out.writerow(["vintage_date", "observation_date", "value"])
-    out.writerows(rows)
-    write_text(os.path.join(stage, rel), text.getvalue())
+    all_dates = sorted(history)
+    unchanged = [b for a, b in zip(all_dates, all_dates[1:]) if history[a] == history[b]]
+    if missing:
+        text = io.StringIO()
+        writer = csv.writer(text, lineterminator="\n")
+        writer.writerow(VINTAGE_HEADER)
+        writer.writerows(rows)
+        write_text(os.path.join(stage, rel), text.getvalue())
     rec = record(rel, ALFRED_URL.format(ids=s, dates="<each vintage date>"), len(rows),
-                 min(r[1] for r in rows), max(r[1] for r in rows), when)
-    rec["vintages"] = len(dates)
-    rec["first_vintage"] = dates[0]
-    rec["last_vintage"] = dates[-1]
+                 min(r[1] for r in rows), max(r[1] for r in rows), when if missing else None)
+    rec["vintages"] = len(all_dates)
+    rec["first_vintage"] = all_dates[0]
+    rec["last_vintage"] = all_dates[-1]
     rec["vintages_equal_to_the_one_before"] = unchanged
+    rec["vintages_added"] = missing
+    rec["vintages_repaired"] = sorted(damaged)
+    rec["vintages_carried_over"] = len(on_disk)
+    rec["vintages_not_listed_by_alfred"] = sorted(on_disk - set(dates))
     rec["seconds"] = round(time.time() - began)
     return rec
 
@@ -487,13 +590,17 @@ def write_manifest(out, records, when, keep_previous):
 def main():
     ap = argparse.ArgumentParser(description="Download every input into data/ and write data/manifest.json")
     ap.add_argument("--out", default=os.path.join(HERE, "data"), help="folder to fill (default: data/)")
-    ap.add_argument("--tickers", nargs="*", default=TICKERS, help="ETFs to fetch; give none to skip prices")
-    ap.add_argument("--fred", nargs="*", default=FRED, help="FRED series to fetch; give none to skip FRED")
+    ap.add_argument("--tickers", nargs="*", default=None, help="ETFs to fetch; give none to skip prices")
+    ap.add_argument("--fred", nargs="*", default=None, help="FRED series to fetch; give none to skip FRED")
     ap.add_argument("--cboe", action="store_true", help="also fetch the Cboe put/call history into sent/")
     ap.add_argument("--cboe-start", default=CBOE_DAILY_START, help="first day of the Cboe daily files")
     ap.add_argument("--cftc", action="store_true", help="also fetch CFTC positioning into cot/tff_sp.json")
     ap.add_argument("--vintage", action="store_true",
-                    help="also fetch every ALFRED vintage of NFCI into vintage/NFCI.csv (about 5 minutes)")
+                    help="add the ALFRED vintages of NFCI that vintage/NFCI.csv lacks. Given without --tickers "
+                         "and --fred, nothing else is fetched. (Already part of any run that fetches fred_NFCI.)")
+    ap.add_argument("--vintage-full", action="store_true",
+                    help="download every vintage again (3 to 4 minutes); over an existing file this needs --refresh")
+    ap.add_argument("--no-vintage", action="store_true", help="leave vintage/NFCI.csv alone")
     ap.add_argument("--refresh", action="store_true",
                     help="replace files that are already there; the replaced files are kept in previous/")
     ap.add_argument("--keep-today", action="store_true",
@@ -505,9 +612,19 @@ def main():
     today = pd.Timestamp(when[:10])     # the current UTC date
     out = os.path.abspath(a.out)
 
-    # 1. refuse to replace price, FRED or vintage files unless asked to
+    # --vintage on its own means the vintages only; otherwise no names given means every ticker and series
+    only_vintage = (a.vintage or a.vintage_full) and a.tickers is None and a.fred is None
+    if a.tickers is None:
+        a.tickers = [] if only_vintage else TICKERS
+    if a.fred is None:
+        a.fred = [] if only_vintage else FRED
+    if a.no_vintage and (a.vintage or a.vintage_full):
+        ap.error("--no-vintage cannot be combined with --vintage or --vintage-full")
+    with_vintage = a.vintage or a.vintage_full or (not a.no_vintage and any(s in a.fred for s in VINTAGE_SERIES))
+
+    # 1. refuse to replace price or FRED files, or to download the vintages in full again, unless asked to
     wanted = [f"{t}.csv" for t in a.tickers] + [f"fred_{s}.csv" for s in a.fred]
-    if a.vintage:
+    if a.vintage_full:
         wanted += [os.path.join("vintage", f"{s}.csv") for s in VINTAGE_SERIES]
     present = [rel for rel in wanted if os.path.exists(os.path.join(out, rel))]
     if present and not a.refresh:
@@ -540,11 +657,16 @@ def main():
             records += cboe_records
         if a.cftc:
             records += fetch_cftc(out, stage, when, a.refresh)
-        if a.vintage:
+        if with_vintage:
             for s in VINTAGE_SERIES:
-                e = fetch_vintages(s, stage, when)
+                e = fetch_vintages(s, out, stage, when, full=a.vintage_full)
                 print(f"vintage/{s}: {e['vintages']} vintages, {e['first_vintage']} to {e['last_vintage']}, "
-                      f"{e['rows']} rows, {e['seconds']} s")
+                      f"{e['rows']} rows; {len(e['vintages_added'])} downloaded, "
+                      f"{e['vintages_carried_over']} already on disk, {e['seconds']} s")
+                if e["vintages_repaired"]:
+                    print(f"vintage/{s}: {len(e['vintages_repaired'])} releases on disk were damaged and were "
+                          f"downloaded again: {', '.join(e['vintages_repaired'][:5])}"
+                          + (" ..." if len(e["vintages_repaired"]) > 5 else ""))
                 records.append(e)
 
         # 3. every part succeeded: move the files into place and write the manifest

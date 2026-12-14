@@ -7,6 +7,8 @@ Where the spec leaves a choice, the default of .planning/OPEN-QUESTIONS.md is us
   Q-08 a re-entry holds the floor on the fire day and the 40 days after it
   Q-10 a blank reverse-repo value is carried forward; only dates before the first value count as 0
   Q-11 the VIX median and the credit average are rolled on trading days
+Amendment 1 (13 December 2026): the finance flag uses the NFCI as published at the time. nfci="point_in_time"
+reads vintage/NFCI.csv; nfci="revised" is section 4.1 as first written, on today's revised history.
 """
 import math
 import os
@@ -55,6 +57,29 @@ def daily(folder, name, days):
     return known_at_close(d["date"], d["value"], LAG_DAYS[name], days)
 
 
+def finance_as_published(folder, revised, days):
+    """Amendment 1, from its text: on a day on or after the first release, the section 4.1 rule on the newest
+    week of the latest NFCI release dated on or before that day, with the 52-week mean and the 4-week change
+    taken inside that release. Before the first release: the revised flag."""
+    d = pd.read_csv(os.path.join(folder, "vintage", "NFCI.csv"))
+    d["value"] = pd.to_numeric(d["value"], errors="coerce")
+    d = d.dropna()
+    releases = {}
+    for release, history in d.groupby("vintage_date"):
+        v = history.sort_values("observation_date")["value"].values
+        above = len(v) >= 52 and v[-1] > v[-52:].sum() / 52
+        rising = len(v) >= 5 and v[-1] - v[-5] > 0
+        releases[pd.Timestamp(release)] = 1.0 if (above and rising) else 0.0
+    dates = sorted(releases)
+    out = []
+    position = -1                       # the latest release dated on or before the day
+    for k, day in enumerate(days):
+        while position + 1 < len(dates) and dates[position + 1] <= day:
+            position += 1
+        out.append(revised.iloc[k] if position < 0 else releases[dates[position]])
+    return pd.Series(out, days)
+
+
 def base_exposure(n, nfast, calm):
     """Section 4.3, copied from the spec."""
     if nfast == 0:
@@ -66,7 +91,7 @@ def base_exposure(n, nfast, calm):
     return 0.00
 
 
-def run(folder, calm=2.0, vol_exit=True, fed_series="WALCL", price_column="Adj Close"):
+def run(folder, calm=2.0, vol_exit=True, fed_series="WALCL", price_column="Adj Close", nfci="point_in_time"):
     spy = closes(folder, "SPY", price_column)
     days = spy.index
     size = len(days)
@@ -87,6 +112,10 @@ def run(folder, calm=2.0, vol_exit=True, fed_series="WALCL", price_column="Adj C
         rising = k >= 4 and w["value"][k] - w["value"][k - 4] > 0
         weekly_flag.append(1.0 if (above and rising) else 0.0)
     finance = known_at_close(w["date"], weekly_flag, LAG_DAYS["NFCI"], days)
+    if nfci == "point_in_time":
+        finance = finance_as_published(folder, finance, days)
+    elif nfci != "revised":
+        raise ValueError(nfci)
 
     # 4-week % change of the Fed balance sheet: on the weekly rows, then aligned
     a = fred_rows(folder, fed_series)

@@ -1,24 +1,28 @@
-"""The finance (NFCI) stress flag rebuilt from point-in-time data (HON-01).
+"""The finance (NFCI) stress flag from point-in-time data: revisions and their effect (HON-01).
 
 The rule is spec section 4.1: NFCI above its 52-week mean AND NFCI minus NFCI four weeks earlier > 0.
-The Chicago Fed re-estimates the whole NFCI history every week. strategy.load_inputs reads today's
-revised history, so the flag it gives for a day in 2015 uses numbers nobody had in 2015.
+The Chicago Fed re-estimates the whole NFCI history every week, so today's revised history gives a
+flag for a day in 2015 that uses numbers nobody had in 2015.
 
-This module builds the flag from data/vintage/NFCI.csv (python fetch_data.py --tickers --fred --vintage),
-which holds the whole history as it was known on each release date since 2011-05-25. It is a VARIANT
-measured against the baseline. It changes no rule and no default: strategy.py is not touched.
+Since Amendment 1 (13 December 2026, OPEN-QUESTIONS Q-25) the point-in-time flag IS the rule's input:
+strategy.load_inputs builds it from data/vintage/NFCI.csv (python fetch_data.py --vintage), which holds
+the whole history as it was known on each release date since 2011-05-25. The reader and the flag live in
+strategy.py; this module keeps their names, measures the revisions, and compares the baseline with the
+two variants:
+    revised NFCI                     today's revised history on every day (the rule before Amendment 1)
+    frozen before the first vintage  as the baseline, but with another stand-in before 2011-05-25
 
-    python vintage.py                 # revisions, and the strategy with the point-in-time flag against the baseline
+    python vintage.py                 # revisions, and the baseline against the two variants
 
 Availability rule. A vintage dated D is used from the close of trading day D onward (vintage date <= day).
 The NFCI is published on the morning of its release day, hours before the close at which the strategy
 reads its flags, and trades are placed two closes later (spec 4.8). This is the same convention as the
-baseline's 5-day lag: a Friday observation plus 5 days is the Wednesday release, used at Wednesday's close.
+revised flag's 5-day lag: a Friday observation plus 5 days is the Wednesday release, used at Wednesday's close.
 On each day the flag is the rule applied to the last row of the latest vintage, with the 52-week mean
 and the 4-week change both taken inside that vintage's own history.
 
-Before the first vintage (2011-05-25) there is no point-in-time data. Two choices, both reported:
-    before="revised"   today's revised history with the 5-day lag, exactly the baseline flag
+Before the first vintage (2011-05-25) there is no point-in-time data. Two choices:
+    before="revised"   today's revised history with the 5-day lag (the baseline's choice)
     before="frozen"    the first vintage's history (as known on 2011-05-25) with the 5-day lag
 Neither is point-in-time. "frozen" is closer to what was known then, because it leaves out the
 re-estimations made after May 2011, but it still uses 2011 knowledge for 2005.
@@ -31,8 +35,8 @@ import pandas as pd
 
 import strategy
 
-SERIES = "NFCI"
-BEFORE_CHOICES = ["revised", "frozen"]
+SERIES = strategy.VINTAGE_SERIES
+BEFORE_CHOICES = strategy.BEFORE_CHOICES
 PERIODS = [("2005-end", slice("2005", None)), ("2005-17", slice("2005", "2017")),
            ("2018-end", slice("2018", None)), ("2011-06-end", slice("2011-06", None))]
 PAPER_START = "2026-06-01"          # the paper run of paper.py
@@ -40,15 +44,7 @@ PAPER_CAPITAL = 100_000.0
 
 
 # ------------------------------------------------------------------ reading the vintage file
-def load_vintages(data_dir=strategy.DATA_DIR):
-    """data/vintage/NFCI.csv as rows of vintage_date, observation_date, value, sorted."""
-    path = os.path.join(data_dir, "vintage", f"{SERIES}.csv")
-    if not os.path.exists(path):
-        raise FileNotFoundError(f"{path} is missing; run: python fetch_data.py --tickers --fred --vintage")
-    d = pd.read_csv(path, parse_dates=["vintage_date", "observation_date"])
-    d["value"] = pd.to_numeric(d["value"], errors="coerce")
-    d = d.dropna(subset=["value"])
-    return d.sort_values(["vintage_date", "observation_date"]).reset_index(drop=True)
+load_vintages = strategy.load_vintages       # the reader and the flag live in strategy.py since Amendment 1
 
 
 # ------------------------------------------------------------------ the rule inside one history
@@ -78,46 +74,17 @@ def vintage_readings(vintages, p=strategy.Params()):
     return out.sort_index()
 
 
-def lagged_flag(dates, values, idx, p, lag_days=None):
-    """The baseline method on one history: the rule on the weekly rows, each row public lag_days
-    calendar days after its date, then the latest public flag on each day of idx."""
-    if lag_days is None:
-        lag_days = strategy.FRED_LAG_DAYS[SERIES]
-    d = pd.DataFrame({"date": pd.to_datetime(np.asarray(dates)), "v": np.asarray(values, float)})
-    d = d.sort_values("date")
-    d["flag"] = strategy.nfci_weekly_flag(d["v"], p)
-    d["public"] = d["date"] + pd.Timedelta(days=lag_days)
-    return strategy.asof(d, idx, "flag")
+lagged_flag = strategy.lagged_flag
 
 
-def revised_flag(idx, p=strategy.Params(), data_dir=strategy.DATA_DIR):
-    """The baseline flag: today's revised data/fred_NFCI.csv with the 5-day lag (as strategy.load_inputs)."""
-    nfci = strategy.fred_raw(SERIES, data_dir=data_dir)
+def revised_flag(idx, p=strategy.Params(), data_dir=None):
+    """The flag before Amendment 1: today's revised data/fred_NFCI.csv with the 5-day lag."""
+    nfci = strategy.fred_raw(SERIES, data_dir=strategy.DATA_DIR if data_dir is None else data_dir)
     return lagged_flag(nfci["date"], nfci["v"], idx, p)
 
 
 # ------------------------------------------------------------------ the point-in-time flag
-def point_in_time_flag(idx, vintages, revised, p=strategy.Params(), before="revised"):
-    """The finance flag (1.0 / 0.0) on the trading days idx, from point-in-time data.
-
-    On a day on or after the first vintage date: the flag of the latest vintage dated on or before
-    that day. No later vintage is read for that day.
-    On a day before the first vintage date: `revised` (the baseline flag, for example
-    Inputs.nfci_flag) when before="revised", or the first vintage's history with the 5-day lag
-    when before="frozen"."""
-    if before not in BEFORE_CHOICES:
-        raise ValueError(f"before must be one of {BEFORE_CHOICES}")
-    released = vintage_readings(vintages, p)["flag"]
-    first = released.index[0]
-    known = released.reindex(released.index.union(idx)).ffill().reindex(idx)
-    if before == "revised":
-        early = revised.reindex(idx)
-    else:
-        history = vintages[vintages["vintage_date"] == first]
-        early = lagged_flag(history["observation_date"], history["value"], idx, p)
-    flag = known.where(idx >= first, early)
-    flag.name = None
-    return flag
+point_in_time_flag = strategy.point_in_time_flag
 
 
 def with_flag(inputs, flag):
@@ -179,7 +146,7 @@ def period_stats(ret, cash):
     }
 
 
-def compare(base, variant, cash):
+def compare(base, variant, cash, label="variant"):
     """Per-period figures of a variant frame next to the baseline frame (both from strategy.run)."""
     rows = {}
     for name, period in PERIODS:
@@ -187,14 +154,14 @@ def compare(base, variant, cash):
         v = variant.loc[period]
         if len(b) == 0:
             continue                    # the data does not reach this period
-        for label, frame in (("baseline", b), ("point-in-time", v)):
+        for row_label, frame in (("baseline", b), (label, v)):
             row = period_stats(frame["strat_ret"], cash)
             row["reentry_fires"] = int(frame["reentry_fired"].sum())
             row["finance_days_on"] = int(frame["finance"].sum())
             row["finance_days_differ"] = int((v["finance"] != b["finance"]).sum())
             row["target_days_differ"] = int((v["target"] != b["target"]).sum())
             row["held_days_differ"] = int((v["held"].fillna(-1) != b["held"].fillna(-1)).sum())
-            rows[(name, label)] = row
+            rows[(name, row_label)] = row
     return pd.DataFrame.from_dict(rows, orient="index")
 
 
@@ -213,14 +180,21 @@ def paper_value(frame):
     return PAPER_CAPITAL * (1 + live).prod()
 
 
+REVISED_LABEL = "revised NFCI (rule before Amendment 1)"
+FROZEN_LABEL = "point-in-time, frozen before the first vintage"
+
+
 def build_all(p=strategy.Params(), data_dir=strategy.DATA_DIR):
-    """The baseline frame and one frame per choice for the days before the first vintage."""
+    """The baseline frame (point-in-time NFCI, revised before the first vintage) and the two variants."""
+    p = dataclasses.replace(p, nfci_source="point_in_time")
     inputs = strategy.load_inputs(p, data_dir)
     vintages = load_vintages(data_dir)
+    idx = inputs.spy.index
+    revised = revised_flag(idx, p, data_dir)
     frames = {"baseline": strategy.run(inputs, p)}
-    for before in BEFORE_CHOICES:
-        flag = point_in_time_flag(inputs.spy.index, vintages, inputs.nfci_flag, p, before)
-        frames[f"point-in-time ({before} before 2011-05-25)"] = strategy.run(with_flag(inputs, flag), p)
+    frames[REVISED_LABEL] = strategy.run(with_flag(inputs, revised), p)
+    frozen = point_in_time_flag(idx, vintages, revised, p, "frozen")
+    frames[FROZEN_LABEL] = strategy.run(with_flag(inputs, frozen), p)
     return inputs, vintages, frames
 
 
@@ -233,11 +207,12 @@ def main():
     for key, value in revision_summary(vintages, p).items():
         print(f"  {key}: {value}")
     base = frames["baseline"]
+    print("\nBaseline = point-in-time NFCI from the first vintage, revised NFCI before it (Amendment 1)")
     for label, frame in frames.items():
         if label == "baseline":
             continue
         print(f"\n{label}, {base.loc['2005':].index[0].date()} to {base.index[-1].date()}")
-        print(compare(base, frame, cash).round(2).to_string())
+        print(compare(base, frame, cash, label).round(2).to_string())
     print("\nYearly returns, %")
     print(yearly_returns(frames).round(1).to_string())
     print(f"\nPaper run, ${PAPER_CAPITAL:,.0f} from {PAPER_START} to {base.index[-1].date()}")

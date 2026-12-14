@@ -8,10 +8,12 @@ Nothing here changes a trading rule. Every case is a VARIANT measured against th
 rules, strategy.Params()). The rules, the execution lag, the cost and the margin spread all come from strategy.py:
 a variant is another strategy.Params, another input series, or another way of keeping the account.
 
-Not modelled: capital-gains tax, CAD/USD, and a 2x daily ETF (the owner chose margin for now).
+Since Amendment 1 (13 December 2026, Q-25) the baseline builds its finance flag from the NFCI as it was published
+at the time (data/vintage/NFCI.csv, from 2011-05-25; today's revised history before that date). The rule before
+the amendment, revised NFCI on every day, is now a variant row. Without the vintage file nothing runs: the error
+names the command that makes it (python fetch_data.py --vintage).
 
-The point-in-time NFCI rows (HON-01) need data/vintage/NFCI.csv (python fetch_data.py --tickers --fred --vintage).
-Without that file the rows are left out and the output says so.
+Not modelled: capital-gains tax, CAD/USD, and a 2x daily ETF (the owner chose margin for now).
 
 Parts of this file:
   Account            the frictions of one case
@@ -19,7 +21,8 @@ Parts of this file:
   account_return     the spec 4.8 daily return with other cash, margin-interest and dividend-tax terms
   drift_account      a day-by-day account whose holdings are left alone between trades
   *_cases            one function per group of variants; each returns {label: daily returns}
-  point_in_time_nfci_flags   the finance flag from the NFCI as it was published (vintage.py), both early choices
+  nfci_variant_flags the two other finance flags: revised NFCI on every day, and the first vintage's history
+                     before the first vintage
   sections           every table of the output
 """
 import argparse
@@ -47,9 +50,11 @@ REBALANCE_BAND = 0.10         # rebalance when leverage is more than 10% away fr
 MAX_EXTRA_DELAY = 5
 
 PAPER_START = pd.Timestamp("2026-06-01")
-RULES_ADOPTED = pd.Timestamp("2026-12-13")     # 200% and the volatility exit were adopted on this day (D5, D6)
-PAPER_CAPITAL = 100_000.0
-RULES_BEFORE = dataclasses.replace(RULES, calm_exposure=1.3, vol_exit_on=False)
+RULES_ADOPTED = pd.Timestamp("2026-12-13")     # 200%, the volatility exit (D5, D6) and point-in-time NFCI
+PAPER_CAPITAL = 100_000.0                      # (Amendment 1) were all adopted on this day
+RULES_BEFORE = dataclasses.replace(RULES, calm_exposure=1.3, vol_exit_on=False, nfci_source="revised")
+BEFORE_LABEL = "rules in force at the time (130%, no volatility exit, revised NFCI)"
+CURRENT_LABEL = "current rules (200%, volatility exit, NFCI as published), spec 4.8 account"
 
 NOT_MODELLED = ("Not modelled: capital-gains tax, CAD/USD exchange-rate moves, and a 2x daily ETF "
                 "(the owner chose margin for now). Also not modelled: Canadian income tax on the dividends "
@@ -460,46 +465,33 @@ def changed_days_table(market, frames):
     return pd.DataFrame(rows)
 
 
-# ------------------------------------------------------------------ point-in-time NFCI (HON-01)
+# ------------------------------------------------------------------ NFCI source (HON-01, Amendment 1)
 NFCI_PERIODS = PERIODS + [("first vintage-end", slice("2011-05-25", None))]
-NFCI_LABELS = {"revised": "point-in-time NFCI, baseline flag before the first vintage",
-               "frozen": "point-in-time NFCI, first vintage's history before it"}
-NFCI_IN_COMBINED = "revised"     # the choice used in the combined cases: only measured vintages differ from the baseline
-NFCI_SUFFIX = " + point-in-time NFCI"
+NFCI_BASELINE = "baseline: NFCI as published, revised before the first vintage"
+NFCI_LABELS = {"revised": "revised NFCI on every day (rule before Amendment 1)",
+               "frozen": "NFCI as published, first vintage's history before it"}
 
 
 def vintage_file(market):
-    return os.path.join(market.data_dir, "vintage", f"{vintage.SERIES}.csv")
+    return strategy.vintage_path(market.data_dir)
 
 
-def point_in_time_nfci_flags(market):
-    """The finance flag built from the NFCI as it was published (ALFRED vintages), by vintage.py.
+def nfci_variant_flags(market):
+    """The two finance flags that are measured against the baseline's, as {choice: flag}.
 
-    Returns {choice: flag}, one flag for each choice for the days before the first vintage ("revised",
-    "frozen"; see vintage.py). Each flag is a Series of 1.0 / 0.0 on market.inputs.spy.index, the same shape
-    as Inputs.nfci_flag. Returns None when data/vintage/NFCI.csv is absent."""
-    if not os.path.exists(vintage_file(market)):
-        return None
-    vintages = vintage.load_vintages(market.data_dir)
+    "revised": today's revised NFCI history with the 5-day lag on every day (the rule before Amendment 1).
+    "frozen":  as the baseline from the first vintage on; before it, the first vintage's history with the
+               5-day lag instead of today's revised history.
+    Each flag is a Series of 1.0 / 0.0 on market.inputs.spy.index, the same shape as Inputs.nfci_flag."""
     idx = market.inputs.spy.index
-    flags = {}
-    for before in vintage.BEFORE_CHOICES:
-        flags[before] = vintage.point_in_time_flag(idx, vintages, market.inputs.nfci_flag, RULES, before)
-    return flags
-
-
-def point_in_time_nfci_flag(market, before=NFCI_IN_COMBINED):
-    """One of the flags of point_in_time_nfci_flags, or None when the vintage file is absent."""
-    flags = point_in_time_nfci_flags(market)
-    if flags is None:
-        return None
-    return flags[before]
+    revised = vintage.revised_flag(idx, RULES, market.data_dir)
+    vintages = vintage.load_vintages(market.data_dir)
+    return {"revised": revised, "frozen": vintage.point_in_time_flag(idx, vintages, revised, RULES, "frozen")}
 
 
 def first_vintage_day(market):
     """The first release date in the vintage file."""
-    dates = pd.read_csv(vintage_file(market), usecols=["vintage_date"], parse_dates=["vintage_date"])
-    return dates["vintage_date"].min()
+    return vintage.load_vintages(market.data_dir)["vintage_date"].min()
 
 
 def nfci_frame(market, nfci_flag):
@@ -507,22 +499,22 @@ def nfci_frame(market, nfci_flag):
     return rerun(market, vintage.with_flag(market.inputs, nfci_flag))
 
 
-def nfci_cases(market, nfci_flag):
+def nfci_cases(market, nfci_flag, label="other finance flag"):
     """The baseline with the finance flag replaced by another nfci_flag Series."""
     frame = nfci_frame(market, nfci_flag)
-    cases = {"baseline: revised NFCI": baseline_return(market)}
-    cases["point-in-time NFCI"] = frame["strat_ret"].loc[market.index]
-    return cases, {"point-in-time NFCI": frame}
+    cases = {NFCI_BASELINE: baseline_return(market)}
+    cases[label] = frame["strat_ret"].loc[market.index]
+    return cases, {label: frame}
 
 
 def nfci_choice_cases(market, flags):
-    """The baseline and one rerun per choice for the days before the first vintage."""
-    cases = {"baseline: revised NFCI": baseline_return(market)}
+    """The baseline and one rerun per flag of nfci_variant_flags."""
+    cases = {NFCI_BASELINE: baseline_return(market)}
     frames = {}
-    for before, flag in flags.items():
+    for choice, flag in flags.items():
         frame = nfci_frame(market, flag)
-        frames[NFCI_LABELS[before]] = frame
-        cases[NFCI_LABELS[before]] = frame["strat_ret"].loc[market.index]
+        frames[NFCI_LABELS[choice]] = frame
+        cases[NFCI_LABELS[choice]] = frame["strat_ret"].loc[market.index]
     return cases, frames
 
 
@@ -587,11 +579,8 @@ def report_mix(weight, market):
     return (weight * market.spy_ret + (1 - weight) * market.rf).loc[market.index]
 
 
-def combined_cases(market, nfci_target=None):
-    """The baseline, SPY, the combined cases and their benchmarks.
-
-    nfci_target = the target of a run with the point-in-time finance flag. When it is given, each combined
-    case is followed by the same account trading that target, so the case is shown with and without it."""
+def combined_cases(market):
+    """The baseline, SPY, the combined cases and their benchmarks."""
     base = baseline_return(market)
     spy = market.spy_ret.loc[market.index]
     held = market.frame["held"].loc[market.index]
@@ -605,8 +594,6 @@ def combined_cases(market, nfci_target=None):
     for label, account in COMBINED.items():
         f = account_frame(market.frame["target"], market, account)
         cases[label] = f["ret"]
-        if nfci_target is not None:
-            cases[label + NFCI_SUFFIX] = account_frame(nfci_target, market, account)["ret"]
         average = f["leverage"].mean()
         same_vol = f["ret"].std() / spy_taxed.std()
         cases[f"{label} benchmark: mix {average:.0%} SPY (same average exposure)"] = constant_mix(average, market, account)
@@ -617,13 +604,8 @@ def combined_cases(market, nfci_target=None):
 def against_spy_table(market, cases, periods=PERIODS):
     """Each combined case minus SPY buy and hold under the same 15% withholding."""
     spy_taxed = spy_after_withholding(market)
-    labels = []
-    for label in COMBINED:
-        labels.append(label)
-        if label + NFCI_SUFFIX in cases:
-            labels.append(label + NFCI_SUFFIX)
     rows = []
-    for label in labels:
+    for label in COMBINED:
         for name, period in periods:
             r = cases[label].loc[period]
             if len(r) < 2:
@@ -656,9 +638,10 @@ def step_by_step_cases(market):
 # ------------------------------------------------------------------ j. paper record (HON-08, Q-05)
 def paper_record(market, start=PAPER_START, adopted=RULES_ADOPTED, capital=PAPER_CAPITAL):
     """The paper run in two parts: replay (start to the day the rules were adopted) and forward (after it)."""
-    before = strategy.run(market.inputs, RULES_BEFORE)
-    series = {"current rules (200%, volatility exit), spec 4.8 account": market.frame["strat_ret"],
-              "rules in force at the time (130%, no volatility exit)": before["strat_ret"],
+    revised = vintage.revised_flag(market.inputs.spy.index, RULES_BEFORE, market.data_dir)
+    before = strategy.run(vintage.with_flag(market.inputs, revised), RULES_BEFORE)
+    series = {CURRENT_LABEL: market.frame["strat_ret"],
+              BEFORE_LABEL: before["strat_ret"],
               "current rules, realistic margin account": case_return(market, REALISTIC),
               "SPY buy and hold": market.spy_ret}
     days = market.frame.index
@@ -774,6 +757,9 @@ def sections(market):
         "Baseline = the spec's current rules and its section 4.8 account: traded at the next close, 2 bp per unit "
         "traded, margin at fed funds + 1.5%, cash at fed funds, interest 1/252 per session, position reset to the "
         "target every day, no tax.",
+        "Since Amendment 1 (13 December 2026) the baseline's finance flag reads the NFCI as it was published at "
+        "the time (ALFRED vintages) from the first vintage on, and today's revised history before it. The rule "
+        "before the amendment, revised NFCI on every day, is a variant row in the NFCI section.",
         "Every other row changes the account or the data, never a rule. Columns starting with d are the row minus "
         "the baseline for the same period. Sharpe excess = mean return above fed funds / volatility.",
         NOT_MODELLED]))
@@ -844,27 +830,24 @@ def sections(market):
         summary(data, market, base)))
     out.append(Section("g. Days the data variants change", [], changed_days_table(market, frames)))
 
-    flags = point_in_time_nfci_flags(market)
-    nfci_frames = {}
-    if flags is None:
-        out.append(Section("Point-in-time NFCI (HON-01)", [
-            f"NOT RUN: {vintage_file(market)} is absent. Make it with: python fetch_data.py --tickers --fred --vintage",
-            "Every other number in this output uses today's revised NFCI, which nobody had at the time."]))
-    else:
-        first = first_vintage_day(market).date()
-        nfci, nfci_frames = nfci_choice_cases(market, flags)
-        out.append(Section("Point-in-time NFCI (HON-01)", [
-            "The Chicago Fed re-estimates the whole NFCI history every week. The baseline reads today's revised "
-            "history, so its finance flag for a past day uses numbers nobody had on that day.",
-            f"Here the flag of each day from {first} on comes from the latest NFCI release dated on or before "
-            "that day (ALFRED vintages), with the 52-week mean and the 4-week change taken inside that release. "
-            "A release is used from the close of its own day. The rule itself is unchanged.",
-            f"Before {first} there are no vintages. Two choices, neither point-in-time: the baseline flag "
-            f"(today's revised data), or the history as it was known on {first} with the baseline's 5-day lag.",
-            f"Period 'first vintage-end' starts on {first}: the only period in which the flag is truly "
-            "point-in-time. The two choices are identical there."],
-            summary(nfci, market, base, NFCI_PERIODS)))
-        out.append(Section("Point-in-time NFCI: days changed", [], nfci_changed_table(market, nfci_frames)))
+    flags = nfci_variant_flags(market)
+    first = first_vintage_day(market).date()
+    nfci, nfci_frames = nfci_choice_cases(market, flags)
+    out.append(Section("NFCI source (HON-01, Amendment 1)", [
+        "The Chicago Fed re-estimates the whole NFCI history every week. A finance flag built from today's "
+        "revised history uses, for a past day, numbers nobody had on that day.",
+        f"Baseline (Amendment 1): the flag of each day from {first} on comes from the latest NFCI release dated "
+        "on or before that day (ALFRED vintages), with the 52-week mean and the 4-week change taken inside that "
+        "release. A release is used from the close of its own day. The section 4.1 rule itself is unchanged.",
+        f"Before {first} there are no vintages, so the baseline uses today's revised history there. Those days "
+        "are not point-in-time.",
+        "Variant 'revised NFCI on every day' is the rule before Amendment 1 (spec section 6 as first written).",
+        f"Variant 'first vintage's history before it' differs from the baseline only before {first}: it uses "
+        f"the history as it was known on {first} with the 5-day lag. Neither early choice is point-in-time.",
+        f"Period 'first vintage-end' starts on {first}: the only period in which the baseline flag is truly "
+        "point-in-time."],
+        summary(nfci, market, base, NFCI_PERIODS)))
+    out.append(Section("NFCI source: days changed against the baseline", [], nfci_changed_table(market, nfci_frames)))
 
     drift_top = account_frame(market.frame["target"], market, Account(drift="all"))["leverage"].max()
     tails = pd.concat([tail_scenarios(2.0), tail_scenarios(round(drift_top, 2))], ignore_index=True)
@@ -877,20 +860,15 @@ def sections(market):
         f"{market.spy_ret.loc[idx].min():.1%} on {market.spy_ret.loc[idx].idxmin().date()}."],
         tails))
 
-    nfci_target = None
-    nfci_notes = ["Point-in-time NFCI rows: NOT RUN, the vintage file is absent (see the point-in-time NFCI section)."]
-    if flags is not None:
-        nfci_target = nfci_frames[NFCI_LABELS[NFCI_IN_COMBINED]]["target"]
-        other_target = nfci_frames[NFCI_LABELS["frozen"]]["target"]
+    nfci_notes = []
+    for choice, label in NFCI_LABELS.items():
         other = []
-        for label, account in COMBINED.items():
-            r = report.st(case_return(market, account, other_target), market.rf)
-            other.append(f"{label} {r['CAGR_%']:.2f}%/yr, max drawdown {r['MaxDD_%']:.2f}%")
-        nfci_notes = [
-            "Rows ending '+ point-in-time NFCI' are the same account trading the target of the point-in-time "
-            f"finance flag (choice: {NFCI_LABELS[NFCI_IN_COMBINED]}). They have no benchmark rows of their own.",
-            "With the other early choice (first vintage's history), over the whole period: " + "; ".join(other) + "."]
-    combined = combined_cases(market, nfci_target)
+        for name, account in COMBINED.items():
+            r = report.st(case_return(market, account, nfci_frames[label]["target"]), market.rf)
+            other.append(f"{name} {r['CAGR_%']:.2f}%/yr, max drawdown {r['MaxDD_%']:.2f}%")
+        nfci_notes.append(f"The same accounts with the finance flag of '{label}', over the whole period: "
+                          + "; ".join(other) + ".")
+    combined = combined_cases(market)
     out.append(Section("i. Combined cases", [
         "Realistic margin account = cost 5 bp, margin at fed funds + 2.5% charged on calendar days (ACT/360), cash at "
         "fed funds - 0.15%, 15% dividend withholding, every position left to drift between trades.",
@@ -907,8 +885,9 @@ def sections(market):
         summary(step_by_step_cases(market), market, base)))
 
     out.append(Section("j. Paper record in two parts (HON-08, Q-05)", [
-        f"Replay = {PAPER_START.date()} to {RULES_ADOPTED.date()}: the current rules were adopted on "
-        f"{RULES_ADOPTED.date()}, after this period had been seen, so it is not a track record.",
+        f"Replay = {PAPER_START.date()} to {RULES_ADOPTED.date()}: the current rules (200%, the volatility exit, "
+        f"and the NFCI as published at the time) were adopted on {RULES_ADOPTED.date()}, after this period had "
+        "been seen, so it is not a track record.",
         f"Forward = sessions after {RULES_ADOPTED.date()}. This is the record that counts; it is empty until the "
         "first such session is in the data.",
         f"${PAPER_CAPITAL:,.0f} at the close before the first session of each part."],

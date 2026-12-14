@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -756,3 +757,354 @@ def test_good_run_has_no_input_warnings(good):
     assert good["warnings"] == ["Cboe skipped: institutional_hedging and the top-risk 'complacent' signal are not available"]
     assert good["data_as_of"]["prices"]["SPY"] == synthetic.LAST_DAY
     assert good["data_as_of"]["fred"]["NFCI"] == "2026-12-11"
+
+
+# ------------------------------------------------------------------ NFCI as published (Amendment 1)
+VINTAGE = synthetic.VINTAGE_FILE
+
+
+def edit_vintages(folder, change):
+    path = os.path.join(folder, VINTAGE)
+    change(pd.read_csv(path)).to_csv(path, index=False)
+
+
+def test_the_finance_flag_comes_from_the_latest_release_on_or_before_the_run_date(good, frame, synthetic_dir):
+    assert good["rules"]["nfci_source"] == "point_in_time"
+    vintages = pd.read_csv(os.path.join(synthetic_dir, VINTAGE), parse_dates=["vintage_date"])
+    released = vintages[vintages["vintage_date"] <= TODAY]
+    newest = released["vintage_date"].max()
+    assert vintages["vintage_date"].max() > TODAY           # the file holds a later release, which is not read
+    assert good["data_as_of"]["nfci_vintage"] == str(newest.date())
+    v = released[released["vintage_date"] == newest].sort_values("observation_date")["value"].values
+    by_hand = bool(v[-1] > v[-52:].mean() and v[-1] - v[-5] > 0)
+    assert good["flags"]["finance"] is by_hand
+    assert bool(frame["finance"].iloc[-1]) is by_hand
+
+
+def test_releases_dated_after_the_run_date_are_not_read(copy_of_synthetic, good):
+    def scramble_later(d):
+        later = pd.to_datetime(d["vintage_date"]) > TODAY
+        assert later.sum() > 100
+        d.loc[later, "value"] = 3.0
+        return d
+    edit_vintages(copy_of_synthetic, scramble_later)
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0 and out == good
+
+
+def test_a_revision_of_the_fred_history_does_not_move_a_past_flag(copy_of_synthetic, good, frame):
+    """The reason for Amendment 1: today's NFCI file is re-estimated every week. With the flag built from the
+    releases, another revised history gives the same output; with the rule before the amendment it does not."""
+    old_rule = ww.dataclasses.replace(ww.PARAMS, nfci_source="revised")
+    _, old_rule_before = tracker_frame(copy_of_synthetic, old_rule)
+
+    def revise(d):
+        recent = (pd.to_datetime(d.iloc[:, 0]) >= pd.Timestamp("2021-01-01")).values
+        wave = 0.3 * np.sin(np.arange(len(d)) / 3.0)
+        d.iloc[:, 1] = np.where(recent, (d.iloc[:, 1] + wave).round(3), d.iloc[:, 1])
+        return d
+    edit_csv(copy_of_synthetic, "fred_NFCI.csv", revise)
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0 and out == good
+    _, again = tracker_frame(copy_of_synthetic)
+    assert again["finance"].equals(frame["finance"]) and again["target"].equals(frame["target"])
+    _, old_rule_after = tracker_frame(copy_of_synthetic, old_rule)
+    assert (old_rule_after["finance"] != old_rule_before["finance"]).sum() > 50
+    assert not old_rule_after["target"].equals(old_rule_before["target"])
+
+
+@pytest.mark.parametrize("allow_stale", [False, True])
+def test_missing_vintage_file_is_an_error_even_with_allow_stale(copy_of_synthetic, allow_stale):
+    os.remove(os.path.join(copy_of_synthetic, VINTAGE))
+    out = assert_fails(copy_of_synthetic, "NFCI vintages: could not be read", allow_stale=allow_stale)
+    assert any("python fetch_data.py --vintage" in p for p in out["problems"])
+
+
+def test_unreadable_vintage_file_is_an_error(copy_of_synthetic):
+    with open(os.path.join(copy_of_synthetic, VINTAGE), "w") as f:
+        f.write("not,a,vintage file\n1,2,3\n")
+    assert_fails(copy_of_synthetic, "NFCI vintages: could not be read", allow_stale=True)
+
+
+def test_vintage_file_with_no_release_before_the_run_date_is_an_error(synthetic_dir):
+    assert_fails(synthetic_dir, "NFCI vintages: could not be read", today="2020-06-01", allow_stale=True)
+
+
+def test_stale_vintage_file_fails_and_the_newest_release_passes(copy_of_synthetic, good):
+    """Run date Sunday 13 December. The release of Wednesday 9 December (week of 4 December) must be in the file."""
+    releases = pd.read_csv(os.path.join(copy_of_synthetic, VINTAGE), parse_dates=["vintage_date"])["vintage_date"]
+    newest = releases[releases <= TODAY].max()
+    edit_vintages(copy_of_synthetic, lambda d: d[pd.to_datetime(d["vintage_date"]) <= newest])
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0 and out == good                      # the releases after the run date were never read
+    edit_vintages(copy_of_synthetic, lambda d: d[pd.to_datetime(d["vintage_date"]) < newest])
+    out = assert_fails(copy_of_synthetic, "NFCI vintages: the newest release in the file is dated")
+    assert len(out["problems"]) == 1
+    assert "1 later weekly observations" in out["problems"][0] and "python fetch_data.py --vintage" in out["problems"][0]
+    assert "--vintage-full --refresh" in out["problems"][0]    # the remedy when the plain refresh adds nothing
+    status, out = run_tracker(copy_of_synthetic, allow_stale=True)
+    assert status == 0
+    assert any("NFCI vintages: the newest release" in w for w in out["warnings"])
+    assert out["data_as_of"]["nfci_vintage"] < str(newest.date())
+
+
+def test_vintage_staleness_uses_the_weekly_limit():
+    assert ww.FREQUENCY[ww.S.VINTAGE_SERIES] == "weekly" and ww.MAX_MISSED["weekly"] == 0
+
+
+def test_a_release_with_too_few_weeks_or_an_implausible_value_fails(copy_of_synthetic):
+    def shorten(d):
+        newest = d["vintage_date"] == d["vintage_date"][pd.to_datetime(d["vintage_date"]) <= TODAY].max()
+        keep = ~newest | (pd.to_datetime(d["observation_date"]) >= pd.Timestamp("2026-06-01"))
+        return d[keep]
+    edit_vintages(copy_of_synthetic, shorten)
+    assert_fails(copy_of_synthetic, "NFCI vintages: 1 releases hold fewer than 52 weeks")
+
+    def spoil(d):
+        d.loc[d.index[len(d) // 2], "value"] = 50.0
+        return d
+    edit_vintages(copy_of_synthetic, spoil)
+    assert_fails(copy_of_synthetic, "NFCI vintages: value 50 in the release of")
+
+
+def test_vintage_file_that_starts_inside_the_window_fails(copy_of_synthetic):
+    """Days before the first release would use revised data; inside the output's window that is refused."""
+    edit_vintages(copy_of_synthetic, lambda d: d[pd.to_datetime(d["vintage_date"]) >= pd.Timestamp("2026-06-01")])
+    assert_fails(copy_of_synthetic, "NFCI vintages: the file starts with the release of")
+
+
+def test_vintage_dir_option_and_its_default(synthetic_dir, copy_of_synthetic, good, tmp_path):
+    assert ww.default_vintage_dir("x") == os.path.join("x", "vintage")
+    assert ww.default_vintage_dir(None) == os.path.join(ww.S.DATA_DIR, "vintage")
+    elsewhere = str(tmp_path / "elsewhere")
+    os.rename(os.path.join(copy_of_synthetic, "vintage"), elsewhere)
+    assert_fails(copy_of_synthetic, "NFCI vintages: could not be read")
+    status, out = run_tracker(copy_of_synthetic, vintage_dir=elsewhere)
+    assert status == 0 and out == good
+    status, out, _ = command_line(copy_of_synthetic, synthetic.PREV_DATE, "--today", synthetic.TODAY,
+                                  "--vintage-dir", elsewhere)
+    assert status == 0 and out == good
+    status, out, _ = command_line(copy_of_synthetic, synthetic.PREV_DATE, "--today", synthetic.TODAY)
+    assert status == 1 and set(out) == {"error", "problems"}
+
+
+def test_revised_nfci_option_runs_without_the_vintage_file_and_says_so(copy_of_synthetic, good):
+    os.remove(os.path.join(copy_of_synthetic, VINTAGE))
+    status, out, _ = command_line(copy_of_synthetic, synthetic.PREV_DATE, "--today", synthetic.TODAY, "--revised-nfci")
+    assert status == 0
+    assert out["rules"]["nfci_source"] == "revised" and out["data_as_of"]["nfci_vintage"] is None
+    assert any("revised NFCI" in w and "Amendment 1" in w for w in out["warnings"])
+    _, want = tracker_frame(copy_of_synthetic, ww.dataclasses.replace(ww.PARAMS, nfci_source="revised"))
+    assert out["target_exposure_pct"] == round(want["target"].iloc[-1] * 100)
+    assert out["flags"]["finance"] == bool(want["finance"].iloc[-1])
+
+
+def test_build_inputs_refuses_point_in_time_without_vintages(synthetic_dir):
+    fred = {s: ww.fred(s, synthetic_dir) for s in ww.LAGS}
+    spy = ww.load_px(synthetic_dir, "SPY")
+    sectors = pd.DataFrame({t: ww.load_px(synthetic_dir, t) for t in ww.SECT}).reindex(spy.index)
+    with pytest.raises(ValueError, match="vintage"):
+        ww.build_inputs(spy, sectors, fred, ww.PARAMS)
+
+
+# ------------------------------------------------------------------ holes and bad rows in the vintage file
+def drop_releases(folder, first, last):
+    def change(d):
+        dates = pd.to_datetime(d["vintage_date"])
+        gone = (dates >= pd.Timestamp(first)) & (dates <= pd.Timestamp(last))
+        assert gone.any()
+        return d[~gone]
+    edit_vintages(folder, change)
+
+
+@pytest.mark.parametrize("first, last, gaps", [("2026-07-01", "2026-10-31", 1),     # four months of releases
+                                               ("2026-09-02", "2026-09-02", 1),     # one Wednesday release
+                                               ("2024-03-06", "2024-03-06", 1)])    # one release, far back
+def test_a_release_missing_in_the_middle_of_the_file_fails(copy_of_synthetic, good, first, last, gaps):
+    """The newest release is there, so the file is not stale; the flag of the missing weeks would come from an
+    older release without this check."""
+    drop_releases(copy_of_synthetic, first, last)
+    out = assert_fails(copy_of_synthetic, "NFCI vintages: a release is missing between the releases of")
+    assert len(out["problems"]) == 1 and f"{gaps} such gaps" in out["problems"][0]
+    assert "python fetch_data.py --vintage" in out["problems"][0]
+    status, out = run_tracker(copy_of_synthetic, allow_stale=True)
+    assert status == 0 and any("a release is missing" in w for w in out["warnings"])
+
+
+def weekly_releases(dates):
+    """Rows of a vintage file with one two-week release per date; each ends with the Friday 5 days before a
+    Wednesday release, 6 days before a Thursday one."""
+    parts = []
+    for day in pd.to_datetime(dates):
+        lag = 5 + (day.dayofweek - 2)
+        weeks = [day - pd.Timedelta(days=lag + 7), day - pd.Timedelta(days=lag)]
+        parts.append(pd.DataFrame({"vintage_date": day, "observation_date": weeks, "value": 0.1}))
+    return pd.concat(parts, ignore_index=True)
+
+
+def test_missing_releases_limits_and_window():
+    idx = pd.bdate_range("2026-03-02", "2026-06-30")
+    wednesdays = pd.date_range("2026-01-07", "2026-06-24", freq="7D")
+    assert ww.missing_releases(weekly_releases(wednesdays), idx) == []
+    # a Thursday release after a Wednesday one is 8 days later, and the next Wednesday 6: both normal
+    moved = [d + pd.Timedelta(days=1) if k % 4 == 0 else d for k, d in enumerate(wednesdays)]
+    assert ww.missing_releases(weekly_releases(moved), idx) == []
+    assert ww.MAX_RELEASE_GAP_DAYS == 9
+    # a hole before the release in force on the first day of the price window does not matter
+    early_hole = [d for d in wednesdays if d != pd.Timestamp("2026-01-21")]
+    assert ww.missing_releases(weekly_releases(early_hole), idx) == []
+    # the release in force on the first day (25 February) is followed by a hole: that one counts
+    first_hole = [d for d in wednesdays if d != pd.Timestamp("2026-03-04")]
+    found = ww.missing_releases(weekly_releases(first_hole), idx)
+    assert len(found) == 1 and "2026-02-25 and 2026-03-11 (14 days apart" in found[0]
+    # two releases 7 days apart whose last weeks are 14 days apart: a week was skipped inside the data
+    rows = weekly_releases(wednesdays)
+    late = rows["vintage_date"] >= pd.Timestamp("2026-05-06")
+    rows.loc[late, "observation_date"] += pd.Timedelta(days=7)
+    found = ww.missing_releases(rows, idx)
+    assert len(found) == 1 and "their last weeks are 14 days apart" in found[0]
+
+
+def test_the_weeks_the_chicago_fed_skipped_are_allowed_on_the_real_file(real_dir, monkeypatch):
+    """Three times in 808 releases no release came for a week or more. They are named, so the whole real
+    history passes; any other hole fails."""
+    vintages = ww.read_vintages(os.path.join(real_dir, "vintage"), TODAY)
+    idx = pd.bdate_range("2011-01-03", TODAY)
+    assert ww.missing_releases(vintages, idx) == []
+    monkeypatch.setattr(ww, "KNOWN_SKIPPED_RELEASES", [])
+    found = ww.missing_releases(vintages, idx)
+    assert len(found) == 1 and "3 such gaps" in found[0]
+    dates = vintages["vintage_date"].drop_duplicates().sort_values()
+    gaps = dates.diff().dt.days
+    assert sorted(str(d.date()) for d in dates[gaps > ww.MAX_RELEASE_GAP_DAYS]) == ["2012-11-07", "2020-01-08", "2023-01-05"]
+    assert gaps.max() == 22 and gaps[gaps <= ww.MAX_RELEASE_GAP_DAYS].max() == 8
+
+
+def rewrite_vintage_text(folder, change):
+    path = os.path.join(folder, VINTAGE)
+    with open(path) as f:
+        lines = f.read().splitlines()
+    with open(path, "w") as f:
+        f.write(change(lines))
+
+
+def newest_release_lines(lines):
+    """Positions of the lines of the newest release dated on or before the run date."""
+    dates = [line[:10] for line in lines[1:]]
+    newest = max(d for d in dates if d <= synthetic.TODAY)
+    return [k + 1 for k, d in enumerate(dates) if d == newest]
+
+
+def set_value(line, text):
+    return ",".join(line.split(",")[:2] + [text])
+
+
+def value_not_a_number(text):
+    def change(lines):
+        k = newest_release_lines(lines)[-30]
+        lines[k] = set_value(lines[k], text)
+        return "\n".join(lines) + "\n"
+    return change
+
+
+def doubled_rows(lines):
+    k = newest_release_lines(lines)
+    return "\n".join(lines[:k[-1] + 1] + [lines[j] for j in k[-3:]] + lines[k[-1] + 1:]) + "\n"
+
+
+def weeks_missing_inside_the_newest_release(lines):
+    k = newest_release_lines(lines)
+    gone = set(j for j in k if "2026-01-01" <= lines[j].split(",")[1] <= "2026-06-30")
+    assert 20 < len(gone) < 30
+    return "\n".join(line for j, line in enumerate(lines) if j not in gone) + "\n"
+
+
+def one_week_missing_in_an_old_release(lines):
+    k = [j for j, line in enumerate(lines) if line.startswith("2023-")][5]
+    return "\n".join(lines[:k] + lines[k + 1:]) + "\n"
+
+
+def last_line_cut_off(lines):
+    return "\n".join(lines)[:-2]
+
+
+BAD_VINTAGE_FILES = [(value_not_a_number("."), "a value is not a number"),
+                     (value_not_a_number("abc"), "a value is not a number"),
+                     (value_not_a_number(""), "a value is not a number"),
+                     (value_not_a_number("inf"), "a value is not a number"),
+                     (doubled_rows, "two rows for one observation date"),
+                     (weeks_missing_inside_the_newest_release, "not 7 days apart"),
+                     (one_week_missing_in_an_old_release, "not 7 days apart"),
+                     (last_line_cut_off, "does not end with a line break")]
+
+
+@pytest.mark.parametrize("change, message", BAD_VINTAGE_FILES)
+def test_a_bad_row_in_the_vintage_file_is_an_error_not_a_dropped_row(copy_of_synthetic, change, message):
+    """Each of these used to print a signal with no warning: the row was dropped or taken as it was, and the
+    52-week mean and the 4-week change were then taken over the wrong weeks. Now the tracker stops, also with
+    --allow-stale, and the backtest (strategy.load_inputs) raises."""
+    rewrite_vintage_text(copy_of_synthetic, change)
+    for allow_stale in [False, True]:
+        out = assert_fails(copy_of_synthetic, "NFCI vintages: could not be read", allow_stale=allow_stale)
+        assert any(message in p and "--vintage-full --refresh" in p for p in out["problems"]), out["problems"]
+    with pytest.raises(ValueError, match=message):
+        ww.S.load_inputs(ww.S.Params(), copy_of_synthetic)
+    with pytest.raises(ValueError, match=message):
+        ww.S.load_vintages(copy_of_synthetic)
+
+
+def write_manifest_for(folder):
+    import hashlib
+    with open(os.path.join(folder, VINTAGE), "rb") as f:
+        digest = hashlib.sha256(f.read()).hexdigest()
+    with open(os.path.join(folder, "manifest.json"), "w") as f:
+        json.dump({"written": "x", "files": [{"file": "SPY.csv", "sha256": "0"},
+                                             {"file": "vintage/NFCI.csv", "sha256": digest}]}, f)
+
+
+def test_a_vintage_file_that_differs_from_the_manifest_fails(copy_of_synthetic, good):
+    """A value cut from -0.422 to -0.4 is still a number, so only the recorded sha256 can show it."""
+    write_manifest_for(copy_of_synthetic)
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0 and out == good
+    assert ww.S.vintage_manifest_problem(os.path.join(copy_of_synthetic, VINTAGE)) is None
+
+    def shorten_one_value(lines):
+        k = newest_release_lines(lines)[-1]
+        date, week, value = lines[k].split(",")
+        assert len(value) > 3
+        lines[k] = set_value(lines[k], value[:-2])
+        return "\n".join(lines) + "\n"
+    rewrite_vintage_text(copy_of_synthetic, shorten_one_value)
+    out = assert_fails(copy_of_synthetic, "is not the file recorded in")
+    assert len(out["problems"]) == 1 and "--vintage-full --refresh" in out["problems"][0]
+    status, out = run_tracker(copy_of_synthetic, allow_stale=True)
+    assert status == 0 and any("sha256 differs" in w for w in out["warnings"])
+    # a manifest without an entry for the file, or no manifest: nothing to compare
+    with open(os.path.join(copy_of_synthetic, "manifest.json"), "w") as f:
+        json.dump({"written": "x", "files": [{"file": "SPY.csv", "sha256": "0"}]}, f)
+    assert run_tracker(copy_of_synthetic)[0] == 0
+    with open(os.path.join(copy_of_synthetic, "manifest.json"), "w") as f:
+        f.write("{not json")
+    assert_fails(copy_of_synthetic, "could not be read, so the vintage file cannot be compared")
+
+
+def test_a_stale_revised_nfci_series_blocks_only_a_window_that_uses_it(copy_of_synthetic, good):
+    """The revised series stands in on days before the first release (2020-06-10 here). A price window that
+    starts later never reads it for the flag, so its staleness is no longer a problem; its range still is."""
+    keep_until(copy_of_synthetic, "fred_NFCI.csv", "2026-10-30")
+    out = assert_fails(copy_of_synthetic, "FRED NFCI: last value is for 2026-10-30")       # window from 2019
+    assert len(out["problems"]) == 1
+    for t in ["SPY", "RSP"] + ww.SECT:
+        cut_csv(os.path.join(copy_of_synthetic, f"{t}.csv"), lambda dates: dates >= pd.Timestamp("2021-01-04"))
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out
+    assert not any("NFCI" in w for w in out["warnings"])
+    assert out["flags"] == good["flags"] and out["target_exposure_pct"] == good["target_exposure_pct"]
+    assert out["data_as_of"]["fred"]["NFCI"] == "2026-10-30"                             # still shown as it is
+    set_last_fred_value(copy_of_synthetic, "NFCI", 50.0)
+    assert_fails(copy_of_synthetic, "FRED NFCI: value 50")
+    # with the rule before Amendment 1 the series is the flag, and its staleness blocks again
+    set_last_fred_value(copy_of_synthetic, "NFCI", 0.1)
+    old_rule = ww.dataclasses.replace(ww.PARAMS, nfci_source="revised")
+    assert_fails(copy_of_synthetic, "FRED NFCI: last value is for 2026-10-30", p=old_rule)

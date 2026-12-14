@@ -1,9 +1,15 @@
-"""vintage.py on a small made-up vintage file: no network and no real data.
+"""The point-in-time finance flag (strategy.py, vintage.py) on a small made-up vintage file: no network and
+no real data.
 
-The made-up file is built from the synthetic NFCI history (tests/synthetic.py). Every Friday
+The made-up file is part of the synthetic dataset (tests/synthetic.py, vintage/NFCI.csv). Every Friday
 observation is released on the following Wednesday, sometimes on the Thursday, and each release
-carries the whole history again with its own revisions, as the real series does."""
+carries the whole history again with its own revisions, as the real series does.
+
+In this file `inputs` are loaded with nfci_source="revised", so inputs.nfci_flag is the revised flag (the rule
+before Amendment 1) that the point-in-time flag is compared with."""
+import dataclasses
 import os
+import shutil
 
 import numpy as np
 import pandas as pd
@@ -12,53 +18,26 @@ import pytest
 import strategy
 import vintage as V
 
+import synthetic
+from synthetic import made_up_vintages, write_vintages
+
 P = strategy.Params()
-FIRST_VINTAGE = pd.Timestamp("2022-06-01")      # a Wednesday; the synthetic data starts in 2019
+REVISED = dataclasses.replace(P, nfci_source="revised")
+FIRST_VINTAGE = pd.Timestamp(synthetic.FIRST_VINTAGE)      # the synthetic data starts in 2019
 FLAG_FREE_COLUMNS = ["credit", "vol", "trend", "rotation", "liquidity", "rec_vol_crush", "rec_breadth",
                      "rec_credit_turn", "rec_fed_easing", "spy", "spy_ret", "core_liq_13w", "vix", "vol_exit", "gate"]
 
 
-def made_up_vintages(folder, revise=True, seed=7):
-    """Rows of vintage_date, observation_date, value built from the folder's fred_NFCI.csv.
-
-    revise=True adds to each release its own noise over the whole history, largest on the newest rows.
-    revise=False gives releases that are the plain history cut at the release, on Wednesdays only."""
-    rng = np.random.default_rng(seed)
-    final = strategy.fred_raw("NFCI", data_dir=folder).sort_values("date")
-    parts = []
-    for k, newest in enumerate(final["date"]):
-        days_late = 5
-        if revise and k % 6 == 0:
-            days_late = 6                                   # a Thursday release
-        release = newest + pd.Timedelta(days=days_late)
-        if release < FIRST_VINTAGE:
-            continue
-        history = final[final["date"] <= newest]
-        values = history["v"].values.copy()
-        if revise:
-            age = np.arange(len(values))[::-1]
-            values = values + rng.normal(0, 0.05, len(values)) / (1 + age / 4) + rng.normal(0, 0.03)
-        part = pd.DataFrame({"vintage_date": release, "observation_date": history["date"].values, "value": values.round(3)})
-        parts.append(part)
-    return pd.concat(parts, ignore_index=True)
-
-
-def write_vintages(folder, vintages):
-    os.makedirs(os.path.join(folder, "vintage"), exist_ok=True)
-    vintages.to_csv(os.path.join(folder, "vintage", "NFCI.csv"), index=False)
-
-
 @pytest.fixture(scope="module")
 def inputs(synthetic_dir):
-    return strategy.load_inputs(P, synthetic_dir)
+    """Inputs with the revised finance flag."""
+    return strategy.load_inputs(REVISED, synthetic_dir)
 
 
 @pytest.fixture(scope="module")
-def vintages(synthetic_dir, tmp_path_factory):
-    """The made-up vintages, written to a file and read back the way vintage.py reads the real file."""
-    folder = str(tmp_path_factory.mktemp("vintage_data"))
-    write_vintages(folder, made_up_vintages(synthetic_dir))
-    return V.load_vintages(folder)
+def vintages(synthetic_dir):
+    """The made-up vintages of the synthetic dataset, read the way strategy.py reads the real file."""
+    return V.load_vintages(synthetic_dir)
 
 
 def scrambled_after(vintages, day, seed=3):
@@ -81,8 +60,21 @@ def flag_by_hand(history):
 
 # ------------------------------------------------------------------ the file
 def test_a_missing_vintage_file_names_the_command_that_makes_it(tmp_path):
-    with pytest.raises(FileNotFoundError, match="--vintage"):
+    with pytest.raises(FileNotFoundError, match="python fetch_data.py --vintage"):
         V.load_vintages(str(tmp_path))
+    assert V.load_vintages is strategy.load_vintages and V.point_in_time_flag is strategy.point_in_time_flag
+
+
+def test_the_reader_sees_a_rewritten_file_and_hands_out_copies(synthetic_dir, tmp_path):
+    """The file is cached by path, size and modification time; a caller cannot damage the cached rows."""
+    folder = str(tmp_path)
+    write_vintages(folder, made_up_vintages(synthetic_dir))
+    first = V.load_vintages(folder)
+    first["value"] = 99.0
+    assert not V.load_vintages(folder)["value"].eq(99.0).any()
+    write_vintages(folder, made_up_vintages(synthetic_dir, revise=False))
+    again = V.load_vintages(folder)
+    assert again["value"].reset_index(drop=True).equals(made_up_vintages(synthetic_dir, revise=False)["value"])
 
 
 def test_the_made_up_file_has_revisions_and_both_flag_values(vintages):
@@ -161,7 +153,7 @@ def test_the_revised_data_path_equals_the_current_flag(inputs, synthetic_dir):
 def test_before_the_first_vintage_the_revised_choice_is_the_current_flag(inputs, vintages):
     flag = V.point_in_time_flag(inputs.spy.index, vintages, inputs.nfci_flag, P, "revised")
     early = flag.index < FIRST_VINTAGE
-    assert early.sum() > 500
+    assert early.sum() > 300
     assert flag[early].equals(inputs.nfci_flag[early])
     assert not flag[~early].equals(inputs.nfci_flag[~early])
 
@@ -235,10 +227,44 @@ def test_the_swap_leaves_the_rest_of_the_frame_untouched(inputs, vintages):
     pd.testing.assert_frame_equal(variant.loc[:first].iloc[:-1], base.loc[:first].iloc[:-1])
 
 
-def test_the_default_rules_do_not_read_the_vintage_file(inputs, synthetic_dir):
-    """The baseline is untouched: strategy.build never opens data/vintage/."""
-    assert not os.path.exists(os.path.join(synthetic_dir, "vintage"))
-    pd.testing.assert_frame_equal(strategy.build(P, synthetic_dir), strategy.run(inputs, P))
+# ------------------------------------------------------------------ the default (Amendment 1)
+def test_the_default_rules_use_the_point_in_time_flag(inputs, vintages, synthetic_dir):
+    assert P.nfci_source == "point_in_time"
+    flag = V.point_in_time_flag(inputs.spy.index, vintages, inputs.nfci_flag, P, "revised")
+    loaded = strategy.load_inputs(P, synthetic_dir)
+    assert loaded.nfci_flag.equals(flag)
+    assert not loaded.nfci_flag.equals(inputs.nfci_flag)
+    for field in dataclasses.fields(strategy.Inputs):
+        if field.name != "nfci_flag" and getattr(inputs, field.name) is not None:
+            assert getattr(loaded, field.name).equals(getattr(inputs, field.name)), field.name
+    pd.testing.assert_frame_equal(strategy.build(P, synthetic_dir), strategy.run(V.with_flag(inputs, flag), P))
+    again = strategy.load_inputs(P, synthetic_dir)                         # the second call reads the cache
+    assert again.nfci_flag.equals(flag)
+
+
+def test_without_the_vintage_file_the_default_fails_and_names_the_command(inputs, synthetic_dir, tmp_path):
+    """No silent fall-back to revised data. The revised rule still runs, and never opens data/vintage/."""
+    folder = str(tmp_path / "data")
+    shutil.copytree(synthetic_dir, folder)
+    shutil.rmtree(os.path.join(folder, "vintage"))
+    with pytest.raises(FileNotFoundError, match="python fetch_data.py --vintage"):
+        strategy.build(P, folder)
+    with pytest.raises(FileNotFoundError, match="python fetch_data.py --vintage"):
+        strategy.load_inputs(P, folder)
+    pd.testing.assert_frame_equal(strategy.build(REVISED, folder), strategy.run(inputs, REVISED))
+
+
+def test_an_unknown_nfci_source_is_refused(synthetic_dir):
+    with pytest.raises(ValueError, match="nfci_source"):
+        strategy.load_inputs(dataclasses.replace(P, nfci_source="latest"), synthetic_dir)
+
+
+def test_other_nfci_windows_are_not_served_from_the_cache(synthetic_dir):
+    """The flag of each release is cached per file and per pair of NFCI windows."""
+    a = strategy.load_inputs(P, synthetic_dir).nfci_flag
+    b = strategy.load_inputs(dataclasses.replace(P, nfci_mean_weeks=26, nfci_change_weeks=2), synthetic_dir).nfci_flag
+    assert not a.equals(b)
+    assert strategy.load_inputs(P, synthetic_dir).nfci_flag.equals(a)
 
 
 # ------------------------------------------------------------------ the comparison figures
@@ -250,8 +276,9 @@ def test_compare_reports_zero_differences_for_the_same_frame(inputs):
     assert (table["target_days_differ"] == 0).all()
     assert (table["held_days_differ"] == 0).all()
     one = table.loc[("2018-end", "baseline")]
-    two = table.loc[("2018-end", "point-in-time")]
+    two = table.loc[("2018-end", "variant")]
     assert one.equals(two)
+    assert ("2018-end", "revised") in V.compare(base, base, cash, "revised").index
     assert V.paper_value(base) == pytest.approx(V.PAPER_CAPITAL * (1 + base["strat_ret"].loc[V.PAPER_START:]).prod())
 
 
@@ -266,3 +293,39 @@ def test_the_real_file_holds_the_history_as_it_was_known(real_dir):
     readings = V.vintage_readings(real, P)
     days_late = (readings.index.to_series() - readings["observation_date"]).dt.days
     assert days_late.between(5, 6).all()                    # Wednesday releases, Thursday after a holiday
+
+
+def test_build_all_has_the_baseline_and_the_two_variants(inputs, vintages, synthetic_dir):
+    loaded, read, frames = V.build_all(P, synthetic_dir)
+    assert list(frames) == ["baseline", V.REVISED_LABEL, V.FROZEN_LABEL]
+    assert frames["baseline"].equals(strategy.build(P, synthetic_dir))
+    assert frames[V.REVISED_LABEL].equals(strategy.build(REVISED, synthetic_dir))
+    frozen = V.point_in_time_flag(inputs.spy.index, vintages, inputs.nfci_flag, P, "frozen")
+    assert frames[V.FROZEN_LABEL].equals(strategy.run(V.with_flag(inputs, frozen), P))
+
+
+# ------------------------------------------------------------------ the first vintage day itself
+@pytest.mark.parametrize("before", strategy.BEFORE_CHOICES)
+def test_on_the_first_vintage_day_the_release_wins_over_the_stand_in(inputs, vintages, before):
+    """The stand-in (revised or frozen) ends with the close before the first release. On the day of the first
+    release the flag is that release's, also when the stand-in says the opposite."""
+    idx = inputs.spy.index
+    assert FIRST_VINTAGE in idx
+    first = vintages[vintages["vintage_date"] == FIRST_VINTAGE]
+    released = flag_by_hand(first)
+    day_before = idx[idx.get_loc(FIRST_VINTAGE) - 1]
+    for release_value in [released, 1.0 - released]:
+        rows = vintages
+        if release_value != released:
+            # the opposite flag in the first release: its newest value far above or below its own history
+            rows = vintages.copy()
+            newest = (rows["vintage_date"] == FIRST_VINTAGE) & (rows["observation_date"] == first["observation_date"].max())
+            assert newest.sum() == 1
+            rows.loc[newest, "value"] = 4.0 if release_value == 1.0 else -4.0
+            assert flag_by_hand(rows[rows["vintage_date"] == FIRST_VINTAGE]) == release_value
+        opposite = pd.Series(1.0 - release_value, idx)                 # a stand-in that always disagrees
+        flag = V.point_in_time_flag(idx, rows, opposite, P, before)
+        assert flag[FIRST_VINTAGE] == release_value
+        if before == "revised":
+            assert flag[day_before] == 1.0 - release_value
+            assert (flag[idx < FIRST_VINTAGE] == 1.0 - release_value).all()

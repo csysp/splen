@@ -2,7 +2,9 @@
 
 Updated 13 December 2026. The master spec (`TRADING_ENGINE_MASTER_SPEC.md`) is followed wherever it gives an answer. Each card below is a point where the spec is silent, contradicts itself, contradicts the code, or contradicts something the owner said on 13 December. Until a card is answered, the **default** listed on it applies.
 
-Measured figures come from the repo code on data downloaded 13 December 2026 (2005 to 11 Dec 2026). The baseline is the spec's current rules: 15.83%/yr, worst drawdown −20.68%.
+Measured figures come from the repo code on data downloaded 13 December 2026 (2005 to 11 Dec 2026). Unless a card says otherwise, they were measured before Amendment 1, on the baseline of that time (revised NFCI): 15.83%/yr, worst drawdown −20.68%.
+
+**Amendment 1 (13 December 2026, card Q-25):** the baseline now reads the NFCI as published at the time. Same period: 15.25%/yr, worst drawdown −22.87%. The "effect" figures on the other cards have not been measured again on the new baseline.
 
 ## A. Needs the owner: changes results or the live position
 
@@ -66,11 +68,28 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 - **Default:** QE means `WSHOSHO` as in D8, all security types summed, measured when settled. No change to code.
 - **To settle it:** the owner states which of the grey areas matter. Any alternative definition (Treasuries only, announcement dates, excluding bill purchases) is a new rule and goes through a full-history test in Phase 5 (ROB-11).
 
-### Q-25 Should point-in-time NFCI become the rule's input?
-- **Finding:** today's NFCI history is smoother than what was published each week. Built only from what was known at the time, the finance flag differs on 418 sessions since May 2011; the strategy earns 0.8 points a year less and its 2022 drawdown is −22.9%, not −18.2%. The paper replay moves the other way: $100,662, not $94,999.
-- **Why it matters live:** the tracker downloads today's revised history each run, so a past flag can change between runs. A point-in-time input would stop that.
-- **Default:** baseline and tracker stay on revised NFCI so spec section 6 reproduces. Results are reported both ways (`.planning/phases/04-RESULTS.md`).
-- **Recommendation:** adopt point-in-time NFCI for backtest and tracker, and restate section 6.
+### Q-25 Should point-in-time NFCI become the rule's input? ANSWERED 13 December 2026: yes
+- **Owner's decision (13 Dec 2026):** adopt point-in-time NFCI as the input to the finance flag, for the backtest and for the weekly tracker. Recorded as Amendment 1 at the top of the spec.
+- **Finding that led to it:** today's NFCI history is smoother than what was published each week. Built only from what was known at the time, the finance flag differs on 418 sessions since May 2011.
+- **Built:** `strategy.Params.nfci_source = "point_in_time"` is the default. The tracker reads `data/vintage/NFCI.csv` and fails closed without a current file. `python fetch_data.py --vintage` adds new releases only. The old input stays reachable (`nfci_source="revised"`, `--revised-nfci`).
+- **Effect, 3 Jan 2005 to 11 Dec 2026, current rules:**
+
+| | Before (revised NFCI) | Amendment 1 |
+| --- | --- | --- |
+| Return per year | 15.83% | 15.25% |
+| Volatility | 16.90% | 17.04% |
+| Sharpe above cash | 0.84 | 0.81 |
+| Worst drawdown | −20.68% | −22.87% |
+| Re-entry fires | 26 | 26 |
+| Year 2022 | −15.6% | −20.5% |
+| Paper replay, 1 Jun to 11 Dec 2026 | $94,999 | $100,662 |
+| Tracker target at the 11 Dec close | 100% | 100% |
+
+- **Limit:** vintages start on 25 May 2011. Before that the flag still uses revised NFCI, so 2005 to May 2011 is not point-in-time. Using the 25 May 2011 history for those days instead gives 14.73%/yr and the same drawdown.
+- **Left for the owner:**
+  - The weekly log in the doc carries $94,998 forward. The restated replay is $100,662. Whether the log is restated is not decided.
+  - The Saturday task (Q-22) needs one more step before the tracker: `python fetch_data.py --vintage`. It also needs network access to alfred.stlouisfed.org and a place where the vintage file persists between runs.
+  - The vintage staleness limit is strict: the newest release must hold the week that is public 5 days after its Friday. In a holiday week the release comes on Thursday (117 of 808 releases), so a run on that Wednesday stops as stale. A Saturday run is not affected. A 6-day limit would let such a Wednesday run pass, but would also let a normal Wednesday-evening run pass with last week's release. Default: keep 5 days and fail closed.
 
 ### Q-26 SPY dividend data
 - **Finding:** the Twelve Data price file shows no SPY dividend on 16 December 2005 or in September 2012. The spec's own build used Alpha Vantage dividends.
@@ -90,7 +109,7 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 | Q-14 | Zero-flag day during an override with the exit on | Floor is 100% | Floor is 100% | Identical in history | As coded |
 | Q-15 | Top-risk "narrow" signal | RSP/SPY total-return ratio | **Fixed:** the tracker uses adjusted closes when the price files have them and reports which basis it used | Context only | Done |
 | Q-16 | 130% rows of the results table | 13.3%/yr and −20.6% with the exit | 13.35%/yr and −20.32% | Within data-vendor noise | Note only |
-| Q-17 | "First-release macro data where available" | Section 6 header | The six flags used no first-release data; NFCI was revised | **Measured 13 Dec 2026:** from the first vintage (May 2011) point-in-time NFCI gives 15.11%/yr and −22.87% against 15.92% and −18.16% | Baseline stays on revised NFCI so the spec reproduces; point-in-time is reported beside it. Owner to decide whether it becomes the default (Q-25) |
+| Q-17 | "First-release macro data where available" | Section 6 header | The six flags used no first-release data; NFCI was revised | **Measured 13 Dec 2026:** from the first vintage (May 2011) point-in-time NFCI gives 15.11%/yr and −22.87% against 15.92% and −18.16% | **Resolved 13 Dec 2026 by Q-25 (Amendment 1):** the finance flag now uses the NFCI as published from 25 May 2011. Still revised: NFCI before that date. The other five flags use series that are not re-estimated |
 | Q-18 | One-day liquidity flip | Not covered | In the old tracker, core liquidity read −1.3% on 9 Dec 2026 on a weekday count and +0.1% on a trading-day count; the backtest shows a similar one-day dip on 10 Dec | No effect (re-entry active) | Tracker side explained by Q-12; backtest dip still to investigate |
 
 ## C. Not covered by the spec
@@ -112,3 +131,5 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 | Benchmark | SPY total return (D14). |
 | Context indicators | Top-risk, hedging, regime gauge, decline statistics and positioning are reported only and never change the target (D11, D12). |
 | Sector rotation and the other rejected ideas | Not to be rebuilt without new evidence (section 8). |
+| Q-25: point-in-time NFCI as the rule's input? | Yes: Amendment 1 of 13 December 2026. |
+| Q-17: "first-release data where available" | Resolved by Amendment 1 for the NFCI from 25 May 2011. |

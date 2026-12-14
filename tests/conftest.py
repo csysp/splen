@@ -1,6 +1,8 @@
 """Shared fixtures.
 
-synthetic_dir     a made-up dataset in the layout of data/ (tests/synthetic.py), written once per test run
+synthetic_dir     a made-up dataset in the layout of data/ (tests/synthetic.py), written once per test run.
+                  It holds its own made-up NFCI vintage file (vintage/NFCI.csv), so the default rules
+                  (Amendment 1: NFCI as published at the time) run on it without the real file
 repo_on_synthetic points the repo's data-folder constants at it, for code that takes no folder argument
 real_dir          the real data/ folder; tests that ask for it are skipped when data/SPY.csv is absent
 """
@@ -20,6 +22,8 @@ import strategy
 import synthetic
 
 REAL_DIR = os.path.join(REPO, "data")
+# Saved frames of ref.build on the real data: ref_calm*_vx*.pkl (revised NFCI, the default until Amendment 1)
+# and ref_pit_calm*_vx*.pkl (NFCI as published, the default since). See tests/test_real_data.py.
 GOLDEN_DIR = os.environ.get("SPLEN_GOLDEN_DIR", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "golden"))
 
 
@@ -32,7 +36,7 @@ def synthetic_dir(tmp_path_factory):
 
 @pytest.fixture(scope="session")
 def synthetic_frame(synthetic_dir):
-    """strategy.build on the synthetic data with the current rules."""
+    """strategy.build on the synthetic data with the current rules (point-in-time NFCI from the synthetic vintages)."""
     return strategy.build(strategy.Params(), synthetic_dir)
 
 

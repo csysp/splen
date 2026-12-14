@@ -26,7 +26,10 @@ def tracker_frame(folder, p=ww.PARAMS, adjusted=False, fred_row_windows=True, to
         spy = spy[spy.index <= pd.Timestamp(today)]
         fred = {s: d[d["date"] <= pd.Timestamp(today)] for s, d in fred.items()}
     sectors = pd.DataFrame({t: ww.load_px(folder, t, adjusted=adjusted) for t in ww.SECT}).reindex(spy.index)
-    return ww.signal_frame(spy, sectors, fred, p, fred_row_windows)
+    vintages = None
+    if p.nfci_source == "point_in_time":
+        vintages = ww.read_vintages(ww.default_vintage_dir(folder), today)
+    return ww.signal_frame(spy, sectors, fred, p, fred_row_windows, vintages)
 
 
 def run_tracker(folder, since=synthetic.PREV_DATE, today=synthetic.TODAY, fred_dir=None, **options):
@@ -66,12 +69,27 @@ def add_price_row(folder, ticker, date, factor=1.0):
     edit_csv(folder, f"{ticker}.csv", add)
 
 
+def csv_files(folder):
+    """Every csv of a data folder, the NFCI vintage file in its subfolder included, as relative paths."""
+    names = sorted(n for n in os.listdir(folder) if n.endswith(".csv"))
+    if os.path.exists(os.path.join(folder, synthetic.VINTAGE_FILE)):
+        names.append(synthetic.VINTAGE_FILE)
+    return names
+
+
+def cut_folder(folder, date):
+    """Drop from every csv the rows dated after `date`. The first column is the date; in the vintage file it
+    is the release date, so later releases are dropped whole."""
+    for name in csv_files(folder):
+        cut_csv(os.path.join(folder, name), lambda dates: dates <= pd.Timestamp(date))
+
+
 def folder_as_of(src, dst, date):
     """Copy a data folder keeping only rows dated on or before `date` (the files as they were that day)."""
-    os.makedirs(dst, exist_ok=True)
-    for name in os.listdir(src):
+    for name in csv_files(src):
+        os.makedirs(os.path.dirname(os.path.join(dst, name)), exist_ok=True)
         shutil.copy(os.path.join(src, name), os.path.join(dst, name))
-        cut_csv(os.path.join(dst, name), lambda dates: dates <= pd.Timestamp(date))
+    cut_folder(dst, date)
     return dst
 
 
@@ -80,10 +98,10 @@ EXACT = ["credit", "finance", "vol", "trend", "rotation", "liquidity", "n", "nfa
          "rec_fed_easing"]
 
 
-def assert_matches_oracle(folder, calm, vol_exit, series):
-    p = S.Params(calm_exposure=calm, vol_exit_on=vol_exit, fed_easing_series=series)
+def assert_matches_oracle(folder, calm, vol_exit, series, nfci="point_in_time"):
+    p = S.Params(calm_exposure=calm, vol_exit_on=vol_exit, fed_easing_series=series, nfci_source=nfci)
     got = S.build(p, folder)
-    want = spec_oracle.run(folder, calm, vol_exit, series)
+    want = spec_oracle.run(folder, calm, vol_exit, series, nfci=nfci)
     assert got.index.equals(want.index)
     for col in EXACT:
         different = got.index[got[col].values != want[col].values]

@@ -8,6 +8,11 @@ Score (0-7) counts divergences, active only while SPY is within 5% of its 52-wee
   6 defensive  : rotation flag on (cyclicals/defensives below 200-day)
   7 late_cycle : real-time Sahm indicator up 0.15+ over 63 trading days
 High top-risk = score >= 3.  All data known at the close; trades lag two closes as in the engine.
+
+    python toprisk.py [--revised-nfci]
+
+The stress flags come from ref.build, so the finance flag reads the NFCI as published at the time
+(Amendment 1). --revised-nfci gives the rule before the amendment; spec section 8 was written with it.
 """
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -61,7 +66,7 @@ def targets(df, calm, score=None, cap=False, tighten=False, volexit=True):
     return base.where(~ovr, np.maximum(base, p.override_floor))
 
 if __name__ == "__main__":
-    df = ref.build(final=True, calm=1.3); idx = df.index; spy = df.spy
+    df = ref.build(final=True, calm=1.3, nfci="revised" if "--revised-nfci" in sys.argv else None); idx = df.index; spy = df.spy
     sig, score, near = score_frame(df)
     # --- event study: peaks before declines of 10%+ (2007-06 onward, when hedging data is usable)
     v = spy.values; n = len(v); peaks = []; pk = 0; i = 0

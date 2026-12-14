@@ -11,6 +11,67 @@ Companion material:
 
 ---
 
+## Amendment 1 (13 December 2026): finance flag from NFCI as published at the time
+
+Decided by the owner on 13 December 2026 (card Q-25 in `.planning/OPEN-QUESTIONS.md`). The text below this block is unchanged. Where it disagrees with this block, this block wins.
+
+**What changes**
+
+- The finance flag (section 4.1, flag 2) keeps its rule: NFCI above its 52-week mean and higher than 4 weeks earlier.
+- Its input changes. From 25 May 2011 the flag of each day is worked out inside the latest NFCI release dated on or before that day (ALFRED vintages, file `data/vintage/NFCI.csv`). The 52-week mean and the 4-week change both use that release's own history.
+- A release is used from the close of its release day. This replaces the fixed 5-day lag of section 3 for the NFCI.
+- Before 25 May 2011 there are no vintages. Those days keep today's revised NFCI with the 5-day lag. They are not point-in-time.
+- This applies to the backtest and to the weekly tracker. No threshold, window or other rule changes.
+- The earlier rule stays available for comparison: `strategy.Params(nfci_source="revised")`, `python report.py --revised-nfci`.
+
+**Why**
+
+- The Chicago Fed re-estimates the whole NFCI history every week. Today's history is smoother than what was published at the time.
+- With revised data the flag for a past day used numbers nobody had on that day, and a past flag could change between two tracker runs.
+- From May 2011 to 11 December 2026 the two flags differ on 418 sessions.
+
+**Section 6 restated** (3 January 2005 to 11 December 2026, total returns; data downloaded 13 December 2026)
+
+| Version | Return/yr: section 6 | Return/yr: Amendment 1 | 2015 to 2025: section 6 | 2015 to 2025: Amendment 1 | Sharpe 2005-17 / 2018-26: section 6 | Sharpe 2005-17 / 2018-26: Amendment 1 | Max drawdown: section 6 | Max drawdown: Amendment 1 |
+|---|---|---|---|---|---|---|---|---|
+| **Current: 200% + volatility exit** | 15.8% | **15.25%** | 16.6% | **15.18%** | 0.86 / 1.08 | **0.84 / 1.04** | −20.7% | **−22.87%** |
+| 200%, no volatility exit | 14.8% | 14.29% | 16.7% | 15.66% | 0.78 / 1.05 | 0.75 / 1.01 | −28.7% | −28.72% |
+| 130% + volatility exit | 13.3% | 12.68% | 14.7% | 13.14% | 0.89 / 1.17 | 0.85 / 1.09 | −20.6% | −21.80% |
+| 130%, no volatility exit | 12.6% | 12.10% | 15.0% | 13.78% | 0.81 / 1.14 | 0.77 / 1.08 | −21.4% | −22.06% |
+| SPY buy and hold (not affected) | 10.4% | 10.30% | 13.5% | 13.44% | 0.53 / 0.74 | 0.52 / 0.74 | −55.2% | −55.20% |
+
+- Section 6 columns are the figures as printed in section 6. The repo reproduces them with revised NFCI (`python report.py --revised-nfci`). For the current rules it gives 15.83% a year and −20.68% for the whole period, 16.66% for 2015 to 2025, and Sharpe 0.86 / 1.09. The differences from the printed figures are rounding and data vendor. The SPY row differs only by data vendor.
+- Current rules, whole period, old against new: volatility 16.90% and 17.04%; Sharpe above cash 0.84 and 0.81; re-entry fires 26 and 26; exposure changes about 25 and about 26 a year.
+- The worst drawdown is now the 2022 fall (low in January 2023), not 2010. Year 2022 is −20.5%, not −15.6%.
+- From 25 May 2011 only, the period that is truly point-in-time: 15.11% a year and −22.87%, against 15.92% and −18.16% with revised data.
+- The choice for the days before 25 May 2011 matters. With the history as it was known on 25 May 2011 used for those days, the whole period gives 14.73% a year and −22.87%. Neither choice is point-in-time.
+
+**Paper run restated** (current rules, $100,000 from 1 June 2026; a replay, because this rule was adopted on 13 December 2026)
+
+| Month end | Portfolio: section 6 | Portfolio: Amendment 1 | SPY ($100k) |
+|---|---|---|---|
+| 2026-06-30 | $97,647 | $100,725 | $98,968 |
+| 2026-07-31 | $96,070 | $98,884 | $99,003 |
+| 2026-08-31 | $101,698 | $104,676 | $101,656 |
+| 2026-09-30 | $100,834 | $103,787 | $101,321 |
+| 2026-10-30 | $100,632 | $104,208 | $100,403 |
+| 2026-11-30 | $99,549 | $105,485 | $97,373 |
+| **2026-12-11** | $94,998 | **$100,662** | $93,703 |
+
+- The section 6 and SPY columns are as printed in section 6. The repo's own replay with revised NFCI ends at $94,999, with month ends $1 to $2 above the printed ones. SPY ends at $93,704 in the repo. The Amendment 1 column is the repo's output.
+- Max drawdown in the replay (1 June to 11 December 2026): −6.1%, against −8.8% in section 6 and −11.5% for SPY.
+- The long history gets worse under the amendment and the six-month replay gets better. Neither is a reason for the change. The reason is that the old input was not available at the time.
+- State at close 2026-12-11 is unchanged: the same 4 flags on (finance, vol, trend, rotation), target 100%, re-entry fired 2026-11-30 and active.
+
+**What else this touches**
+
+- Section 3: one more source, ALFRED (`alfred.stlouisfed.org`, no API key), and one more host on the network allowlist.
+- Section 7: the tracker reads the vintage file and refuses to print a signal if the file is missing, its newest release is behind, a release is missing inside the price window, or a row is damaged (a value that is not a number, a doubled row, a missing week, a cut-off last line, or a file that differs from the one recorded in `data/manifest.json`). Run `python fetch_data.py --vintage` before the tracker each week. It downloads the releases that are not yet on disk, and again any release on disk that is damaged.
+- Section 7, known gap: the tracker's finance flag no longer depends on revised NFCI inside its price window (320 days never reach back to 25 May 2011). The tracker still downloads the revised series and checks that it can be read and that its values are in range. It still uses price returns and a short price window, so its own "since June 1" figure still differs from the replay.
+- Section 10: the figures to reproduce are now 15.25% a year, −22.87% and $100,662. The section 6 figures reproduce with `--revised-nfci`.
+
+---
+
 ## 1. Summary of decisions
 
 | # | Decision | Status |

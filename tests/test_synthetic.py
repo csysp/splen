@@ -8,7 +8,7 @@ import ref
 import strategy as S
 
 import synthetic
-from helpers import assert_matches_oracle
+from helpers import assert_matches_oracle, csv_files
 
 VARIANTS = [(2.0, True, "WALCL"), (2.0, False, "WALCL"), (1.3, True, "WALCL"), (1.3, False, "WALCL"),
             (2.0, True, "WSHOSHO")]
@@ -31,8 +31,25 @@ def test_dataset_layout(synthetic_dir):
 def test_dataset_is_deterministic(synthetic_dir, tmp_path):
     again = str(tmp_path / "again")
     synthetic.write_dataset(again)
-    for name in sorted(os.listdir(synthetic_dir)):
+    names = csv_files(synthetic_dir)
+    assert synthetic.VINTAGE_FILE in names and len(names) == len(os.listdir(synthetic_dir))   # one subfolder
+    for name in names:
         assert open(os.path.join(synthetic_dir, name)).read() == open(os.path.join(again, name)).read(), name
+
+
+def test_the_vintage_file_covers_part_of_the_history_and_differs_from_the_revised_data(synthetic_dir, synthetic_frame):
+    """The finance flag is point-in-time from FIRST_VINTAGE and revised before it, and the two sources disagree
+    on enough days for a mix-up to be seen."""
+    vintages = S.load_vintages(synthetic_dir)
+    first = pd.Timestamp(synthetic.FIRST_VINTAGE)
+    assert vintages["vintage_date"].min() == first
+    assert (synthetic_frame.index < first).sum() > 300 and (synthetic_frame.index >= first).sum() > 1000
+    assert (vintages["observation_date"] < vintages["vintage_date"]).all()
+    revised = S.build(S.Params(nfci_source="revised"), synthetic_dir)
+    differs = revised["finance"] != synthetic_frame["finance"]
+    assert not differs.loc[:first - pd.Timedelta(days=1)].any()
+    assert differs.loc[first:].sum() >= 50
+    assert not revised["target"].equals(synthetic_frame["target"])
 
 
 def test_every_rule_occurs(synthetic_frame):
@@ -67,9 +84,10 @@ def test_fed_series_choice_matters_on_this_data(synthetic_dir, synthetic_frame):
     assert not other["target"].equals(synthetic_frame["target"])
 
 
+@pytest.mark.parametrize("nfci", S.NFCI_SOURCES)
 @pytest.mark.parametrize("calm, vol_exit, series", VARIANTS)
-def test_strategy_matches_the_spec_oracle(synthetic_dir, calm, vol_exit, series):
-    assert_matches_oracle(synthetic_dir, calm, vol_exit, series)
+def test_strategy_matches_the_spec_oracle(synthetic_dir, calm, vol_exit, series, nfci):
+    assert_matches_oracle(synthetic_dir, calm, vol_exit, series, nfci)
 
 
 def test_run_is_deterministic_and_does_not_change_its_inputs(synthetic_dir):
@@ -91,3 +109,6 @@ def test_ref_build_is_a_wrapper_of_strategy(repo_on_synthetic):
         assert list(got.columns) == ref.COLUMNS
         assert got.equals(want[ref.COLUMNS])
     assert ref.build().equals(S.build(S.Params(), repo_on_synthetic)[ref.COLUMNS])   # defaults = current rules
+    revised = S.build(S.Params(nfci_source="revised"), repo_on_synthetic)[ref.COLUMNS]
+    assert ref.build(nfci="revised").equals(revised)                                 # the rule before Amendment 1
+    assert not ref.build().equals(revised)

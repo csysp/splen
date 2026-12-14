@@ -11,18 +11,24 @@ COLUMNS = ["credit", "finance", "vol", "trend", "rotation", "liquidity", "n", "t
            "spy", "spy_ret", "strat_ret", "core_liq_13w", "vix"]
 
 
-def build(final=True, calm=2.0, volexit=True):
-    """Defaults are the current rules of TRADING_ENGINE_MASTER_SPEC.md (200% at zero flags, volatility exit on).
+def build(final=True, calm=2.0, volexit=True, nfci=None):
+    """Defaults are the current rules of TRADING_ENGINE_MASTER_SPEC.md (200% at zero flags, volatility exit on,
+    and, since Amendment 1, the finance flag from the NFCI as published at the time).
     final=True: current strategy - slow flags (rotation, liquidity) cannot cut on their own;
-    re-entry gate = core liquidity expanding OR (2y yield down >= 0.25pp in 21 days AND real-time Sahm < 0.30)."""
-    p = strategy.Params(calm_exposure=calm, vol_exit_on=volexit,
+    re-entry gate = core liquidity expanding OR (2y yield down >= 0.25pp in 21 days AND real-time Sahm < 0.30).
+    nfci: None = the default of strategy.Params ("point_in_time"); "revised" = today's revised NFCI history,
+    the rule before Amendment 1 (spec section 6 as first written)."""
+    if nfci is None:
+        nfci = strategy.Params().nfci_source
+    p = strategy.Params(calm_exposure=calm, vol_exit_on=volexit, nfci_source=nfci,
                         slow_flags_cannot_cut_alone=final, gate_yield_leg_on=final)
     return strategy.build(p)[COLUMNS]
 
 
 if __name__ == "__main__":
-    yr = sys.argv[1] if len(sys.argv) > 1 else "2019"
-    df = build()
+    args = [a for a in sys.argv[1:] if a != "--revised-nfci"]
+    yr = args[0] if args else "2019"
+    df = build(nfci="revised" if "--revised-nfci" in sys.argv else None)
     d = df.loc[str(int(yr) - 1) + "-10-01": yr + "-12-31"]
     # segments of constant held exposure
     seg = (d["held"] != d["held"].shift()).cumsum()

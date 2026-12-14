@@ -1,0 +1,346 @@
+# Phase 5: earlier history and other assets (ROB-05, ROB-07)
+
+## How to read this
+
+Made by `python robust_history.py --markdown`. Measured values are set next to the pass and fail lines of `05-CRITERIA.md`. This file gives no overall verdict.
+
+- No rule, threshold or default was changed. Every case that was run is in a table.
+- Rules: spec section 4 with the finance flag from the NFCI as published (Amendment 1), 200% when no flag is on, volatility exit on.
+- Spec account: spec section 4.8 (2 bp cost, margin at fed funds + 1.5%, reset to the target every day, no tax). Realistic account: the Phase 4 definition (5 bp cost, margin at fed funds + 2.5% on calendar days, cash at fed funds - 0.15%, 15% dividend withholding, positions drift between trades). In realistic rows buy and hold pays the same 15% withholding.
+- Sharpe above cash: mean daily return above fed funds, over the volatility of the daily return, per year.
+- `hold` columns are buy and hold of the traded asset on the same days. `d` columns are the rules minus buy and hold. Drawdown cut: 1 minus the rules' worst drawdown over buy and hold's, in percent.
+- Returns are total returns from dividend-adjusted closes (Twelve Data, `adjust=all`).
+- Nothing here is random, so there is no seed.
+
+**Choices fixed before any result was read**
+
+- C6 primary row: the whole span before 2005 (1994-02-14 to 2004-12-31), treatment A, spec account, against SPY buy and hold with no tax. Treatment A is the spec's own rule for an unknown input: the liquidity flag is on while core liquidity is unknown. It is `strategy.build()` as it is, with no substitute logic.
+- C7 primary row: RSP, QQQ and EFA, signals unchanged (all from the US inputs), spec account, 2005 to the end of the data. EFA was named as the one non-US index before any number was read. EWC is extra.
+- Every other row (treatments B to D, the realistic account, the own-price version, EWC) is shown for comparison and has its criterion value next to it.
+
+## 1. How far back each input goes
+
+- `data/SPY.csv` is not cut short: it starts on 1993-01-29, SPY's first day. The nine original sector funds start on 1998-12-22, their first day. No earlier price history exists to fetch.
+- XLRE (2015) and XLC (2018) are not among the seven funds of the rotation flag. They enter the breadth share when they start, as in the baseline.
+- The 63-day change of core liquidity is first known on 2003-03-25. Before that day the liquidity flag and the liquidity leg of the re-entry gate have no input. This is the one input with no history for most of the span.
+- The finance flag before 25 May 2011 can only use today's revised NFCI. No vintage exists. So no number before 2005 in this file is point-in-time for the finance flag.
+- Before 1998-12-22 the rotation flag and the breadth recovery flag are off, because there are no sector funds. A re-entry then needs two of the three other recovery flags.
+- The `first session with a value` column counts the rule's own window on SPY's sessions, as the backtest does.
+
+| input | file starts | used by | first session with a value | before that |
+| --- | --- | --- | --- | --- |
+| SPY | 1993-01-29 | trend flag (200-day mean) | 1993-11-11 | flag off (no mean to compare with) |
+| SPY |  | volatility exit (10-day volatility, 252-day median) | 1994-02-09 | no exit |
+| sector ETFs (9 of 11) | 1998-12-22 | rotation flag (200-day mean of the ratio) | 1999-10-07 | flag off; the spec has no rule for an unknown ratio |
+| sector ETFs (9 of 11) |  | breadth recovery flag | 1999-01-20 | flag off |
+| VIXCLS | 1990-01-02 | vol flag (252-day median), vol_crush | 1994-01-26 | flag off; the median is rolled on SPY's sessions |
+| BAA10Y | 1986-01-02 | credit flag (126-day mean), credit_turn | 1993-07-29 | flag off; the mean is rolled on SPY's sessions |
+| NFCI, revised only | 1971-01-08 | finance flag | 1993-01-29 | none needed; not point-in-time before 2011-05-25 |
+| WSHOSHO | 2002-12-18 | core liquidity: liquidity flag and re-entry gate | 2003-03-25 | treatments A to D below |
+| WTREGEN | 2002-12-18 | core liquidity |  | as WSHOSHO |
+| RRPONTSYD | 2003-02-07 | core liquidity |  | 0 before its first value (spec 4.2) |
+| WALCL | 2002-12-18 | fed_easing: 4-week rise of the balance sheet | 2003-01-17 | that leg off; the fed funds leg still works |
+| DFF | 1954-07-01 | fed_easing, cash and margin rates | 1993-03-02 | none needed |
+| DGS2 | 1976-06-01 | re-entry gate, yield leg | 1993-03-02 | none needed |
+| SAHMREALTIME | 1959-12-01 | re-entry gate, yield leg | 1993-01-29 | none needed |
+
+## 2. Before 2005: windows and treatments
+
+- Whole span before 2005: 1994-02-14 to 2004-12-31. It starts on the first session on which the trend mean, the volatility-exit level, the VIX median and the credit mean all exist, plus the execution lag. SPY's first year (1993) is used up as warm-up.
+- Window where every input exists: 2003-03-28 to 2004-12-31. It is under two years long and has no bear market in it.
+- Treatment A (primary): the spec's rule. Liquidity flag on while core liquidity is unknown (spec 4.2). The gate's liquidity leg is not met, because it needs a known rise. Re-entry can still fire through the yield leg (2-year yield down 0.25 points in 21 days and Sahm below 0.30).
+- Treatment B: liquidity flag off while unknown. Gate as in A.
+- Treatment C: liquidity flag on while unknown. The gate's liquidity leg counts as met while unknown.
+- Treatment D: liquidity flag off while unknown, and the gate's liquidity leg counts as met.
+- Under A and C a flag is always on before 2003-03-25, so exposure never goes above 100% there. Under B and D the 200% step is live from 1994.
+- From 2003-03-25 on, the four treatments use the same inputs. They can still differ for a while after that day through a re-entry that was already running.
+- In the 2000 to 2002 and before-2000 rows the account was opened at the start of the whole span. Drawdowns in those rows are measured inside the window.
+
+| treatment | window | average exposure % | days at 0% | days at 50% | days at 100% | days at 200% | re-entry fires | cancels | liquidity flag on, days |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A | whole span before 2005 | 79.2 | 311 | 1114 | 1018 | 298 | 5 | 3 | 2293 |
+| A | 2000 to 2002 | 48.1 | 208 | 364 | 180 | 0 | 3 | 2 | 752 |
+| B | whole span before 2005 | 120.5 | 215 | 498 | 1001 | 1027 | 5 | 3 | 0 |
+| B | 2000 to 2002 | 73.7 | 133 | 201 | 382 | 36 | 3 | 2 | 0 |
+| C | whole span before 2005 | 85.8 | 227 | 922 | 1294 | 298 | 19 | 15 | 2293 |
+| C | 2000 to 2002 | 64.7 | 125 | 281 | 346 | 0 | 10 | 8 | 752 |
+| D | whole span before 2005 | 124.2 | 152 | 426 | 1136 | 1027 | 13 | 10 | 0 |
+| D | 2000 to 2002 | 84.7 | 70 | 162 | 484 | 36 | 8 | 6 | 0 |
+
+## 3. Before 2005: results, spec account
+
+- `hold` is SPY buy and hold, total return, no tax.
+- The `every input exists` rows are the same for the four treatments: no earlier re-entry carries over.
+- `low on` is the day of the lowest point of the rules' worst drawdown in the window.
+
+| treatment | window | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on | hold return %/yr | hold vol % | hold Sharpe | hold drawdown % | d return | d Sharpe | drawdown cut % |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A | whole span before 2005 | 1994-02-14 | 2004-12-31 | 13.56 | 13.56 | 0.70 | -23.82 | 2003-03-11 | 10.55 | 18.50 | 0.41 | -47.52 | +3.01 | +0.29 | 49.87 |
+| A | before 2000 | 1994-02-14 | 1999-12-31 | 19.62 | 11.15 | 1.19 | -8.22 | 1997-10-27 | 22.83 | 16.33 | 1.02 | -19.03 | -3.21 | +0.17 | 56.80 |
+| A | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -7.74 | 12.16 | -0.93 | -22.41 | 2002-07-02 | -14.60 | 24.19 | -0.69 | -47.52 | +6.86 | -0.23 | 52.84 |
+| A | every input exists | 2003-03-28 | 2004-12-31 | 36.67 | 21.15 | 1.52 | -14.13 | 2004-08-06 | 22.48 | 12.47 | 1.59 | -7.53 | +14.20 | -0.06 | -87.63 |
+| B | whole span before 2005 | 1994-02-14 | 2004-12-31 | 13.80 | 20.27 | 0.53 | -48.90 | 2003-03-11 | 10.55 | 18.50 | 0.41 | -47.52 | +3.25 | +0.12 | -2.90 |
+| B | before 2000 | 1994-02-14 | 1999-12-31 | 28.12 | 21.09 | 1.03 | -19.16 | 1998-01-09 | 22.83 | 16.33 | 1.02 | -19.03 | +5.29 | +0.01 | -0.68 |
+| B | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -18.52 | 18.37 | -1.24 | -47.93 | 2002-07-23 | -14.60 | 24.19 | -0.69 | -47.52 | -3.92 | -0.54 | -0.86 |
+| B | every input exists | 2003-03-28 | 2004-12-31 | 36.67 | 21.15 | 1.52 | -14.13 | 2004-08-06 | 22.48 | 12.47 | 1.59 | -7.53 | +14.20 | -0.06 | -87.63 |
+| C | whole span before 2005 | 1994-02-14 | 2004-12-31 | 11.17 | 15.07 | 0.50 | -32.63 | 2003-03-11 | 10.55 | 18.50 | 0.41 | -47.52 | +0.62 | +0.09 | 31.33 |
+| C | before 2000 | 1994-02-14 | 1999-12-31 | 17.63 | 12.06 | 0.97 | -11.80 | 1998-01-09 | 22.83 | 16.33 | 1.02 | -19.03 | -5.20 | -0.05 | 38.01 |
+| C | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -9.25 | 15.82 | -0.78 | -29.28 | 2002-08-05 | -14.60 | 24.19 | -0.69 | -47.52 | +5.34 | -0.09 | 38.38 |
+| C | every input exists | 2003-03-28 | 2004-12-31 | 36.67 | 21.15 | 1.52 | -14.13 | 2004-08-06 | 22.48 | 12.47 | 1.59 | -7.53 | +14.20 | -0.06 | -87.63 |
+| D | whole span before 2005 | 1994-02-14 | 2004-12-31 | 13.18 | 20.88 | 0.50 | -52.09 | 2003-03-11 | 10.55 | 18.50 | 0.41 | -47.52 | +2.64 | +0.09 | -9.61 |
+| D | before 2000 | 1994-02-14 | 1999-12-31 | 28.44 | 21.11 | 1.04 | -17.97 | 1998-01-09 | 22.83 | 16.33 | 1.02 | -19.03 | +5.60 | +0.02 | 5.56 |
+| D | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -18.47 | 20.36 | -1.10 | -48.92 | 2002-08-05 | -14.60 | 24.19 | -0.69 | -47.52 | -3.87 | -0.40 | -2.95 |
+| D | every input exists | 2003-03-28 | 2004-12-31 | 36.67 | 21.15 | 1.52 | -14.13 | 2004-08-06 | 22.48 | 12.47 | 1.59 | -7.53 | +14.20 | -0.06 | -87.63 |
+
+## 4. Before 2005: results, realistic account
+
+- `hold` is SPY buy and hold after 15% dividend withholding.
+
+| treatment | window | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on | hold return %/yr | hold vol % | hold Sharpe | hold drawdown % | d return | d Sharpe | drawdown cut % |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A | whole span before 2005 | 1994-02-14 | 2004-12-31 | 12.82 | 13.39 | 0.66 | -24.84 | 2003-03-11 | 10.32 | 18.50 | 0.40 | -47.77 | +2.50 | +0.26 | 47.99 |
+| A | before 2000 | 1994-02-14 | 1999-12-31 | 19.09 | 11.16 | 1.15 | -8.47 | 1997-10-27 | 22.60 | 16.33 | 1.01 | -19.03 | -3.50 | +0.14 | 55.51 |
+| A | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -8.13 | 12.09 | -0.97 | -22.99 | 2002-07-02 | -14.76 | 24.20 | -0.70 | -47.77 | +6.64 | -0.26 | 51.86 |
+| A | every input exists | 2003-03-28 | 2004-12-31 | 34.43 | 20.55 | 1.48 | -13.82 | 2004-08-06 | 22.16 | 12.48 | 1.57 | -7.63 | +12.27 | -0.08 | -81.15 |
+| B | whole span before 2005 | 1994-02-14 | 2004-12-31 | 12.46 | 19.90 | 0.48 | -49.95 | 2003-03-11 | 10.32 | 18.50 | 0.40 | -47.77 | +2.14 | +0.08 | -4.58 |
+| B | before 2000 | 1994-02-14 | 1999-12-31 | 26.42 | 20.60 | 0.99 | -19.30 | 1998-01-09 | 22.60 | 16.33 | 1.01 | -19.03 | +3.82 | -0.02 | -1.42 |
+| B | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -19.02 | 18.41 | -1.27 | -48.76 | 2002-07-23 | -14.76 | 24.20 | -0.70 | -47.77 | -4.26 | -0.57 | -2.09 |
+| B | every input exists | 2003-03-28 | 2004-12-31 | 34.43 | 20.55 | 1.48 | -13.82 | 2004-08-06 | 22.16 | 12.48 | 1.57 | -7.63 | +12.27 | -0.08 | -81.15 |
+| C | whole span before 2005 | 1994-02-14 | 2004-12-31 | 10.47 | 14.93 | 0.46 | -33.74 | 2003-03-11 | 10.32 | 18.50 | 0.40 | -47.77 | +0.15 | +0.06 | 29.37 |
+| C | before 2000 | 1994-02-14 | 1999-12-31 | 17.17 | 12.06 | 0.94 | -12.05 | 1998-01-09 | 22.60 | 16.33 | 1.01 | -19.03 | -5.42 | -0.07 | 36.66 |
+| C | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -9.71 | 15.78 | -0.82 | -30.23 | 2002-08-05 | -14.76 | 24.20 | -0.70 | -47.77 | +5.05 | -0.12 | 36.70 |
+| C | every input exists | 2003-03-28 | 2004-12-31 | 34.43 | 20.55 | 1.48 | -13.82 | 2004-08-06 | 22.16 | 12.48 | 1.57 | -7.63 | +12.27 | -0.08 | -81.15 |
+| D | whole span before 2005 | 1994-02-14 | 2004-12-31 | 11.87 | 20.53 | 0.45 | -53.12 | 2003-03-11 | 10.32 | 18.50 | 0.40 | -47.77 | +1.55 | +0.05 | -11.22 |
+| D | before 2000 | 1994-02-14 | 1999-12-31 | 26.75 | 20.63 | 1.00 | -18.06 | 1998-01-09 | 22.60 | 16.33 | 1.01 | -19.03 | +4.15 | -0.01 | 5.08 |
+| D | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -18.95 | 20.40 | -1.12 | -49.87 | 2002-08-05 | -14.76 | 24.20 | -0.70 | -47.77 | -4.19 | -0.42 | -4.40 |
+| D | every input exists | 2003-03-28 | 2004-12-31 | 34.43 | 20.55 | 1.48 | -13.82 | 2004-08-06 | 22.16 | 12.48 | 1.57 | -7.63 | +12.27 | -0.08 | -81.15 |
+
+## 5. Before 2005: calendar years, spec account
+
+- 1994 starts on 1994-02-14. All figures are percent for the year.
+
+| year | treatment A % | treatment B % | treatment C % | treatment D % | SPY % |
+| --- | --- | --- | --- | --- | --- |
+| 1994 | -1.5 | -6.1 | -2.6 | -6.1 | -3.4 |
+| 1995 | 35.3 | 69.0 | 35.3 | 69.0 | 37.3 |
+| 1996 | 17.6 | 26.0 | 17.6 | 26.0 | 22.5 |
+| 1997 | 19.4 | 23.9 | 12.6 | 25.8 | 33.5 |
+| 1998 | 26.4 | 36.9 | 25.9 | 36.9 | 28.7 |
+| 1999 | 21.5 | 27.0 | 18.6 | 27.0 | 20.4 |
+| 2000 | -8.6 | -12.4 | -11.8 | -13.8 | -9.7 |
+| 2001 | -6.3 | -19.9 | -4.9 | -15.3 | -11.8 |
+| 2002 | -8.2 | -22.6 | -10.8 | -25.6 | -21.6 |
+| 2003 | 58.7 | 57.1 | 46.1 | 45.7 | 28.2 |
+| 2004 | 11.1 | 11.1 | 11.1 | 11.1 | 10.7 |
+
+## 6. Criterion C6
+
+- Pass line: drawdown shallower than SPY's and return no more than 1 point a year below SPY.
+- Fail line: deeper drawdown than SPY, or more than 3 points a year below.
+- The first row is the primary row named at the top. The others are for comparison.
+- A row can meet neither line: it then lies between pass and fail.
+- Primary row by part, return minus SPY in points a year: before 2000 -3.21; 2000 to 2002 +6.86; from 2003-03-28 (every input exists) +14.20.
+- Under treatment A exposure cannot pass 100% before 2003-03-25, because the liquidity flag is on while its input is unknown. So the primary row tests the cuts, the volatility exit and the re-entry on 1994 to early 2003, but not the 200% step. The 200% step is in the primary row only from 2003-03-25 to 2004-12-31.
+- Treatments B and D switch the 200% step on for the whole span. Worst drawdown, spec account: B -48.90%, D -52.09%, SPY -47.52%. They are not the rules as written: they assume the liquidity flag was never on from 1994 to early 2003.
+- In the window where every input exists (2003-03-28 to 2004-12-31) the rules returned 36.67% a year against 22.48% for SPY, with a worst drawdown of -14.13% against -7.53%. It is a short window in a rising market.
+
+| treatment | account | window | primary | return minus SPY, points/yr | max drawdown % | SPY drawdown % | meets pass line | meets fail line |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A | spec | whole span before 2005 | yes | 3.01 | -23.82 | -47.52 | yes | no |
+| A | spec | every input exists | no | 14.20 | -14.13 | -7.53 | no | yes |
+| B | spec | whole span before 2005 | no | 3.25 | -48.90 | -47.52 | no | yes |
+| B | spec | every input exists | no | 14.20 | -14.13 | -7.53 | no | yes |
+| C | spec | whole span before 2005 | no | 0.62 | -32.63 | -47.52 | yes | no |
+| C | spec | every input exists | no | 14.20 | -14.13 | -7.53 | no | yes |
+| D | spec | whole span before 2005 | no | 2.64 | -52.09 | -47.52 | no | yes |
+| D | spec | every input exists | no | 14.20 | -14.13 | -7.53 | no | yes |
+| A | realistic | whole span before 2005 | no | 2.50 | -24.84 | -47.77 | yes | no |
+| A | realistic | every input exists | no | 12.27 | -13.82 | -7.63 | no | yes |
+| B | realistic | whole span before 2005 | no | 2.14 | -49.95 | -47.77 | no | yes |
+| B | realistic | every input exists | no | 12.27 | -13.82 | -7.63 | no | yes |
+| C | realistic | whole span before 2005 | no | 0.15 | -33.74 | -47.77 | yes | no |
+| C | realistic | every input exists | no | 12.27 | -13.82 | -7.63 | no | yes |
+| D | realistic | whole span before 2005 | no | 1.55 | -53.12 | -47.77 | no | yes |
+| D | realistic | every input exists | no | 12.27 | -13.82 | -7.63 | no | yes |
+
+## 7. Other assets: what was run
+
+- Version `us`: every signal is the baseline's own (SPY and the US series). The target exposure is the baseline's on every day. Only the asset that is held changes.
+- Version `own`: the trend flag, the volatility exit and the 20-day-low cancel read the traded asset's dividend-adjusted closes. The other five stress flags, the recovery flags and the gate stay on the US inputs.
+- Cash and margin rates are US fed funds for every asset. Currency risk inside EFA and EWC is in their USD prices.
+- RSP: the file in `data/` starts in 2007 (cut at 5000 rows), so its full history was fetched into `data/extra/`. The fund was launched in late April 2003; Twelve Data's first bar is 2003-05-01.
+- QQQ starts on 1999-03-10 and EFA on 2001-08-27 in Twelve Data. Both have their own signals well before 2005.
+- EWC: Twelve Data's history starts on 2008-01-02, although the fund has traded since 1996. A 2005 start is not possible. EWC is measured from the first session its own signals exist, and the `us` version also from its first bar, which takes in 2008.
+- EFA and EWC close at the US close, so a signal on day t uses prices known at that close. Their holdings trade in other time zones; that does not create look-ahead.
+- Check: with SPY as the traded asset both versions give the baseline again.
+
+| asset | version | account | period | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| SPY | us | spec | 2005 to end | 2005-01-03 | 2026-12-11 | 15.25 | 17.04 | 0.81 | -22.87 | 2023-01-19 |
+| SPY | own | spec | 2005 to end | 2005-01-03 | 2026-12-11 | 15.25 | 17.04 | 0.81 | -22.87 | 2023-01-19 |
+| SPY | us | realistic | 2005 to end | 2005-01-03 | 2026-12-11 | 13.66 | 16.66 | 0.74 | -23.33 | 2023-01-19 |
+| SPY | own | realistic | 2005 to end | 2005-01-03 | 2026-12-11 | 13.66 | 16.66 | 0.74 | -23.33 | 2023-01-19 |
+
+## 8. Other assets: results, spec account
+
+- `hold` is buy and hold of the same asset, total return, no tax.
+
+| asset | version | period | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on | hold return %/yr | hold vol % | hold Sharpe | hold drawdown % | d return | d Sharpe | drawdown cut % | average exposure % | re-entry fires |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| RSP | us | 2005 to end | 2005-01-03 | 2026-12-11 | 16.15 | 18.78 | 0.79 | -23.47 | 2010-08-26 | 9.70 | 20.08 | 0.47 | -59.93 | +6.44 | +0.32 | 60.84 | 109.45 | 26 |
+| RSP | own | 2005 to end | 2005-01-03 | 2026-12-11 | 16.18 | 19.09 | 0.78 | -22.52 | 2010-08-26 | 9.70 | 20.08 | 0.47 | -59.93 | +6.48 | +0.31 | 62.42 | 109.52 | 27 |
+| QQQ | us | 2005 to end | 2005-01-03 | 2026-12-11 | 18.80 | 21.42 | 0.82 | -32.10 | 2022-12-28 | 14.11 | 21.76 | 0.63 | -53.55 | +4.69 | +0.20 | 40.06 | 109.45 | 26 |
+| QQQ | own | 2005 to end | 2005-01-03 | 2026-12-11 | 17.69 | 21.36 | 0.78 | -33.73 | 2025-04-21 | 14.11 | 21.76 | 0.63 | -53.55 | +3.58 | +0.15 | 37.02 | 108.26 | 27 |
+| EFA | us | 2005 to end | 2005-01-03 | 2026-12-11 | 11.11 | 20.23 | 0.53 | -37.39 | 2012-06-01 | 5.74 | 20.94 | 0.28 | -61.08 | +5.37 | +0.25 | 38.79 | 109.45 | 26 |
+| EFA | own | 2005 to end | 2005-01-03 | 2026-12-11 | 12.79 | 19.80 | 0.61 | -29.92 | 2011-12-28 | 5.74 | 20.94 | 0.28 | -61.08 | +7.05 | +0.33 | 51.02 | 106.74 | 29 |
+| EWC | us | own signals exist to end | 2009-01-20 | 2026-12-11 | 10.80 | 22.17 | 0.51 | -52.50 | 2016-01-05 | 9.16 | 20.13 | 0.46 | -42.66 | +1.64 | +0.04 | -23.06 | 116.07 | 24 |
+| EWC | own | own signals exist to end | 2009-01-20 | 2026-12-11 | 11.30 | 22.03 | 0.53 | -46.05 | 2015-11-13 | 9.16 | 20.13 | 0.46 | -42.66 | +2.15 | +0.07 | -7.95 | 111.88 | 25 |
+| EWC | us | first bar to end | 2008-01-07 | 2026-12-11 | 10.30 | 21.58 | 0.49 | -52.50 | 2016-01-05 | 5.22 | 22.65 | 0.27 | -60.60 | +5.08 | +0.22 | 13.37 | 110.30 | 24 |
+
+## 9. Other assets: results, realistic account
+
+- `hold` is buy and hold of the same asset after 15% dividend withholding.
+
+| asset | version | period | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on | hold return %/yr | hold vol % | hold Sharpe | hold drawdown % | d return | d Sharpe | drawdown cut % | average exposure % | re-entry fires |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| RSP | us | 2005 to end | 2005-01-03 | 2026-12-11 | 14.43 | 18.23 | 0.73 | -24.25 | 2023-10-27 | 9.45 | 20.09 | 0.46 | -60.07 | +4.98 | +0.27 | 59.64 | 109.45 | 26 |
+| RSP | own | 2005 to end | 2005-01-03 | 2026-12-11 | 14.60 | 18.52 | 0.73 | -22.19 | 2023-10-27 | 9.45 | 20.09 | 0.46 | -60.07 | +5.15 | +0.27 | 63.07 | 109.52 | 27 |
+| QQQ | us | 2005 to end | 2005-01-03 | 2026-12-11 | 17.42 | 21.07 | 0.78 | -32.39 | 2022-12-28 | 14.02 | 21.76 | 0.63 | -53.55 | +3.40 | +0.15 | 39.51 | 109.45 | 26 |
+| QQQ | own | 2005 to end | 2005-01-03 | 2026-12-11 | 16.40 | 21.01 | 0.74 | -34.56 | 2025-04-21 | 14.02 | 21.76 | 0.63 | -53.55 | +2.38 | +0.11 | 35.47 | 108.26 | 27 |
+| EFA | us | 2005 to end | 2005-01-03 | 2026-12-11 | 9.67 | 19.79 | 0.47 | -36.59 | 2012-06-01 | 5.30 | 20.94 | 0.26 | -61.40 | +4.38 | +0.21 | 40.42 | 109.45 | 26 |
+| EFA | own | 2005 to end | 2005-01-03 | 2026-12-11 | 11.39 | 19.29 | 0.56 | -30.23 | 2012-07-24 | 5.30 | 20.94 | 0.26 | -61.40 | +6.09 | +0.30 | 50.76 | 106.74 | 29 |
+| EWC | us | own signals exist to end | 2009-01-20 | 2026-12-11 | 9.11 | 21.49 | 0.45 | -54.91 | 2016-01-05 | 8.83 | 20.13 | 0.45 | -42.66 | +0.27 | -0.00 | -28.72 | 116.07 | 24 |
+| EWC | own | own signals exist to end | 2009-01-20 | 2026-12-11 | 9.91 | 21.10 | 0.48 | -48.39 | 2015-11-13 | 8.83 | 20.13 | 0.45 | -42.66 | +1.08 | +0.04 | -13.44 | 111.88 | 25 |
+| EWC | us | first bar to end | 2008-01-07 | 2026-12-11 | 8.69 | 20.93 | 0.43 | -54.91 | 2016-01-05 | 4.91 | 22.65 | 0.26 | -60.73 | +3.78 | +0.17 | 9.59 | 110.30 | 24 |
+
+## 10. Criterion C7
+
+- Per asset: drawdown cut by a third or more (33.33%) and Sharpe above cash at least equal to buy and hold.
+- Pass line: 2 of 3 or more assets meet both. Fail line: 0 of 3.
+- Assets counted: RSP, QQQ, EFA, period 2005 to the end of the data. EWC is not counted; its rows are in sections 8 and 9.
+- The first row of the second table is the primary row named at the top.
+
+| asset | version | account | drawdown cut % | cut is a third or more | Sharpe above cash | hold Sharpe | Sharpe at least hold | asset meets both |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| RSP | us | spec | 60.84 | yes | 0.79 | 0.47 | yes | yes |
+| RSP | own | spec | 62.42 | yes | 0.78 | 0.47 | yes | yes |
+| RSP | us | realistic | 59.64 | yes | 0.73 | 0.46 | yes | yes |
+| RSP | own | realistic | 63.07 | yes | 0.73 | 0.46 | yes | yes |
+| QQQ | us | spec | 40.06 | yes | 0.82 | 0.63 | yes | yes |
+| QQQ | own | spec | 37.02 | yes | 0.78 | 0.63 | yes | yes |
+| QQQ | us | realistic | 39.51 | yes | 0.78 | 0.63 | yes | yes |
+| QQQ | own | realistic | 35.47 | yes | 0.74 | 0.63 | yes | yes |
+| EFA | us | spec | 38.79 | yes | 0.53 | 0.28 | yes | yes |
+| EFA | own | spec | 51.02 | yes | 0.61 | 0.28 | yes | yes |
+| EFA | us | realistic | 40.42 | yes | 0.47 | 0.26 | yes | yes |
+| EFA | own | realistic | 50.76 | yes | 0.56 | 0.26 | yes | yes |
+
+## 10b. Criterion C7: count
+
+| version | account | primary | assets that meet both | of | meets pass line | meets fail line |
+| --- | --- | --- | --- | --- | --- | --- |
+| us | spec | yes | 3 | 3 | yes | no |
+| own | spec | no | 3 | 3 | yes | no |
+| us | realistic | no | 3 | 3 | yes | no |
+| own | realistic | no | 3 | 3 | yes | no |
+
+## 11. SPY dividend check (card Q-26)
+
+- Card Q-26: the Twelve Data file shows no SPY dividend on 16 December 2005 or in September 2012.
+- What could be checked: the dividends each file implies (dividend-adjusted close against close), and the same for IVV, another S&P 500 fund. IVV comes from the same vendor, so it is a second fund, not a second source.
+- What could not be checked: SPY's actual dividend record. No allowed host has it. FRED's `SP500` is a price index with no dividends, and it only covers the last ten years, so it says nothing about 2005 or 2012. FRED has no S&P 500 total-return series (the ids SP500TR, SPXTR and SP500DIV do not exist). Twelve Data's own `dividends` endpoint was tried on 14 December 2026 and answered 403: it is not part of this plan.
+- For 2005 the SPY file shows three dividends and IVV four; IVV's total return is higher by roughly half a point, about the size of one dividend. The same holds for 2012. In the years next to them the two funds agree to within 0.1 points. This supports the card: one SPY dividend is missing in each of the two years.
+- The same count shows a larger gap that the card does not name: the SPY file has no dividend at all before mid 1995 (table 11b). That is before 2005, so it touches section 3 and criterion C6, not the baseline.
+- The last table estimates the size of the gap from IVV's dividend yield near the same day. It is an estimate. No file and no result was changed with it.
+
+| year | fund | dividends found | ex-dividend days | sum $ | sum of yields % | price return % | total return % |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2004 | SPY | 5 | 03-19 06-18 09-17 11-15 12-17 | 2.19 | 1.88 | 8.62 | 10.69 |
+| 2004 | IVV | 4 | 03-29 06-28 09-27 12-27 | 2.09 | 1.80 | 8.79 | 10.78 |
+| 2005 | SPY | 3 | 03-18 06-17 09-16 | 1.47 | 1.21 | 3.01 | 4.27 |
+| 2005 | IVV | 4 | 03-28 06-21 09-26 12-23 | 2.14 | 1.76 | 3.03 | 4.86 |
+| 2006 | SPY | 4 | 03-17 06-16 09-15 12-15 | 2.44 | 1.82 | 13.74 | 15.84 |
+| 2006 | IVV | 4 | 03-27 06-23 09-27 12-21 | 2.36 | 1.76 | 13.90 | 15.93 |
+| 2011 | SPY | 4 | 03-18 06-17 09-16 12-16 | 2.56 | 2.07 | -0.20 | 1.88 |
+| 2011 | IVV | 4 | 03-25 06-23 09-26 12-22 | 2.59 | 2.09 | -0.23 | 1.87 |
+| 2012 | SPY | 3 | 03-16 06-15 12-21 | 2.31 | 1.65 | 13.47 | 15.36 |
+| 2012 | IVV | 4 | 03-26 06-19 09-25 12-19 | 2.98 | 2.09 | 13.64 | 16.04 |
+| 2013 | SPY | 4 | 03-15 06-21 09-20 12-20 | 3.33 | 1.99 | 29.69 | 32.29 |
+| 2013 | IVV | 4 | 03-25 06-26 09-24 12-23 | 3.33 | 1.98 | 29.70 | 32.29 |
+
+## 11b. Years without four dividends
+
+- A quarterly fund should show four. The first and last year of each file are left out.
+- A day counts as a dividend when its total return is above its price return by more than 4 bp.
+- Five in a year can be real (a special payment); it is listed but not treated as an error.
+
+| fund | years checked | years with four dividends | other years (count) |
+| --- | --- | --- | --- |
+| SPY | 1994 to 2025 | 27 | 1994 (0), 1995 (3), 2004 (5), 2005 (3), 2012 (3) |
+| IVV | 2001 to 2025 | 23 | 2015 (5), 2018 (5) |
+
+## 11b-2. SPY dividends in the file, each year before 2005
+
+- Years with fewer than four dividends: 1993, 1994, 1995. SPY has paid a dividend every quarter since 1993, so these are gaps in the data, not in the payments.
+- The first three complete years show about 1.6% a year. The missing payments are roughly 1993 (three, before the span), all four of 1994 and one of 1995: about 2 to 3 points of total return in 1994 and under 1 point in 1995. This is an estimate from the neighbouring years, not a second source.
+- Effect on section 3: SPY buy and hold from 1994 to 2004 is understated by roughly 0.3 points a year. Under treatment A the rules held 50% SPY on average in 1994 and 93% in 1995, so they are understated by less. The rules' lead over SPY (the C6 number) is therefore overstated by roughly 0.1 points a year. No file and no result was corrected for it.
+
+| year | dividends found | ex-dividend days | sum of yields % | price return % | total return % |
+| --- | --- | --- | --- | --- | --- |
+| 1993 | 0 |  | 0.00 | - | - |
+| 1994 | 0 |  | 0.00 | -2.21 | -2.21 |
+| 1995 | 3 | 06-16 09-15 12-15 | 1.72 | 34.95 | 37.29 |
+| 1996 | 4 | 03-15 06-21 09-20 12-20 | 1.97 | 20.10 | 22.49 |
+| 1997 | 4 | 03-21 06-20 09-19 12-19 | 1.52 | 31.44 | 33.47 |
+| 1998 | 4 | 03-20 06-19 09-18 12-18 | 1.29 | 27.04 | 28.69 |
+| 1999 | 4 | 03-19 06-18 09-17 12-17 | 1.07 | 19.11 | 20.39 |
+| 2000 | 4 | 03-17 06-16 09-15 12-15 | 1.03 | -10.68 | -9.74 |
+| 2001 | 4 | 03-16 06-15 09-21 12-21 | 1.26 | -12.87 | -11.76 |
+| 2002 | 4 | 03-15 06-21 09-20 12-20 | 1.57 | -22.81 | -21.59 |
+| 2003 | 4 | 03-21 06-20 09-19 12-19 | 1.61 | 26.12 | 28.17 |
+| 2004 | 5 | 03-19 06-18 09-17 11-15 12-17 | 1.88 | 8.62 | 10.69 |
+
+## 11b-3. SPY price return against FRED's SP500 index
+
+- FRED's SP500 is a price index and starts in December 2016. This checks the price side of the SPY file for the last years only. It says nothing about 2005 or 2012.
+- SPY's price return should sit just below the index (the fund's fee and cash drag). SPY's total return minus the index is roughly the dividend yield of the year.
+
+| year | SP500 index (FRED), price % | SPY price return % | SPY price minus index | SPY total return % | SPY total minus index |
+| --- | --- | --- | --- | --- | --- |
+| 2017 | 19.42 | 19.38 | -0.04 | 21.69 | 2.27 |
+| 2018 | -6.24 | -6.35 | -0.11 | -4.58 | 1.66 |
+| 2019 | 28.88 | 28.79 | -0.09 | 31.21 | 2.33 |
+| 2020 | 16.26 | 16.16 | -0.10 | 18.32 | 2.06 |
+| 2021 | 26.89 | 27.04 | 0.14 | 28.72 | 1.83 |
+| 2022 | -19.44 | -19.48 | -0.04 | -18.18 | 1.26 |
+| 2023 | 24.23 | 24.29 | 0.06 | 26.17 | 1.94 |
+| 2024 | 23.31 | 23.30 | -0.00 | 24.88 | 1.57 |
+| 2025 | 16.39 | 16.35 | -0.04 | 17.71 | 1.33 |
+
+## 11c. Estimated size of the two missing SPY dividends
+
+- Added to the strategy = IVV yield times the exposure the baseline held that day.
+- Spread over the 22 years from 2005, the two together move the yearly return by the sum of the two columns divided by about 22.
+
+| SPY ex-dividend day (card Q-26) | SPY file shows a dividend | IVV ex-dividend day | IVV yield % | strategy exposure that day % | added to SPY that year, points | added to strategy that year, points |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2005-12-16 | no | 2005-12-23 | 0.402 | 100.000 | 0.402 | 0.402 |
+| 2012-09-21 | no | 2012-09-25 | 0.535 | 100.000 | 0.535 | 0.535 |
+
+## What could not be done, and other caveats
+
+- Core liquidity has no history before 18 December 2002 (WSHOSHO, WTREGEN and WALCL all start there on FRED). No proxy was built, because a proxy would be a new rule input. Treatments A to D bracket it instead.
+- The rotation flag and the breadth recovery flag have no input before the sector funds start (22 December 1998; first rotation value 7 October 1999). They are off there. No treatment with them on was run.
+- The finance flag before 2005 is from revised NFCI. The Chicago Fed built the index in 2011, so every value before that was estimated after the fact with weights nobody had at the time.
+- SAHMREALTIME before 2005 is FRED's series as it stands. Whether its early values are true real-time values was not checked.
+- SPY's first year, 1993, is warm-up for the 200-day and 252-day windows. The span starts on 1994-02-14.
+- The thresholds and windows were chosen on 2005 to 2026. The years before 2005 were not used to choose them, as far as the spec records. Section 6 of the spec says each component was designed after seeing which periods failed; that applies to 2005 on.
+- Other assets share the US signals, and RSP and QQQ are US stocks that fall with SPY. They are not independent tests. EFA is the least dependent of the three, and it is still measured over the same 2005 to 2026 years on which the rules were built.
+- EWC could not be measured from 2005: Twelve Data starts it in 2008. Its rows are shorter and are not part of C7.
+- Dividend records of RSP, QQQ, EFA and EWC were not checked against a second source. A missing dividend would lower the rules and buy and hold of that fund alike.
+- A 200% position in QQQ, EFA or EWC is financed at the US rate of the spec. A real account may face other margin requirements for these funds.
+- Two versions, two accounts and four treatments were run. One good cell is not evidence. Only the primary rows named at the top are the criterion values.
+
+## Run
+
+- Built in 4 seconds. Data to 2026-12-11.

@@ -53,7 +53,9 @@ def with_last(s, value):
 def test_params_are_the_spec_numbers():
     """Section 4 thresholds and windows. A change here changes results and needs the owner."""
     expected = dict(
-        credit_window=126, credit_margin=0.25, nfci_mean_weeks=52, nfci_change_weeks=4, vix_mult=1.25, vix_window=252,
+        credit_window=126, credit_margin=0.25, nfci_mean_weeks=52, nfci_change_weeks=4,
+        nfci_source="point_in_time",                  # Amendment 1 (13 December 2026)
+        vix_mult=1.25, vix_window=252,
         trend_window=200, rotation_window=200, liquidity_window=63,
         calm_exposure=2.00, one_flag_exposure=1.00, cut_exposure=0.50, out_exposure=0.00, one_flag_max=1, cut_max=3,
         slow_flags_cannot_cut_alone=True,

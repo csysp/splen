@@ -5,6 +5,11 @@ Usage: python weekly_watch.py PRICE_DIR [PREV_DATE] [options]
                 'datetime;open;high;low;close;volume' or 'datetime,close')
   PREV_DATE     date of the newest row of the weekly log; fills "since_last_row"
   --fred-dir D  read fred_<ID>.csv from D instead of downloading from FRED
+  --vintage-dir D  folder that holds NFCI.csv, the NFCI as published on each release date (ALFRED vintages).
+                Default: D/vintage when --fred-dir D is given, otherwise data/vintage next to this file.
+                The tracker only reads the file. Refresh it first with: python fetch_data.py --vintage
+  --revised-nfci  build the finance flag from today's revised NFCI history (the rule before Amendment 1,
+                13 December 2026). The vintage file is then not read. For comparison only; the output says so.
   --no-cboe     skip the Cboe put/call download (institutional hedging is then not available)
   --today DATE  run as if today were DATE (YYYY-MM-DD)
   --close-is-final  the session of the run date has closed: a price row dated on the run date is its final
@@ -15,6 +20,10 @@ Usage: python weekly_watch.py PRICE_DIR [PREV_DATE] [options]
 Prints one JSON object. The trading rules are strategy.py (spec section 4); nothing in this file decides
 exposure. The tracker differs from the backtest only in its inputs:
   prices       raw closes from PRICE_DIR, so returns exclude dividends (OPEN-QUESTIONS Q-09)
+The finance flag is built as in the backtest (Amendment 1): on each day it is the section 4.1 rule inside the
+latest NFCI release dated on or before that day, read from the vintage file. A past flag therefore does not
+change between runs when the Chicago Fed re-estimates the history. Days before the first vintage (2011-05-25)
+use the revised FRED series; a normal price window of 320 days never reaches them.
   fed easing   securities held outright, WSHOSHO (Q-01)
   VIX median and credit average are rolled on FRED's own rows, not on trading days (Q-11)
 
@@ -27,8 +36,19 @@ PREV_DATE that is not a date and for any error inside the tracker. The checks:
            enough rows for every figure printed
   FRED     at most MAX_MISSED observations that should be public are absent; values inside FRED_RANGE;
            enough history for the rolling windows
+  vintages the newest NFCI release in the vintage file (dated on or before the run date) is not behind: no
+           weekly observation that should be public is absent from it (the weekly limit of MAX_MISSED);
+           no release is missing inside the price window (two releases more than MAX_RELEASE_GAP_DAYS apart,
+           or a release whose last week is more than 7 days after the one before; the three weeks the
+           Chicago Fed skipped, KNOWN_SKIPPED_RELEASES, are allowed);
+           every release holds at least 52 weeks; values inside FRED_RANGE; the file starts before the days
+           the output needs; the file is the one data/manifest.json recorded (sha256), when a manifest is there
+           The revised FRED NFCI series is still downloaded, read and range-checked. Its staleness is checked
+           only when the price window reaches days before the first release, where it is the stand-in.
 A missing or unreadable file, fewer than 64 price rows, a close that is not positive and a date with two
-different values are errors even with --allow-stale.
+different values are errors even with --allow-stale. For the vintage file "unreadable" includes a value that
+is not a number, two rows for one release and observation date, a release whose observation dates are not
+7 days apart, and a last line that is cut off.
 
 Execution: signal at close t, trade at close t+1.
 """
@@ -46,7 +66,8 @@ import pandas as pd
 
 import strategy as S
 
-PARAMS = S.Params(fed_easing_series="WSHOSHO")   # 200% on zero flags and the volatility exit are the defaults
+# 200% on zero flags, the volatility exit and point-in-time NFCI (Amendment 1) are the defaults
+PARAMS = S.Params(fed_easing_series="WSHOSHO")
 
 LIVE_START = pd.Timestamp("2026-05-31")   # paper run starts with the 1 June 2026 session
 RULES_ADOPTED = "2026-12-13"              # 200% and the volatility exit were adopted on this date (Q-05)
@@ -72,6 +93,12 @@ FREQUENCY = {"BAA10Y": "daily", "VIXCLS": "daily", "RRPONTSYD": "daily", "DFF": 
 #   weekly   0
 #   monthly  1 = the release day moves by a week or more around the fixed lag
 MAX_MISSED = {"prices": 1, "daily": 1, "weekly": 0, "monthly": 1}
+# NFCI releases come 6 to 8 days apart (Wednesday, or Thursday in a holiday week). A larger gap inside the
+# price window means a release is missing from the file, unless the later release is one of the three that
+# followed a week the Chicago Fed skipped (ALFRED lists no release in those weeks).
+MAX_RELEASE_GAP_DAYS = 9
+KNOWN_SKIPPED_RELEASES = ["2012-11-07", "2020-01-08", "2023-01-05"]     # the release that came after each skipped week
+VINTAGE_REPAIR_COMMAND = "python fetch_data.py --vintage-full --refresh"
 MAX_CLOSURE_DAYS = 4                      # longest gap between two SPY rows: a weekend plus a Monday or Friday holiday
 MAX_DAILY_MOVE = 0.25                     # a larger one-day move in SPY or a sector is taken for a data error
 WEEK_ROWS = 5                             # days in the "week" block of the output
@@ -181,6 +208,26 @@ def cboe_index_pc(days):
     return pd.Series(out).sort_index()
 
 
+def default_vintage_dir(fred_dir=None):
+    """Where the vintage file is looked for when --vintage-dir is not given."""
+    return os.path.join(S.DATA_DIR if fred_dir is None else fred_dir, "vintage")
+
+
+def read_vintages(vintage_dir, today=None):
+    """The NFCI vintage file of a folder as rows of vintage_date, observation_date, value: every release dated
+    on or before the run date. A missing file raises FileNotFoundError naming the command that makes it.
+    A file with a value that is not a number, a doubled row, a release with a missing week or a cut-off last
+    line raises ValueError (strategy.check_vintage_rows); no row is dropped."""
+    d = S.read_vintage_file(os.path.join(vintage_dir, f"{S.VINTAGE_SERIES}.csv"))
+    if today is not None:
+        d = d[d["vintage_date"] <= pd.Timestamp(today)]
+    if d.empty:
+        raise ValueError("no release dated on or before the run date")
+    if np.isinf(d["value"]).any():
+        raise ValueError("a value is not finite")
+    return d
+
+
 # ------------------------------------------------------------------ regime gauge (context only)
 def regime(D, idx):
     acc = lambda x: ((x / x.shift(3)) ** 4 - 1) - (x / x.shift(12) - 1)
@@ -248,11 +295,20 @@ def rolled_on_fred_rows(d, window, how, idx):
     return rolled.reindex(s.index.union(idx)).ffill().reindex(idx)
 
 
-def build_inputs(spy, sectors, D, p, fred_row_windows=True):
-    """Align the FRED series to SPY's trading days, each value as known at that close."""
+def build_inputs(spy, sectors, D, p, fred_row_windows=True, vintages=None):
+    """Align the FRED series to SPY's trading days, each value as known at that close.
+
+    vintages: rows of read_vintages. They are needed when p.nfci_source is "point_in_time" (the default)."""
     idx = spy.index
     nfci = D["NFCI"].copy()
     nfci["flag"] = S.nfci_weekly_flag(nfci["value"], p)
+    finance = asof(nfci, idx, "flag")                 # today's revised history with the 5-day lag
+    if p.nfci_source == "point_in_time":
+        if vintages is None:
+            raise ValueError(f"the finance flag needs the NFCI vintage file ({S.VINTAGE_COMMAND})")
+        finance = S.point_in_time_flag(idx, vintages, finance, p)
+    elif p.nfci_source != "revised":
+        raise ValueError(f"nfci_source must be one of {S.NFCI_SOURCES}, not {p.nfci_source!r}")
     assets = D[p.fed_easing_series].copy()
     assets["chg"] = assets["value"].pct_change(p.fed_assets_weeks)
     securities = asof(D["WSHOSHO"], idx) / 1e6        # millions -> trillions
@@ -263,7 +319,7 @@ def build_inputs(spy, sectors, D, p, fred_row_windows=True):
         sectors=sectors,
         baa=asof(D["BAA10Y"], idx),
         vix=asof(D["VIXCLS"], idx),
-        nfci_flag=asof(nfci, idx, "flag"),
+        nfci_flag=finance,
         core_liquidity=securities - tga - rrp,
         dff=asof(D["DFF"], idx),
         fed_assets_change=asof(assets, idx, "chg"),
@@ -276,9 +332,9 @@ def build_inputs(spy, sectors, D, p, fred_row_windows=True):
     return inp
 
 
-def signal_frame(spy, sectors, D, p=PARAMS, fred_row_windows=True):
+def signal_frame(spy, sectors, D, p=PARAMS, fred_row_windows=True, vintages=None):
     """Inputs and the day-by-day result of strategy.run on the tracker's data."""
-    inp = build_inputs(spy, sectors, D, p, fred_row_windows)
+    inp = build_inputs(spy, sectors, D, p, fred_row_windows, vintages)
     return inp, S.run(inp, p)
 
 
@@ -330,7 +386,9 @@ def observations_missed(s, last, today, closed):
     return (newest_public.year - last.year) * 12 + newest_public.month - last.month    # dated the 1st of a month
 
 
-def check_fred(D, today, idx, p):
+def check_fred(D, today, idx, p, revised_nfci_unused=False):
+    """revised_nfci_unused: the finance flag of every day of idx comes from the vintage file, so an old revised
+    NFCI series cannot change the output; its staleness is then not a problem (its range is still checked)."""
     problems = []
     need_rows = fred_rows_needed(p)
     first_needed = idx[-min(len(idx), rows_for_output(p))]
@@ -339,11 +397,11 @@ def check_fred(D, today, idx, p):
         freq = FREQUENCY[s]
         last = d["date"].iloc[-1]
         missed = observations_missed(s, last, today, closed)
-        if missed > MAX_MISSED[freq]:
+        if missed > MAX_MISSED[freq] and not (s == S.VINTAGE_SERIES and revised_nfci_unused):
             problems.append(f"FRED {s}: last value is for {last.date()}; {missed} later {freq} observations "
                             f"should be public by the run date (limit: {MAX_MISSED[freq]})")
         have = int((d["public"] <= first_needed).sum())
-        if have < need_rows.get(s, 0):
+        if have < need_rows.get(s, 0) and not (s == S.VINTAGE_SERIES and revised_nfci_unused):
             problems.append(f"FRED {s}: {have} rows before {first_needed.date()}, {need_rows[s]} needed")
         if s in FRED_RANGE:
             low, high = FRED_RANGE[s]
@@ -351,6 +409,75 @@ def check_fred(D, today, idx, p):
             if len(odd):
                 problems.append(f"FRED {s}: value {odd['value'].iloc[-1]:g} on {odd['date'].iloc[-1].date()} is not "
                                 f"between {low:g} and {high:g} ({len(odd)} such rows)")
+    return problems
+
+
+def missing_releases(vintages, idx):
+    """Problems for releases that are missing between two releases of the file, from the release in force on
+    the first day of the price window on. (A release missing after the newest one is the staleness check.)"""
+    last_week = vintages.groupby("vintage_date")["observation_date"].max().sort_index()
+    before = last_week.index[last_week.index <= idx[0]]
+    if len(before):
+        last_week = last_week[last_week.index >= before[-1]]
+    known = set(pd.to_datetime(KNOWN_SKIPPED_RELEASES))
+    found = []
+    for (a, week_a), (b, week_b) in zip(last_week.items(), last_week.iloc[1:].items()):
+        if b in known:
+            continue
+        gap = (b - a).days
+        jump = (week_b - week_a).days
+        if gap > MAX_RELEASE_GAP_DAYS or jump > S.WEEK_DAYS:
+            found.append((a, b, gap, jump))
+    if not found:
+        return []
+    a, b, gap, jump = found[-1]
+    return [f"{S.VINTAGE_SERIES} vintages: a release is missing between the releases of {a.date()} and {b.date()} "
+            f"({gap} days apart, limit {MAX_RELEASE_GAP_DAYS}; their last weeks are {jump} days apart; "
+            f"{len(found)} such gaps inside the price window). The flag of those days would come from an older "
+            f"release. Refresh the file with: {S.VINTAGE_COMMAND}"]
+
+
+def check_vintages(vintages, today, idx, p, path=None):
+    """The NFCI vintage file: current, without a hole, long enough, plausible, covering the days the output
+    needs, and (path given, manifest there) the file that fetch_data.py recorded."""
+    problems = []
+    name = f"{S.VINTAGE_SERIES} vintages"
+    newest = vintages["vintage_date"].max()
+    latest = vintages[vintages["vintage_date"] == newest]
+    last = latest["observation_date"].max()
+    missed = observations_missed(S.VINTAGE_SERIES, last, today, None)
+    limit = MAX_MISSED[FREQUENCY[S.VINTAGE_SERIES]]
+    if missed > limit:
+        problems.append(f"{name}: the newest release in the file is dated {newest.date()} and ends with the week of "
+                        f"{last.date()}; {missed} later weekly observations should be public by the run date "
+                        f"(limit: {limit}). Refresh the file with: {S.VINTAGE_COMMAND} . If that adds nothing and "
+                        f"the Chicago Fed has published this week (it publishes on Wednesday, on Thursday in a "
+                        f"holiday week), the file is damaged: {VINTAGE_REPAIR_COMMAND}")
+    problems += missing_releases(vintages, idx)
+    if path is not None:
+        changed = S.vintage_manifest_problem(path)
+        if changed:
+            problems.append(f"{name}: {changed}")
+    sizes = vintages.groupby("vintage_date").size()
+    short = sizes[sizes < p.nfci_mean_weeks]
+    if len(short):
+        problems.append(f"{name}: {len(short)} releases hold fewer than {p.nfci_mean_weeks} weeks, "
+                        f"the last is {short.index[-1].date()}")
+    low, high = FRED_RANGE[S.VINTAGE_SERIES]
+    odd = vintages[(vintages["value"] <= low) | (vintages["value"] >= high)]
+    if len(odd):
+        problems.append(f"{name}: value {odd['value'].iloc[-1]:g} in the release of "
+                        f"{odd['vintage_date'].iloc[-1].date()} is not between {low:g} and {high:g} "
+                        f"({len(odd)} such rows)")
+    after = vintages[vintages["observation_date"] > vintages["vintage_date"]]
+    if len(after):
+        problems.append(f"{name}: the release of {after['vintage_date'].iloc[-1].date()} holds an observation "
+                        f"dated after it ({len(after)} such rows)")
+    first = vintages["vintage_date"].min()
+    first_needed = idx[-min(len(idx), rows_for_output(p))]
+    if first > first_needed:
+        problems.append(f"{name}: the file starts with the release of {first.date()}, after {first_needed.date()}, "
+                        f"the first day the output needs; earlier days would use revised data")
     return problems
 
 
@@ -596,15 +723,15 @@ def parse_date(text, name):
 
 
 def main(folder, since=None, fred_dir=None, use_cboe=True, today=None, allow_stale=False, p=PARAMS,
-         close_is_final=False):
+         close_is_final=False, vintage_dir=None):
     """Print the tracker's JSON. Whatever goes wrong, the output is the documented error with exit status 1."""
     try:
-        run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final)
+        run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final, vintage_dir)
     except Exception as e:
         fail([f"the tracker stopped on an error it does not handle ({type(e).__name__}: {e})"])
 
 
-def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final):
+def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final, vintage_dir=None):
     today = pd.Timestamp.today().normalize() if today is None else parse_date(today, "the run date")
     if since is not None:
         since = parse_date(since, "PREV_DATE")
@@ -621,6 +748,17 @@ def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final
                 raise ValueError("no rows")
         except Exception as e:
             fatal.append(f"FRED {s}: could not be read ({type(e).__name__}: {e})")
+    vintages = None
+    if p.nfci_source == "point_in_time":
+        if vintage_dir is None:
+            vintage_dir = default_vintage_dir(fred_dir)
+        try:
+            vintages = read_vintages(vintage_dir, today)
+        except Exception as e:
+            fatal.append(f"NFCI vintages: could not be read ({type(e).__name__}: {e})")
+    else:
+        warnings.append("finance flag built from today's revised NFCI history (--revised-nfci), not from the "
+                        "NFCI as published at the time: this is not the rule in force since Amendment 1")
     rows = {}                                              # rows on or before the run date, as they are in the file
     for t in ["SPY"] + SECT + ["RSP"]:
         optional = t == "RSP"                              # context only: without it 'narrow' is left out
@@ -661,7 +799,13 @@ def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final
     for t in rows:
         if t != "SPY":
             problems += check_dates_against_spy(t, closes[t], spy, rows_for_output(p))
-    problems += check_prices(spy, C, today, p, close_is_final) + check_fred(D, today, idx, p)
+    problems += check_prices(spy, C, today, p, close_is_final)
+    # the revised NFCI series stands in only on days before the first release
+    revised_nfci_unused = vintages is not None and idx[0] >= vintages["vintage_date"].min()
+    problems += check_fred(D, today, idx, p, revised_nfci_unused)
+    if vintages is not None:
+        problems += check_vintages(vintages, today, idx, p,
+                                   os.path.join(vintage_dir, f"{S.VINTAGE_SERIES}.csv"))
     if len(idx) < CONTEXT_ROWS:
         fail(problems + [f"SPY: {len(idx)} rows; nothing can be computed on fewer than {CONTEXT_ROWS}"])
     if problems and not allow_stale:
@@ -669,7 +813,7 @@ def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final
     warnings += problems
 
     # 3. the rules (strategy.py)
-    inp, df = signal_frame(spy, C, D, p)
+    inp, df = signal_frame(spy, C, D, p, vintages=vintages)
     exp = df["target"]
     pos = df["held"]              # target from two closes earlier: the position that earned today's return
     n6 = df["n"]
@@ -706,6 +850,7 @@ def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final
                   "fred": {s: str(D[s]["date"].iloc[-1].date()) for s in D},
                   "cboe": None if cboe_last is None else str(cboe_last.date())}
     data_as_of["prices"]["SPY"] = str(idx[-1].date())
+    data_as_of["nfci_vintage"] = None if vintages is None else str(vintages["vintage_date"].max().date())
 
     since_out = None
     if since is not None:
@@ -771,6 +916,10 @@ def parse_args(argv):
     ap.add_argument("folder", nargs="?", default="prices", help="folder with SPY.csv and the sector csv files")
     ap.add_argument("since", nargs="?", default=None, help="date of the newest weekly-log row")
     ap.add_argument("--fred-dir", default=None, help="read fred_<ID>.csv from this folder instead of downloading")
+    ap.add_argument("--vintage-dir", default=None,
+                    help="folder with NFCI.csv, the NFCI vintages (default: <fred-dir>/vintage, or data/vintage)")
+    ap.add_argument("--revised-nfci", action="store_true",
+                    help="finance flag from today's revised NFCI history (the rule before Amendment 1)")
     ap.add_argument("--no-cboe", action="store_true", help="skip the Cboe put/call download")
     ap.add_argument("--today", default=None, help="run date, YYYY-MM-DD")
     ap.add_argument("--close-is-final", action="store_true",
@@ -781,5 +930,6 @@ def parse_args(argv):
 
 if __name__ == "__main__":
     a = parse_args(sys.argv[1:])
+    rules = dataclasses.replace(PARAMS, nfci_source="revised") if a.revised_nfci else PARAMS
     main(a.folder, a.since, fred_dir=a.fred_dir, use_cboe=not a.no_cboe, today=a.today, allow_stale=a.allow_stale,
-         close_is_final=a.close_is_final)
+         p=rules, close_is_final=a.close_is_final, vintage_dir=a.vintage_dir)

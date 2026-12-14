@@ -14,7 +14,9 @@ import weekly_watch as ww
 
 from helpers import tracker_frame
 
-VARIANTS = [S.Params(), S.Params(fed_easing_series="WSHOSHO"), S.Params(calm_exposure=1.3, vol_exit_on=False)]
+VARIANTS = [S.Params(), S.Params(fed_easing_series="WSHOSHO"), S.Params(calm_exposure=1.3, vol_exit_on=False),
+            S.Params(nfci_source="revised")]
+IDS = ["current", "wshosho", "130-no-exit", "revised-nfci"]
 
 
 def assert_parity(folder, p):
@@ -25,12 +27,12 @@ def assert_parity(folder, p):
     assert tracker["target"].equals(backtest["target"].rename_axis(tracker.index.name))
 
 
-@pytest.mark.parametrize("p", VARIANTS, ids=["current", "wshosho", "130-no-exit"])
+@pytest.mark.parametrize("p", VARIANTS, ids=IDS)
 def test_parity_on_synthetic_data(synthetic_dir, p):
     assert_parity(synthetic_dir, p)
 
 
-@pytest.mark.parametrize("p", VARIANTS, ids=["current", "wshosho", "130-no-exit"])
+@pytest.mark.parametrize("p", VARIANTS, ids=IDS)
 def test_parity_on_real_data(real_dir, p):
     assert_parity(real_dir, p)
 

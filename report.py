@@ -2,6 +2,10 @@
 
     python report.py                          # current spec rules: 200% on zero-flag days, volatility exit on
     python report.py --green 1.3 --no-volexit # the earlier 130% rules
+    python report.py --revised-nfci           # the rule before Amendment 1: today's revised NFCI history
+
+Since Amendment 1 (13 December 2026) the finance flag reads the NFCI as published at the time from
+2011-05-25 on (data/vintage/NFCI.csv), and today's revised history before that date.
 
 Sharpe is shown raw (as in the build record) and excess of cash (fed funds). The matched benchmarks
 are constant SPY/cash mixes at the strategy's average exposure and at its volatility.
@@ -55,8 +59,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--green", type=float, default=2.0, help="exposure on zero-flag days (default 2.0, spec D5)")
     ap.add_argument("--no-volexit", action="store_true", help="turn the volatility exit (spec D6) off")
+    ap.add_argument("--revised-nfci", action="store_true",
+                    help="finance flag from today's revised NFCI history (the rule before Amendment 1)")
     a = ap.parse_args()
-    df = ref.build(final=True, calm=a.green, volexit=not a.no_volexit).loc["2005-01-01":]
+    nfci = "revised" if a.revised_nfci else strategy.Params().nfci_source
+    df = ref.build(final=True, calm=a.green, volexit=not a.no_volexit, nfci=nfci).loc["2005-01-01":]
     idx = df.index
     dff = strategy.asof(strategy.fred_raw("DFF"), idx) / 100; rf = dff / DAYS
     spy = df["spy_ret"]
@@ -70,7 +77,8 @@ def main():
         drift, lev = drift_ret(held, spy, dff)
         series["strategy, margin left to drift"] = drift
         series["strategy, margin at fed funds + 3%"] = model_ret(held, spy, dff, 0.03)
-    print(f"{idx[0].date()} to {idx[-1].date()}, {len(df)} days; exposure on zero-flag days = {a.green:.0%}; volatility exit {'off' if a.no_volexit else 'on'}")
+    print(f"{idx[0].date()} to {idx[-1].date()}, {len(df)} days; exposure on zero-flag days = {a.green:.0%}; volatility exit {'off' if a.no_volexit else 'on'}; "
+          f"NFCI {'revised history (before Amendment 1)' if a.revised_nfci else 'as published at the time from 2011-05-25'}")
     rows = {(nm, lab): st(r.loc[sl], rf) for nm, sl in PERIODS for lab, r in series.items()}
     print(pd.DataFrame(rows).T.round(2).to_string())
     yrs = len(df) / DAYS

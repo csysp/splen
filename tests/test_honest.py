@@ -13,7 +13,6 @@ import report
 import strategy
 import synthetic
 import vintage
-from test_vintage import made_up_vintages, write_vintages
 
 TINY = 1e-12
 
@@ -24,12 +23,9 @@ def market(synthetic_dir):
 
 
 @pytest.fixture(scope="module")
-def market_with_vintages(synthetic_dir, tmp_path_factory):
-    """The synthetic dataset copied to its own folder, with a made-up NFCI vintage file added."""
-    folder = str(tmp_path_factory.mktemp("honest_vintage") / "data")
-    shutil.copytree(synthetic_dir, folder)
-    write_vintages(folder, made_up_vintages(folder))
-    return H.load_market(folder, start=None)
+def revised_frame(synthetic_dir):
+    """The rule before Amendment 1 on the synthetic data: revised NFCI on every day."""
+    return strategy.build(strategy.Params(nfci_source="revised"), synthetic_dir)
 
 
 def total(ret):
@@ -384,63 +380,67 @@ def test_data_cases_only_change_what_they_say(market):
         assert rrp_frame[flag].equals(market.frame[flag])
 
 
-# ------------------------------------------------------------------ point-in-time NFCI hook
-def test_without_the_vintage_file_the_nfci_rows_are_left_out_and_the_output_says_so(market):
-    assert not os.path.exists(H.vintage_file(market))
-    assert H.point_in_time_nfci_flags(market) is None
-    assert H.point_in_time_nfci_flag(market) is None
-    parts = H.sections(market)
-    section = [s for s in parts if s.title == "Point-in-time NFCI (HON-01)"][0]
-    assert section.table is None
-    assert section.notes[0].startswith("NOT RUN")
-    assert "--vintage" in section.notes[0]
-    text = H.render_text(parts)
-    assert H.NFCI_SUFFIX not in text
-    assert "Point-in-time NFCI rows: NOT RUN" in text
+# ------------------------------------------------------------------ NFCI source (Amendment 1)
+def test_the_baseline_reads_the_nfci_as_published(market, revised_frame):
+    """Since Amendment 1 the baseline is the point-in-time finance flag; revised NFCI is a variant."""
+    assert H.RULES.nfci_source == "point_in_time"
+    assert os.path.exists(H.vintage_file(market))
+    vintages = vintage.load_vintages(market.data_dir)
+    idx = market.inputs.spy.index
+    revised = vintage.revised_flag(idx, H.RULES, market.data_dir)
+    assert market.inputs.nfci_flag.equals(vintage.point_in_time_flag(idx, vintages, revised, H.RULES, "revised"))
+    assert not market.frame["finance"].equals(revised_frame["finance"])
 
 
-def test_nfci_flags_are_the_flags_of_vintage_py(market_with_vintages):
-    m = market_with_vintages
-    flags = H.point_in_time_nfci_flags(m)
-    assert list(flags) == vintage.BEFORE_CHOICES
+def test_without_the_vintage_file_nothing_runs_and_the_error_names_the_command(synthetic_dir, tmp_path):
+    folder = str(tmp_path / "data")
+    shutil.copytree(synthetic_dir, folder)
+    shutil.rmtree(os.path.join(folder, "vintage"))
+    with pytest.raises(FileNotFoundError, match="python fetch_data.py --vintage"):
+        H.load_market(folder, start=None)
+
+
+def test_nfci_variant_flags_are_the_flags_of_vintage_py(market):
+    m = market
+    flags = H.nfci_variant_flags(m)
+    assert list(flags) == ["revised", "frozen"] == list(H.NFCI_LABELS)
     vintages = vintage.load_vintages(m.data_dir)
     idx = m.inputs.spy.index
-    for before, flag in flags.items():
+    revised = vintage.revised_flag(idx, H.RULES, m.data_dir)
+    assert flags["revised"].equals(revised)
+    assert flags["frozen"].equals(vintage.point_in_time_flag(idx, vintages, revised, H.RULES, "frozen"))
+    for flag in flags.values():
         assert flag.index.equals(idx)
         assert set(flag.dropna().unique()) == {0.0, 1.0}
-        assert flag.equals(vintage.point_in_time_flag(idx, vintages, m.inputs.nfci_flag, H.RULES, before))
-    assert H.point_in_time_nfci_flag(m).equals(flags[H.NFCI_IN_COMBINED])
-    assert H.point_in_time_nfci_flag(m, "frozen").equals(flags["frozen"])
     first = H.first_vintage_day(m)
-    assert first == vintages["vintage_date"].min()
-    assert flags["revised"].loc[:first - pd.Timedelta(days=1)].equals(m.inputs.nfci_flag.loc[:first - pd.Timedelta(days=1)])
-    assert flags["revised"].loc[first:].equals(flags["frozen"].loc[first:])
-    assert not flags["revised"].equals(m.inputs.nfci_flag)
+    assert first == vintages["vintage_date"].min() == pd.Timestamp(synthetic.FIRST_VINTAGE)
+    before = first - pd.Timedelta(days=1)
+    assert flags["revised"].loc[:before].equals(m.inputs.nfci_flag.loc[:before])   # the baseline's early choice
+    assert not flags["revised"].loc[first:].equals(m.inputs.nfci_flag.loc[first:])
+    assert flags["frozen"].loc[first:].equals(m.inputs.nfci_flag.loc[first:])
+    assert not flags["frozen"].loc[:before].equals(m.inputs.nfci_flag.loc[:before])
 
 
-def test_the_vintage_file_does_not_change_the_baseline(market, market_with_vintages):
-    assert market_with_vintages.frame.equals(market.frame)
-    assert H.baseline_return(market_with_vintages).equals(H.baseline_return(market))
-
-
-def test_nfci_choice_cases_change_only_the_finance_flag(market_with_vintages):
-    m = market_with_vintages
-    flags = H.point_in_time_nfci_flags(m)
+def test_nfci_choice_cases_change_only_the_finance_flag(market, revised_frame):
+    m = market
+    flags = H.nfci_variant_flags(m)
     cases, frames = H.nfci_choice_cases(m, flags)
-    assert list(cases) == ["baseline: revised NFCI"] + [H.NFCI_LABELS[b] for b in vintage.BEFORE_CHOICES]
-    assert cases["baseline: revised NFCI"].equals(H.baseline_return(m))
-    for before in vintage.BEFORE_CHOICES:
-        frame = frames[H.NFCI_LABELS[before]]
-        assert frame.equals(strategy.run(dataclasses.replace(m.inputs, nfci_flag=flags[before]), strategy.Params()))
-        assert cases[H.NFCI_LABELS[before]].equals(frame["strat_ret"].loc[m.index])
+    assert list(cases) == [H.NFCI_BASELINE] + [H.NFCI_LABELS[b] for b in flags]
+    assert cases[H.NFCI_BASELINE].equals(H.baseline_return(m))
+    for choice in flags:
+        frame = frames[H.NFCI_LABELS[choice]]
+        assert frame.equals(strategy.run(dataclasses.replace(m.inputs, nfci_flag=flags[choice]), strategy.Params()))
+        assert cases[H.NFCI_LABELS[choice]].equals(frame["strat_ret"].loc[m.index])
         assert not frame["finance"].equals(m.frame["finance"])
         for flag in ["credit", "vol", "trend", "rotation", "liquidity"]:
             assert frame[flag].equals(m.frame[flag])
+    # the revised row is the rule before Amendment 1 exactly: strategy.build with nfci_source="revised"
+    assert frames[H.NFCI_LABELS["revised"]].equals(revised_frame)
 
 
-def test_nfci_changed_table_counts_the_days(market_with_vintages):
-    m = market_with_vintages
-    flags = H.point_in_time_nfci_flags(m)
+def test_nfci_changed_table_counts_the_days(market):
+    m = market
+    flags = H.nfci_variant_flags(m)
     cases, frames = H.nfci_choice_cases(m, flags)
     same = H.nfci_changed_table(m, {"same": m.frame})
     for column in ["days flag differs", "days target differs", "days held differs"]:
@@ -457,81 +457,85 @@ def test_nfci_changed_table_counts_the_days(market_with_vintages):
     assert row["days flag on"] == int(frame["finance"].sum())
 
 
-def test_combined_cases_with_and_without_point_in_time_nfci(market_with_vintages):
-    m = market_with_vintages
-    same = H.combined_cases(m, m.frame["target"])
-    for label in H.COMBINED:
-        assert same[label + H.NFCI_SUFFIX].equals(same[label])     # the baseline target gives the case itself
-    flag = H.point_in_time_nfci_flag(m)
-    target = H.nfci_frame(m, flag)["target"]
-    cases = H.combined_cases(m, target)
-    plain = H.combined_cases(m)
+def test_combined_cases_have_no_separate_nfci_rows(market):
+    """The combined cases trade the baseline target, which is point-in-time already."""
+    m = market
+    cases = H.combined_cases(m)
     labels = list(cases)
+    assert not any("point-in-time" in label or "NFCI" in label for label in labels)
     for label, account in H.COMBINED.items():
-        assert labels[labels.index(label) + 1] == label + H.NFCI_SUFFIX
-        assert cases[label + H.NFCI_SUFFIX].equals(H.case_return(m, account, target))
-        assert not cases[label + H.NFCI_SUFFIX].equals(cases[label])
-    for label in plain:
-        assert cases[label].equals(plain[label])                   # the extra rows change no other row
+        assert cases[label].equals(H.case_return(m, account, m.frame["target"]))
     assert sum("benchmark" in label for label in labels) == 6
     table = H.against_spy_table(m, cases)
-    want = ["realistic margin account", "realistic margin account + point-in-time NFCI",
-            "pessimistic", "pessimistic + point-in-time NFCI"]
-    assert list(dict.fromkeys(table["case"])) == want
+    assert list(dict.fromkeys(table["case"])) == ["realistic margin account", "pessimistic"]
 
 
-def test_output_with_the_vintage_file_has_the_nfci_rows(market_with_vintages):
-    parts = H.sections(market_with_vintages)
+def test_output_has_the_nfci_section_and_the_variant_rows(market):
+    parts = H.sections(market)
     text = H.render_text(parts)
     markdown = H.render_markdown(parts)
     assert "NOT RUN" not in text
-    for label in H.NFCI_LABELS.values():
+    for label in [H.NFCI_BASELINE] + list(H.NFCI_LABELS.values()):
         assert label in text
-        assert label in markdown
-    for label in H.COMBINED:
-        assert label + H.NFCI_SUFFIX in text
-        assert "| " + label + H.NFCI_SUFFIX + " |" in markdown
-    section = [s for s in parts if s.title == "Point-in-time NFCI (HON-01)"][0]
+        assert "| " + label + " |" in markdown
+    section = [s for s in parts if s.title == "NFCI source (HON-01, Amendment 1)"][0]
     assert "first vintage-end" in set(section.table["period"])
+    assert list(dict.fromkeys(section.table["case"])) == [H.NFCI_BASELINE] + list(H.NFCI_LABELS.values())
+    base_rows = section.table[section.table["case"] == H.NFCI_BASELINE]
+    assert (base_rows["d return"] == 0).all()
+    combined = [s for s in parts if s.title == "i. Combined cases"][0]
+    for label in H.NFCI_LABELS.values():                    # the other flags are quoted in one note each
+        assert any(label in note and "realistic margin account" in note for note in combined.notes)
+    assert "Amendment 1" in parts[0].notes[2]
 
 
-def test_real_data_baseline_row_and_point_in_time_rows(real_dir):
-    """The baseline row on the real data is the reported 15.83 / -20.68; the point-in-time rows run when the
-    vintage file is there."""
+def test_real_data_baseline_row_and_nfci_variant_rows(real_dir):
+    """The baseline row on the real data is the amended 15.25 / -22.87; the revised row is the 15.83 / -20.68
+    reported before Amendment 1."""
+    if not os.path.exists(strategy.vintage_path(real_dir)):
+        pytest.skip("data/vintage/NFCI.csv not present")
     m = H.load_market(real_dir)
     if str(m.index[-1].date()) != "2026-12-11":
         pytest.skip("the real data is not the set the reported figures were made on")
     row = H.summary({"baseline": H.baseline_return(m)}, m).iloc[0]
-    assert round(row["return %/yr"], 2) == 15.83
-    assert round(row["max drawdown %"], 2) == -20.68
-    flags = H.point_in_time_nfci_flags(m)
-    if flags is None:
-        pytest.skip("data/vintage/NFCI.csv not present")
+    assert round(row["return %/yr"], 2) == 15.25
+    assert round(row["max drawdown %"], 2) == -22.87
+    assert round(row["Sharpe excess"], 2) == 0.81
     first = H.first_vintage_day(m)
     assert str(first.date()) == "2011-05-25"
+    flags = H.nfci_variant_flags(m)
     cases, frames = H.nfci_choice_cases(m, flags)
     table = H.summary(cases, m, periods=H.NFCI_PERIODS).set_index(["case", "period"])
-    for before in vintage.BEFORE_CHOICES:
-        assert table.loc[(H.NFCI_LABELS[before], "2005-end"), "d return"] < 0
+    revised = table.loc[(H.NFCI_LABELS["revised"], "2005-end")]
+    assert round(revised["return %/yr"], 2) == 15.83 and round(revised["max drawdown %"], 2) == -20.68
+    assert revised["d return"] > 0
     since = "first vintage-end"
-    assert table.loc[(H.NFCI_LABELS["revised"], since), "return %/yr"] == table.loc[(H.NFCI_LABELS["frozen"], since), "return %/yr"]
+    assert table.loc[(H.NFCI_LABELS["frozen"], since), "d return"] == 0     # identical from the first vintage on
+    changed = H.nfci_changed_table(m, frames).set_index(["case", "period"])
+    assert changed.loc[(H.NFCI_LABELS["revised"], "2005-end"), "days flag differs"] == 418
+    combined = H.summary(H.combined_cases(m), m).set_index(["case", "period"])
+    assert round(combined.loc[("realistic margin account", "2005-end"), "return %/yr"], 2) == 13.66
+    assert round(combined.loc[("pessimistic", "2005-end"), "max drawdown %"], 2) == -26.10
+    paper = H.paper_record(m).set_index(["part", "case"])
+    assert round(paper.loc[("replay", H.CURRENT_LABEL), "value $"]) == 100_662
+    assert round(paper.loc[("replay", H.BEFORE_LABEL), "value $"]) == 90_540
 
 
 def test_nfci_cases_with_the_baseline_flag_is_the_baseline(market):
     cases, frames = H.nfci_cases(market, market.inputs.nfci_flag)
-    assert cases["point-in-time NFCI"].equals(H.baseline_return(market))
-    assert frames["point-in-time NFCI"].equals(market.frame)
+    assert cases["other finance flag"].equals(H.baseline_return(market))
+    assert frames["other finance flag"].equals(market.frame)
 
 
 def test_nfci_cases_with_another_flag_changes_only_the_finance_flag(market):
     off = market.inputs.nfci_flag * 0.0
     cases, frames = H.nfci_cases(market, off)
-    frame = frames["point-in-time NFCI"]
+    frame = frames["other finance flag"]
     assert not frame["finance"].any()
     assert market.frame["finance"].any()
     for flag in ["credit", "vol", "trend", "rotation", "liquidity"]:
         assert frame[flag].equals(market.frame[flag])
-    assert not cases["point-in-time NFCI"].equals(H.baseline_return(market))
+    assert not cases["other finance flag"].equals(H.baseline_return(market))
 
 
 # ------------------------------------------------------------------ h. tail scenarios
@@ -610,10 +614,10 @@ def test_paper_record_replay_and_empty_forward(market):
     assert forward["value $"].isna().all()
     days = market.frame.index[market.frame.index >= H.PAPER_START]
     assert (replay["sessions"] == len(days)).all()
-    current = replay.loc["current rules (200%, volatility exit), spec 4.8 account"]
+    current = replay.loc[H.CURRENT_LABEL]
     assert current["value $"] == pytest.approx(H.PAPER_CAPITAL * total(market.frame["strat_ret"].loc[days]), abs=1e-6)
-    old = strategy.build(strategy.Params(calm_exposure=1.3, vol_exit_on=False), market.data_dir)
-    then = replay.loc["rules in force at the time (130%, no volatility exit)"]
+    old = strategy.build(strategy.Params(calm_exposure=1.3, vol_exit_on=False, nfci_source="revised"), market.data_dir)
+    then = replay.loc[H.BEFORE_LABEL]
     assert then["value $"] == pytest.approx(H.PAPER_CAPITAL * total(old["strat_ret"].loc[days]), abs=1e-6)
     spy = replay.loc["SPY buy and hold"]
     assert spy["value $"] == pytest.approx(H.PAPER_CAPITAL * total(market.spy_ret.loc[days]), abs=1e-6)
@@ -637,7 +641,7 @@ def test_text_and_markdown_show_the_same_tables(market):
     titles = [s.title for s in parts]
     for letter in "abcdefghij":
         assert any(t.startswith(letter + ". ") for t in titles), letter
-    assert any("Point-in-time NFCI" in t for t in titles)
+    assert any("NFCI source" in t for t in titles)
     for s in parts:
         assert s.title in text
         assert "## " + s.title in markdown

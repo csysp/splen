@@ -1,10 +1,17 @@
-"""Paper run of the final strategy from 2026-06-01 with $100,000; monthly snapshots (last trading day of each Friday-ending week in the month)."""
+"""Paper run of the final strategy from 2026-06-01 with $100,000; monthly snapshots (last trading day of each Friday-ending week in the month).
+
+    python paper.py [CALM] [--revised-nfci]
+
+The finance flag reads the NFCI as published at the time (Amendment 1, the default of strategy.Params).
+--revised-nfci gives the rule before the amendment: today's revised NFCI history."""
 import sys, os, json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, pandas as pd, ref, strategy, data as D, engine as E, stress_overlay as S, toprisk as TR
 START, CAP = pd.Timestamp("2026-06-01"), 100_000.0
-CALM = float(sys.argv[1]) if len(sys.argv) > 1 else 2.0
-df = ref.build(final=True, calm=CALM, volexit=True)
+ARGS = [a for a in sys.argv[1:] if a != "--revised-nfci"]
+CALM = float(ARGS[0]) if ARGS else 2.0
+NFCI = "revised" if "--revised-nfci" in sys.argv else strategy.Params().nfci_source
+df = ref.build(final=True, calm=CALM, volexit=True, nfci=NFCI)
 idx = df.index
 P = D.load_prices(); f = E.build_inputs(P, D.load_fred_first(idx))
 we = f["is_week_end"]; reg = f["regime"]; W = E.regime_warning(f["macro"], reg, we)

@@ -5,12 +5,26 @@ Three parts:
   rule functions pure functions on pandas objects that already share one trading-day index
   load_inputs   reads data/ and aligns each series to the trading days, as known at each close
 
+Amendment 1 (13 December 2026, OPEN-QUESTIONS Q-25): the finance flag is built from the NFCI as it was
+published at the time (ALFRED vintages in data/vintage/NFCI.csv), not from today's revised history.
+  Params.nfci_source = "point_in_time"   the default. On each day from the first vintage (2011-05-25) on, the
+                                         flag is the section 4.1 rule inside the latest release dated on or
+                                         before that day. Before the first vintage no point-in-time data
+                                         exists, so the flag there is the revised one (today's fred_NFCI.csv
+                                         with the 5-day lag). Those early days are NOT point-in-time.
+  Params.nfci_source = "revised"         the rule before the amendment: today's fred_NFCI.csv with the 5-day
+                                         lag on every day. Spec section 6 as first written reproduces with it.
+With "point_in_time" a missing data/vintage/NFCI.csv is an error (python fetch_data.py --vintage makes it);
+there is no silent fall-back to revised data.
+
     import strategy
     df = strategy.build()                      # current rules on the files in data/
     df = strategy.run(inputs, strategy.Params(calm_exposure=1.3))
 
 This module does not import engine.py and does not need the ECB, Bank of Japan or currency series.
 """
+import hashlib
+import json
 import os
 from dataclasses import dataclass
 
@@ -30,6 +44,14 @@ RECOVERY_FLAGS = ["vol_crush", "breadth", "credit_turn", "fed_easing"]
 CYCLICALS = ["XLY", "XLI", "XLF", "XLB"]
 DEFENSIVES = ["XLP", "XLU", "XLV"]
 
+NFCI_SOURCES = ["point_in_time", "revised"]
+VINTAGE_SERIES = "NFCI"
+VINTAGE_COMMAND = "python fetch_data.py --vintage"
+# What stands in for point-in-time data on the days before the first vintage (neither is point-in-time):
+#   "revised"  today's revised history with the 5-day lag (the rule before Amendment 1); the default
+#   "frozen"   the first vintage's history with the 5-day lag; a variant measured by vintage.py and honest.py
+BEFORE_CHOICES = ["revised", "frozen"]
+
 # Calendar days from the observation date until the value is public.
 FRED_LAG_DAYS = {"BAA10Y": 1, "NFCI": 5, "VIXCLS": 1, "DFF": 1, "DGS2": 1, "SAHMREALTIME": 36,
                  "WSHOSHO": 2, "WTREGEN": 2, "RRPONTSYD": 1, "WALCL": 2}
@@ -42,6 +64,7 @@ class Params:
     credit_margin: float = 0.25
     nfci_mean_weeks: int = 52
     nfci_change_weeks: int = 4
+    nfci_source: str = "point_in_time"   # Amendment 1: NFCI as published at the time; "revised" = today's history
     vix_mult: float = 1.25
     vix_window: int = 252
     trend_window: int = 200
@@ -99,7 +122,7 @@ class Inputs:
     sectors: pd.DataFrame        # sector ETF closes, NaN before a fund existed
     baa: pd.Series               # BAA10Y
     vix: pd.Series               # VIXCLS
-    nfci_flag: pd.Series         # weekly finance flag (1.0 / 0.0), aligned as-of
+    nfci_flag: pd.Series         # weekly finance flag (1.0 / 0.0), aligned as-of (see finance_flag)
     core_liquidity: pd.Series    # WSHOSHO - TGA - reverse repo, trillions of USD
     dff: pd.Series               # fed funds, percent
     fed_assets_change: pd.Series # 4-week change of the Fed balance sheet, aligned as-of
@@ -331,11 +354,196 @@ def asof(d, idx, col="v"):
     return s.reindex(s.index.union(idx)).ffill().reindex(idx)
 
 
+# ------------------------------------------------------------------ the finance flag from NFCI vintages
+def vintage_path(data_dir=None):
+    return os.path.join(DATA_DIR if data_dir is None else data_dir, "vintage", f"{VINTAGE_SERIES}.csv")
+
+
+_vintage_cache = {}     # file identity -> rows; the real file is 2 million rows and is read by every build
+_released_cache = {}    # file identity and the two NFCI windows -> flag of each release
+CACHE_SIZE = 6
+
+
+def _file_identity(path):
+    info = os.stat(path)
+    return os.path.abspath(path), info.st_mtime_ns, info.st_size
+
+
+def _remember(cache, key, value):
+    while len(cache) >= CACHE_SIZE:
+        cache.pop(next(iter(cache)))
+    cache[key] = value
+
+
+VINTAGE_COLUMNS = ["vintage_date", "observation_date", "value"]
+WEEK_DAYS = 7           # the NFCI is weekly: inside a release the observation dates are 7 days apart
+
+
+def check_vintage_rows(d, path):
+    """Raise ValueError when the rows of a vintage file cannot all be used as they are. Nothing is dropped
+    or repaired here: a release with a bad row would give a 52-week mean and a 4-week change over the wrong
+    weeks. d: the file's rows sorted by vintage_date and observation_date, value already numeric or NaN."""
+    def where(rows):
+        r = rows.iloc[0]
+        return (f"release {r['vintage_date']:%Y-%m-%d}, observation {r['observation_date']:%Y-%m-%d}; "
+                f"{len(rows)} such rows")
+    remedy = "download the file again with: python fetch_data.py --vintage-full --refresh"
+    if d[["vintage_date", "observation_date"]].isna().any().any():
+        raise ValueError(f"{path}: a row has no vintage date or no observation date; {remedy}")
+    bad = d[~np.isfinite(d["value"])]
+    if len(bad):
+        raise ValueError(f"{path}: a value is not a number ({where(bad)}); {remedy}")
+    twice = d[d.duplicated(["vintage_date", "observation_date"])]
+    if len(twice):
+        raise ValueError(f"{path}: a release holds two rows for one observation date ({where(twice)}); {remedy}")
+    same_release = d["vintage_date"].values[1:] == d["vintage_date"].values[:-1]
+    step = (d["observation_date"].values[1:] - d["observation_date"].values[:-1]) / np.timedelta64(1, "D")
+    uneven = d.iloc[1:][same_release & (step != WEEK_DAYS)]
+    if len(uneven):
+        raise ValueError(f"{path}: inside a release the observation dates are not {WEEK_DAYS} days apart "
+                         f"({where(uneven)}); weeks are missing or misdated; {remedy}")
+
+
+def _cached_vintages(path):
+    """The rows of read_vintage_file, shared between calls. Not to be changed by the caller.
+    An unreadable value, a doubled row, a release with a missing week or a file cut off in its last line is
+    an error (check_vintage_rows); no row is dropped silently."""
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"{path} is missing; make it with: {VINTAGE_COMMAND} "
+                                f"(the finance flag needs the NFCI as published at the time; "
+                                f"Params(nfci_source='revised') gives the rule before Amendment 1)")
+    key = _file_identity(path)
+    if key not in _vintage_cache:
+        with open(path, "rb") as f:
+            if key[2] > 0:
+                f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":
+                raise ValueError(f"{path}: the file does not end with a line break, so its last line is cut off; "
+                                 f"download it again with: python fetch_data.py --vintage-full --refresh")
+        d = pd.read_csv(path, dtype=str, keep_default_na=False)
+        if list(d.columns) != VINTAGE_COLUMNS:
+            raise ValueError(f"{path}: not a vintage file (the first line must be {','.join(VINTAGE_COLUMNS)})")
+        for c in VINTAGE_COLUMNS[:2]:
+            d[c] = pd.to_datetime(d[c], format="%Y-%m-%d", errors="coerce")
+        d["value"] = pd.to_numeric(d["value"], errors="coerce")
+        d = d.sort_values(["vintage_date", "observation_date"], kind="stable").reset_index(drop=True)
+        check_vintage_rows(d, path)
+        _remember(_vintage_cache, key, d)
+    return _vintage_cache[key]
+
+
+def vintage_manifest_problem(path):
+    """None, or one sentence when the vintage file is not the file data/manifest.json recorded (sha256).
+    fetch_data.py writes the manifest next to the vintage folder. Without a manifest, or without an entry
+    for this file, there is nothing to compare and the answer is None."""
+    manifest = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(path))), "manifest.json")
+    if not os.path.exists(manifest):
+        return None
+    rel = "/".join(["vintage", os.path.basename(path)])
+    try:
+        entries = json.load(open(manifest))["files"]
+        want = [e["sha256"] for e in entries if e["file"].replace(os.sep, "/") == rel]
+    except (ValueError, KeyError, TypeError):
+        return f"{manifest} could not be read, so the vintage file cannot be compared with it"
+    if not want:
+        return None
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    if digest.hexdigest() != want[0]:
+        return (f"{path} is not the file recorded in {manifest} (sha256 differs): it was changed or cut "
+                f"after the download; download it again with: python fetch_data.py --vintage-full --refresh")
+    return None
+
+
+def read_vintage_file(path):
+    """A vintage file as rows of vintage_date, observation_date, value, sorted. A missing file is an error
+    that names the command which makes it."""
+    return _cached_vintages(path).copy()
+
+
+def load_vintages(data_dir=None):
+    """data/vintage/NFCI.csv as rows of vintage_date, observation_date, value, sorted."""
+    return read_vintage_file(vintage_path(data_dir))
+
+
+def released_flags(vintages, p):
+    """One value per vintage date: the section 4.1 rule on the newest row of that release, with the 52-week
+    mean and the 4-week change both taken inside that release's own history."""
+    dates = []
+    flags = []
+    if len(vintages) == 0:
+        return pd.Series([], pd.DatetimeIndex([], name="vintage_date"), dtype=float)
+    for vintage_date, history in vintages.groupby("vintage_date"):
+        values = history.sort_values("observation_date")["value"].reset_index(drop=True)
+        dates.append(vintage_date)
+        flags.append(nfci_weekly_flag(values, p).iloc[-1])
+    return pd.Series(flags, pd.DatetimeIndex(dates, name="vintage_date")).sort_index()
+
+
+def lagged_flag(dates, values, idx, p, lag_days=None):
+    """The rule on one weekly history, each row public lag_days calendar days after its date, then the latest
+    public flag on each day of idx. With today's fred_NFCI.csv this is the revised flag."""
+    if lag_days is None:
+        lag_days = FRED_LAG_DAYS[VINTAGE_SERIES]
+    d = pd.DataFrame({"date": pd.to_datetime(np.asarray(dates)), "v": np.asarray(values, float)})
+    d = d.sort_values("date")
+    d["flag"] = nfci_weekly_flag(d["v"], p)
+    d["public"] = d["date"] + pd.Timedelta(days=lag_days)
+    return asof(d, idx, "flag")
+
+
+def point_in_time_flag(idx, vintages, revised, p=Params(), before="revised", released=None):
+    """The finance flag (1.0 / 0.0) on the trading days idx, from point-in-time data.
+
+    On a day on or after the first vintage date: the flag of the latest vintage dated on or before that day.
+    No later vintage is read for that day. A vintage dated D is used from the close of day D: the NFCI is
+    published in the morning, hours before the close, and the trade follows one close later (spec 4.8).
+    On a day before the first vintage date: `revised` (today's history with the 5-day lag) when
+    before="revised", or the first vintage's history with the 5-day lag when before="frozen".
+    released: released_flags(vintages, p) when the caller already has it."""
+    if before not in BEFORE_CHOICES:
+        raise ValueError(f"before must be one of {BEFORE_CHOICES}")
+    if released is None:
+        released = released_flags(vintages, p)
+    if len(released) == 0:
+        # a file with no release yet (a history cut before the first vintage): every day is "before"
+        if before != "revised":
+            raise ValueError("the vintage file holds no release")
+        return revised.reindex(idx).rename(None)
+    first = released.index[0]
+    known = released.reindex(released.index.union(idx)).ffill().reindex(idx)
+    if before == "revised":
+        early = revised.reindex(idx)
+    else:
+        history = vintages[vintages["vintage_date"] == first]
+        early = lagged_flag(history["observation_date"], history["value"], idx, p)
+    flag = known.where(idx >= first, early)
+    flag.name = None
+    return flag
+
+
+def finance_flag(idx, revised, p, data_dir=None):
+    """The finance flag the rules use: `revised` as it is, or the point-in-time flag from data/vintage/."""
+    if p.nfci_source == "revised":
+        return revised
+    if p.nfci_source != "point_in_time":
+        raise ValueError(f"nfci_source must be one of {NFCI_SOURCES}, not {p.nfci_source!r}")
+    path = vintage_path(data_dir)
+    vintages = _cached_vintages(path)              # a missing file is an error here
+    key = _file_identity(path) + (p.nfci_mean_weeks, p.nfci_change_weeks)
+    if key not in _released_cache:
+        _remember(_released_cache, key, released_flags(vintages, p))
+    return point_in_time_flag(idx, vintages, revised, p, released=_released_cache[key])
+
+
 def load_inputs(p=Params(), data_dir=DATA_DIR):
     """Read data/ and align every series to SPY's trading days.
 
     Daily series are carried forward onto trading days and their windows then count trading days.
-    The weekly series (NFCI, Fed balance sheet) are worked out on their own rows first, then aligned."""
+    The weekly series (NFCI, Fed balance sheet) are worked out on their own rows first, then aligned.
+    The finance flag follows p.nfci_source (see the top of this file)."""
     prices = D.load_prices(data_dir)
     spy = prices["SPY"]["close"]
     idx = spy.index
@@ -355,7 +563,7 @@ def load_inputs(p=Params(), data_dir=DATA_DIR):
         sectors=pd.DataFrame({t: prices[t]["close"].reindex(idx) for t in D.SECTORS}),
         baa=daily("BAA10Y"),
         vix=daily("VIXCLS"),
-        nfci_flag=asof(nfci, idx, "flag"),
+        nfci_flag=finance_flag(idx, asof(nfci, idx, "flag"), p, data_dir),
         core_liquidity=securities - tga - rrp,
         dff=daily("DFF"),
         fed_assets_change=asof(assets, idx, "chg"),

@@ -5,6 +5,8 @@ from Twelve Data's URL, a three-row series from FRED's, Cboe daily files, and AL
 vintage dates with the history as known on each. A JSON file in its
 folder tells it which request to break. It logs its arguments, so the tests can check that the
 key is never on a command line."""
+import datetime
+import importlib.util
 import json
 import os
 import stat
@@ -340,21 +342,152 @@ def test_vintages_are_written_as_one_tidy_file_with_a_manifest_entry(fake):
     assert not os.path.exists(fake.path(".incoming"))
 
 
-def test_a_vintage_file_is_not_replaced_without_refresh(fake):
+def graph_calls(fake):
+    return [c[-1] for c in fake.calls() if "alfredgraph.csv" in c[-1]]
+
+
+def requested_dates(call):
+    return call.split("vintage_date=")[1].split(",")
+
+
+def test_a_second_run_downloads_no_vintage_that_is_on_disk(fake):
+    assert fake.run(*ONLY_VINTAGE).returncode == 0
+    before = fake.snapshot()
+    graphs_before = len(graph_calls(fake))
+    r = fake.run(*ONLY_VINTAGE, now="2026-12-13T03:00:00Z")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "0 downloaded, 14 already on disk" in r.stdout
+    assert len(graph_calls(fake)) == graphs_before                         # only the list of dates was asked for
+    after = fake.snapshot()
+    assert after["vintage/NFCI.csv"] == before["vintage/NFCI.csv"]
+    assert sorted(after) == sorted(before)                                 # nothing replaced: no previous/ folder
+    e = fake.manifest()["vintage/NFCI.csv"]
+    assert e["downloaded"] == NOW                                          # the time of the download, carried forward
+    assert e["vintages_added"] == [] and e["vintages_carried_over"] == 14
+
+
+def test_only_new_vintages_are_downloaded_and_added_to_the_file(fake):
+    oldest_first = VINTAGE_DATES[::-1]
+    fake.plan(vintage_dates=oldest_first[:12])
+    assert fake.run(*ONLY_VINTAGE).returncode == 0
+    before = fake.read("vintage/NFCI.csv")
+    graphs_before = len(graph_calls(fake))
+    fake.plan()                                                            # two more releases are out
+    later = "2026-12-13T03:00:00Z"
+    r = fake.run("--vintage", now=later)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "2 downloaded, 12 already on disk" in r.stdout
+    new_calls = graph_calls(fake)[graphs_before:]
+    assert len(new_calls) == 1 and requested_dates(new_calls[0]) == oldest_first[12:]
+    text = fake.read("vintage/NFCI.csv")
+    assert text.startswith(before)                                         # the rows on disk are carried over as text
+    d = pd.read_csv(fake.path("vintage/NFCI.csv"), dtype=str)
+    assert list(dict.fromkeys(d["vintage_date"])) == oldest_first
+    assert (d.groupby("vintage_date").size() == 10).all()
+    e = fake.manifest()["vintage/NFCI.csv"]
+    assert e["vintages"] == 14 and e["rows"] == 140 and e["downloaded"] == later
+    assert e["vintages_added"] == oldest_first[12:] and e["vintages_carried_over"] == 12
+    assert e["last_vintage"] == "2026-12-09" and e["vintages_not_listed_by_alfred"] == []
+    assert fake.read("previous/vintage/NFCI.csv") == before                # the file it replaced is kept
+
+
+def test_a_vintage_missing_in_the_middle_is_fetched_and_put_in_order(fake):
+    oldest_first = VINTAGE_DATES[::-1]
+    fake.plan(vintage_dates=oldest_first[:5] + oldest_first[6:])
+    assert fake.run(*ONLY_VINTAGE).returncode == 0
+    fake.plan()
+    r = fake.run("--vintage", now="2026-12-13T03:00:00Z")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert requested_dates(graph_calls(fake)[-1]) == [oldest_first[5]]
+    d = pd.read_csv(fake.path("vintage/NFCI.csv"), dtype=str)
+    assert list(dict.fromkeys(d["vintage_date"])) == oldest_first
+    for _, history in d.groupby("vintage_date"):
+        assert history["observation_date"].is_monotonic_increasing
+
+
+def test_vintage_on_its_own_fetches_nothing_else(fake):
+    r = fake.run("--vintage")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted(fake.manifest()) == ["vintage/NFCI.csv"]
+    assert all("alfred.stlouisfed.org" in c[-1] for c in fake.calls())
+
+
+def test_a_run_that_fetches_nfci_also_fetches_its_vintages(fake):
+    """The default run lists NFCI among its FRED series, so it keeps the vintage file current."""
+    assert fake.run("--tickers", "--fred", "DFF").returncode == 0
+    assert sorted(fake.manifest()) == ["fred_DFF.csv"]                     # no NFCI, no vintages
+    r = fake.run("--tickers", "--fred", "NFCI", "--no-vintage")
+    assert r.returncode == 0 and sorted(fake.manifest()) == ["fred_DFF.csv", "fred_NFCI.csv"]
+    r = fake.run("--tickers", "--fred", "NFCI", "--refresh", now="2026-12-13T03:00:00Z")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted(fake.manifest()) == ["fred_DFF.csv", "fred_NFCI.csv", "vintage/NFCI.csv"]
+    assert fake.manifest()["vintage/NFCI.csv"]["vintages"] == 14
+    graphs = len(graph_calls(fake))
+    r = fake.run("--tickers", "--fred", "NFCI", "--refresh", now="2026-12-14T03:00:00Z")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len(graph_calls(fake)) == graphs                                # --refresh does not download vintages again
+    assert "fred_NFCI.csv" in os.listdir(fake.path("previous"))
+
+
+def test_the_default_run_names_nfci_and_so_includes_the_vintages():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("fetch_data_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.VINTAGE_SERIES == ["NFCI"] and "NFCI" in module.FRED
+
+
+def test_no_vintage_cannot_be_combined_with_vintage(fake):
+    r = fake.run("--vintage", "--no-vintage")
+    assert r.returncode == 2 and fake.snapshot() == {}
+
+
+def test_a_full_download_over_an_existing_file_needs_refresh(fake):
     assert fake.run(*ONLY_VINTAGE).returncode == 0
     before = fake.snapshot()
     calls_before = len(fake.calls())
-    r = fake.run(*ONLY_VINTAGE, now="2026-12-13T03:00:00Z")
+    r = fake.run("--vintage-full", now="2026-12-13T03:00:00Z")
     assert r.returncode == 2
     assert os.path.join("vintage", "NFCI.csv") in r.stdout and "--refresh" in r.stdout
     assert fake.snapshot() == before
     assert len(fake.calls()) == calls_before
 
     fake.plan(vintage_dates=VINTAGE_DATES[1:])                             # one release fewer this time
-    r = fake.run(*ONLY_VINTAGE, "--refresh", now="2026-12-13T03:00:00Z")
+    r = fake.run("--vintage-full", "--refresh", now="2026-12-13T03:00:00Z")
     assert r.returncode == 0, r.stdout + r.stderr
     assert fake.manifest()["vintage/NFCI.csv"]["vintages"] == 13
+    assert fake.manifest()["vintage/NFCI.csv"]["vintages_carried_over"] == 0
     assert fake.read("previous/vintage/NFCI.csv") == before["vintage/NFCI.csv"]
+
+
+def test_a_vintage_on_disk_that_alfred_no_longer_lists_is_kept_and_recorded(fake):
+    assert fake.run(*ONLY_VINTAGE).returncode == 0
+    fake.plan(vintage_dates=VINTAGE_DATES[1:])
+    r = fake.run("--vintage", now="2026-12-13T03:00:00Z")
+    assert r.returncode == 0, r.stdout + r.stderr
+    e = fake.manifest()["vintage/NFCI.csv"]
+    assert e["vintages"] == 14 and e["vintages_not_listed_by_alfred"] == [VINTAGE_DATES[0]]
+
+
+def test_a_file_in_place_that_is_not_a_vintage_file_stops_the_run(fake):
+    os.makedirs(fake.path("vintage"))
+    with open(fake.path("vintage/NFCI.csv"), "w") as f:
+        f.write("date,value\n2026-12-04,1\n")
+    before = fake.snapshot()
+    r = fake.run("--vintage")
+    assert r.returncode == 1 and "not a vintage file" in r.stdout
+    assert fake.snapshot() == before
+
+
+def test_a_failed_call_for_new_vintages_leaves_the_file_untouched(fake):
+    oldest_first = VINTAGE_DATES[::-1]
+    fake.plan(vintage_dates=oldest_first[:12])
+    assert fake.run(*ONLY_VINTAGE).returncode == 0
+    before = fake.snapshot()
+    fake.plan(vintage_fail=[oldest_first[13]])
+    r = fake.run("--vintage", now="2026-12-13T03:00:00Z")
+    assert r.returncode == 1 and "ALFRED" in r.stdout
+    assert fake.snapshot() == before
 
 
 def test_a_failed_vintage_call_leaves_the_folder_untouched(fake):
@@ -388,3 +521,120 @@ def test_a_listed_date_on_which_nothing_changed_is_recorded(fake):
     r = fake.run(*ONLY_VINTAGE)
     assert r.returncode == 0, r.stdout + r.stderr
     assert fake.manifest()["vintage/NFCI.csv"]["vintages_equal_to_the_one_before"] == ["2026-12-03"]
+
+
+# ------------------------------------------------------------------ a damaged release on disk is downloaded again
+def damage(fake, change):
+    """Rewrite the vintage file as change(text). Returns the text before."""
+    before = fake.read("vintage/NFCI.csv")
+    with open(fake.path("vintage/NFCI.csv"), "w") as f:
+        f.write(change(before))
+    return before
+
+
+def cut_off_the_end(text):
+    return text[:-250]                                       # ends inside a line of the newest release
+
+
+def last_line_with_two_fields(text):
+    return text[:text.rindex(",")] + "\n"
+
+
+def last_value_cut_short(text):
+    return text[:-2]                                         # still a number, but the line has no line break
+
+
+def a_week_missing_in_the_middle(text):
+    lines = text.splitlines()
+    k = [j for j, line in enumerate(lines) if line.startswith("2026-10-21")][4]
+    return "\n".join(lines[:k] + lines[k + 1:]) + "\n"
+
+
+def a_value_that_is_not_a_number(text):
+    lines = text.splitlines()
+    k = [j for j, line in enumerate(lines) if line.startswith("2026-10-21")][4]
+    lines[k] = lines[k].rsplit(",", 1)[0] + ",abc"
+    return "\n".join(lines) + "\n"
+
+
+def a_doubled_row(text):
+    lines = text.splitlines()
+    k = [j for j, line in enumerate(lines) if line.startswith("2026-10-21")][4]
+    return "\n".join(lines[:k + 1] + lines[k:]) + "\n"
+
+
+def newest_weeks_missing_from_a_release(text):
+    lines = text.splitlines()
+    k = [j for j, line in enumerate(lines) if line.startswith("2026-10-21")]
+    return "\n".join(lines[:k[-2]] + lines[k[-1] + 1:]) + "\n"
+
+
+@pytest.mark.parametrize("change, repaired", [(cut_off_the_end, ["2026-12-09"]),
+                                              (last_line_with_two_fields, ["2026-12-09"]),
+                                              (last_value_cut_short, ["2026-12-09"]),
+                                              (a_week_missing_in_the_middle, ["2026-10-21"]),
+                                              (a_value_that_is_not_a_number, ["2026-10-21"]),
+                                              (a_doubled_row, ["2026-10-21"]),
+                                              (newest_weeks_missing_from_a_release, ["2026-10-21"])])
+def test_a_damaged_release_on_disk_is_downloaded_again(fake, change, repaired):
+    """The incremental run used to answer '0 downloaded, 14 already on disk' for each of these and leave the
+    file as it was (or stop with a traceback on a line with two fields)."""
+    assert fake.run(*ONLY_VINTAGE).returncode == 0
+    whole = damage(fake, change)
+    damaged = fake.read("vintage/NFCI.csv")
+    assert damaged != whole
+    r = fake.run("--vintage", now="2026-12-13T03:00:00Z")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "Traceback" not in r.stderr
+    assert fake.read("vintage/NFCI.csv") == whole
+    assert fake.read("previous/vintage/NFCI.csv") == damaged
+    assert [requested_dates(c) for c in graph_calls(fake)[2:]] == [repaired]       # nothing else was downloaded
+    e = fake.manifest()["vintage/NFCI.csv"]
+    assert e["vintages_repaired"] == repaired and e["vintages_added"] == repaired
+    assert e["vintages_carried_over"] == 13 and e["vintages"] == 14 and e["rows"] == 140
+    assert "1 downloaded, 13 already on disk" in r.stdout and "damaged" in r.stdout
+
+
+def test_a_whole_file_reports_no_repair(fake):
+    assert fake.run(*ONLY_VINTAGE).returncode == 0
+    r = fake.run("--vintage", now="2026-12-13T03:00:00Z")
+    assert r.returncode == 0 and "damaged" not in r.stdout
+    assert fake.manifest()["vintage/NFCI.csv"]["vintages_repaired"] == []
+
+
+def test_a_damaged_release_that_alfred_no_longer_lists_stops_the_run(fake):
+    assert fake.run(*ONLY_VINTAGE).returncode == 0
+    damage(fake, cut_off_the_end)
+    before = fake.snapshot()
+    fake.plan(vintage_dates=VINTAGE_DATES[1:])               # the newest release is not listed any more
+    r = fake.run("--vintage", now="2026-12-13T03:00:00Z")
+    assert r.returncode == 1 and "Traceback" not in r.stderr
+    assert "damaged" in r.stdout and "--vintage-full --refresh" in r.stdout and "2026-12-09" in r.stdout
+    assert fake.snapshot() == before
+
+
+def test_damaged_vintages_rules():
+    spec = importlib.util.spec_from_file_location("fetch_data_rules", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def release(day, weeks, lag=5):
+        end = datetime.date.fromisoformat(day) - datetime.timedelta(days=lag)
+        return [(day, (end - datetime.timedelta(days=7 * k)).isoformat(), "0.10") for k in range(weeks)][::-1]
+    good = release("2026-12-02", 10) + release("2026-12-10", 11, lag=6)
+    assert module.damaged_vintages(good) == set()
+    assert module.damaged_vintages(release("2026-12-02", 10, lag=7)) == set()
+    assert module.damaged_vintages(release("2026-12-02", 10, lag=4)) == {"2026-12-02"}
+    assert module.damaged_vintages(release("2026-12-02", 10, lag=8)) == {"2026-12-02"}
+    # fewer rows than the release before: the start of the history is gone
+    assert module.damaged_vintages(release("2026-12-02", 10) + release("2026-12-09", 9)) == {"2026-12-09"}
+    # a damaged release does not become the yardstick for the next one
+    assert module.damaged_vintages(release("2026-11-25", 10) + release("2026-12-02", 3, lag=9)
+                                   + release("2026-12-09", 10)) == {"2026-12-02"}
+    for value in ["", ".", "abc", "nan", "inf"]:
+        rows = release("2026-12-02", 10)
+        rows[3] = rows[3][:2] + (value,)
+        assert module.damaged_vintages(rows) == {"2026-12-02"}, value
+    rows = release("2026-12-02", 10)
+    rows[3] = (rows[3][0], "2026-13-45", rows[3][2])
+    assert module.damaged_vintages(rows) == {"2026-12-02"}
