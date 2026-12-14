@@ -91,6 +91,7 @@ Decided by the owner on 13 December 2026 (card Q-25 in `.planning/OPEN-QUESTIONS
 | D13 | Execution timing: the signal is taken at close *t* and traded at close *t+1*. | Final |
 | D14 | Benchmark against SPY total return. The paper run starts with $100,000 on 2026-06-01. | Final |
 | D15 | Weekly update every Saturday at 09:37 Halifax time. The dollar value is carried forward from the previous log row. | Final |
+| D16 | Corporate revenue (FactSet next-year S&P 500 revenue estimate) is **context only**. Revenue estimate *revisions lag the market*: raises are a late-cycle caution, cuts have come near bottoms. Do **not** use revenue to cap the macro gauge. A 13-week raise of ≥ 0.25 pt near the 52-week high adds an eighth top-risk signal, `revenue_raised`. | Final (14 Dec 2026) |
 
 ---
 
@@ -125,14 +126,16 @@ Decided by the owner on 13 December 2026 (card Q-25 in `.planning/OPEN-QUESTIONS
 | Index put/call ratio | Cboe daily JSON `cdn.cboe.com/data/us/options/market_statistics/daily/<YYYY-MM-DD>_daily_options` (`INDEX PUT/CALL RATIO`) | Same day |
 | First-release macro (backtests) | FRED API (ALFRED) `output_type=4` | Actual release date |
 | S&P futures positioning (context) | CFTC public reporting API, dataset `gpe5-46if`, code `13874A` | Report date + 6 days |
+| S&P 500 calendar-year revenue and earnings growth estimates (context) | FactSet Earnings Insight weekly PDF, `advantage.factset.com/hubfs/Website/Resources%20Section/Research%20Desk/Earnings%20Insight/EarningsInsight_<MMDDYY>[A].pdf`; sentence "For CY 20XX, analysts are projecting earnings growth of a% and revenue growth of b%" (text form available from Sep 2018) | Friday of publication |
 
 **Data rules**
 - Every series is aligned as-of its public date: observation date + lag, then forward-filled to trading days. No value may be used before it was published.
 - Download FRED data from `https://fred.stlouisfed.org/graph/fredgraph.csv?id=<ID>` with curl, using `--retry 4 --retry-all-errors`. Do **not** send a browser user-agent to FRED.
 - Cboe requests need the user-agent `Mozilla/5.0`.
-- **Network allowlist needed:** fred.stlouisfed.org, api.stlouisfed.org, publicreporting.cftc.gov, cdn.cboe.com.
+- **Network allowlist needed:** fred.stlouisfed.org, api.stlouisfed.org, publicreporting.cftc.gov, cdn.cboe.com, advantage.factset.com.
 - **Connectors needed:** Twelve Data and Alpha Vantage.
-- **Unreachable:** Yahoo, Stooq, www.cftc.gov file downloads, aaii.com (bot-blocked).
+- **Unreachable:** Yahoo, Stooq, www.cftc.gov file downloads, aaii.com (bot-blocked). The S&P DJI index-earnings spreadsheet (sp-500-eps-est.xlsx) is no longer public.
+- **Alpha Vantage free tier (25 calls/day):** top-20 company EARNINGS_ESTIMATES only, used as a concentration cross-check. Key held by the owner; never embed it.
 - The FRED API key is held by the owner. Do **not** embed it in code or docs.
 
 ---
@@ -215,7 +218,7 @@ The correction is over on the 10th consecutive trading day with `n ≤ 1`.
 
 ## 5. Context indicators (reported, not traded)
 
-### 5.1 Top-risk score (0–7)
+### 5.1 Top-risk score (0–8)
 The score is counted only while `SPY_close ≥ 0.95 × max(SPY_close, 252)`. Otherwise it is 0.
 
 | Signal | Definition |
@@ -227,6 +230,7 @@ The score is counted only while `SPY_close ≥ 0.95 × max(SPY_close, 252)`. Oth
 | complacent | Institutional hedging rank ≤ 0.20 (§5.2) |
 | defensive | Rotation flag on |
 | late_cycle | `SAHMREALTIME − SAHMREALTIME(63 days earlier) ≥ 0.15` |
+| revenue_raised | FactSet next-year revenue growth estimate up ≥ 0.25 pt versus the same calendar year 13 weeks earlier (added 14 Dec 2026; not yet in the 2005–2026 top-risk event study) |
 
 **Process at score ≥ 3:** no new money, and consider 130% instead of 2×. This is a judgment prompt, not an automatic rule.
 
@@ -248,7 +252,23 @@ The score is counted only while `SPY_close ≥ 0.95 × max(SPY_close, 252)`. Oth
   - AMBER: an axis is within 0.15 of its flip level, or projected to flip within 4 weeks at its current 4-week speed.
   - GREEN: otherwise.
 
-### 5.4 Decline statistics
+### 5.4 Corporate revenue (FactSet)
+- **Reading:** the latest calendar year in the weekly report (CY 2027 now). REV13 = change in that year's revenue growth estimate over 13 weeks.
+- **Backtest (Sep 2018 – Dec 2026, 380 weekly readings, SPY over the next 26 weeks):**
+
+| REV13 | Weeks | SPY next 26w | P(10% drawdown) |
+|---|---|---|---|
+| Cut > 1 pt | 18 | +16.2% | 0% |
+| Cut 0.25–1 pt | 59 | +11.0% | 15% |
+| Flat (±0.25) | 79 | +8.3% | 20% |
+| Raised 0.25–1 pt | 56 | +5.1% | 32% |
+| Raised > 1 pt | 54 | +3.9% (−0.4% since mid-2021) | 24% (38%) |
+
+- **Rejected:** the draft caps (contracting → ORANGE, next-year growth > 3 pt below current year or a 4-week cut ≥ 0.5 pt → YELLOW). Contracting fired only at the 2020 bottom (+18% next 26 weeks); the revision cut fired after selloffs (+15%); the 3-pt test gave +0.7% but no higher drawdown odds.
+- **Caveats:** about two independent episodes (2020, 2022), overlapping windows, inflation-inflated nominal revenue in 2021–22.
+- **Reading on 2026-12-11:** CY 2027 revenue +10.0% (9.1% on 11 Sep, so +0.9 pt: raised 0.25–1), earnings +16.3%.
+
+### 5.5 Decline statistics
 - Measure from the 252-day peak to its subsequent low: depth, trading days, and speed (% per day).
 - Under 0.16% per day was the pattern of past bear markets; 0.5% per day or faster was the pattern of quick-recovery panics.
 
@@ -302,7 +322,8 @@ The score is counted only while `SPY_close ≥ 0.95 × max(SPY_close, 252)`. Oth
   2. Fetch 320 daily bars for 13 symbols (SPY, RSP and the 11 sector ETFs) through Twelve Data. The plan allows 8 credits a minute, so sleep 62 seconds after every 7 calls.
   3. Run `weekly_watch.py prices <PREV_DATE>`. It takes about 6–7 minutes, mostly Cboe fetches.
   4. New Portfolio = previous × (1 + `since_last_row.strategy_pct`); the same for SPY. Add one row at the top of the Weekly log. Do not edit anything else in the doc.
-  5. Send a discussion message of up to 180 words.
+  5. Read that Friday's FactSet Earnings Insight (WebFetch), log `FS rev CY27 x% (13w chg +y pts: <bucket>), EPS z%` in the Notes, and add `revenue_raised` to the top-risk score if it applies.
+  6. Send a discussion message of up to 200 words.
 - **Known gap:** the live script uses price returns and the latest revised FRED data, so its own "since June 1" figure differs from the replay. Dollar values must always be carried forward from the doc rows.
 
 ---
@@ -340,4 +361,5 @@ The score is counted only while `SPY_close ≥ 0.95 × max(SPY_close, 252)`. Oth
 - [ ] Look-ahead test: scramble all inputs after a cutoff date and confirm targets before that date are unchanged.
 - [ ] Keep the context indicators (§5) separate from the trading rules. They must never change `target`.
 - [ ] Keep the weekly tracker output keys compatible with §7.
+- [ ] Re-run the top-risk event study (2005–2026) with `revenue_raised` once a pre-2018 revenue-estimate source is available; until then it is unvalidated before 2018.
 - [ ] Do not add parameters or tune thresholds on 2026 data. Record any proposed change as an open item with a full-history test.

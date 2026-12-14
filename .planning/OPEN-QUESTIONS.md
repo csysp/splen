@@ -167,6 +167,43 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 - **Q-22 The scheduled Saturday task** lives outside the repo (a Claude scheduled task). Its prompt is not in version control.
 - **Q-23 Spec section 9 open items** (liquidity lag, SPY against RSP switching, black-swan response, review rules, pivot signal, whipsaw filter, no 2× until correction over): **Tested 14 Dec 2026** (`phases/05-tail-and-open-items.md`): 36 variants, none adopted, one candidate (Q-30). Not run for lack of data or scope: a VIX-based leverage cap, a tail hedge, a 2× ETF, FOMC wording, the dot plot and market-implied cuts.
 
+## D. From the `seedv3` branch (14 December 2026)
+
+Only what is new against `spec-v2` was brought in: the spec changes (D16, section 5.4, the eighth top-risk signal, the Saturday task's FactSet step) and the files `revenue.py`, `macro5.py`, `factset/`, `gold/gold_usd.py` and `data/events.json`. They are committed as delivered. Nothing in the trading rules changed, and none of the new files is used by the backtest or the tracker yet.
+
+### Q-32 `macro5.py` applies the revenue caps that D16 rejects
+- **Spec (D16, section 5.4):** do not use revenue to cap the macro gauge; the draft caps (contracting gives ORANGE, weakening gives YELLOW) were tested and rejected.
+- **Code:** `macro5.py` still has those caps in `level_row` (the `rev` argument), plus a revenue condition for DARK GREEN.
+- **Default:** the spec wins. The file is kept as delivered but is not wired in; the `rev` argument must stay unused.
+- **Recommendation:** remove the revenue modifiers from `macro5.py` when it is rebuilt.
+
+### Q-33 Is the five-level gauge part of the spec?
+- **Spec section 5.3** describes a three-level gauge (RED, AMBER, GREEN). `macro5.py` is a five-level one (DARK GREEN to RED) and the spec does not mention it.
+- `macro5.py` also reads `/tmp/USREC.csv` and old `data.py` loaders, so it does not run in this repository as it stands.
+- **Default:** context only, not shown by the tracker. Owner to say whether it replaces the three-level gauge, sits beside it, or was an experiment.
+
+### Q-34 `revenue_raised` is not in the tracker's score yet
+- **Spec section 5.1:** the top-risk score is now 0 to 8, with `revenue_raised` (FactSet next-year revenue estimate up 0.25 points or more over 13 weeks).
+- **Code:** `toprisk.py` and `weekly_watch.py` still count 7 signals. Section 7 has the Saturday task read the FactSet report and add the signal by hand.
+- **In the way of coding it:** this environment cannot reach `advantage.factset.com`; the FactSet scripts in `factset/` have fixed paths from another machine and need `pdftotext`; there is no history before September 2018.
+- **Default:** leave the hand step as section 7 describes. The tracker's own score stays 0 to 7 and its output should say so.
+- **Recommendation:** allow the host, then build a small tested reader that keeps a weekly file of the estimates and feeds the tracker, with the same fail-closed checks as the other inputs.
+
+### Q-35 Two revenue sources that measure different things
+- `revenue.py` sums Alpha Vantage estimates for the 20 largest companies (19 after one exclusion). The spec calls this a concentration cross-check only. Section 5.4 and the top-risk signal use FactSet's whole-index figure.
+- `revenue.py` reads its key from `AV_KEY` or `~/.secrets/av_key`; no key is in the repository.
+- **Default:** FactSet is the signal; the Alpha Vantage figure is reported beside it and never feeds the score.
+
+### Q-36 `gold/gold_usd.py` is not in the spec
+- It prints the 13-week correlation of gold against the dollar index. No decision, data row or context section mentions it.
+- **Default:** kept as delivered, not used. Owner to say what it is for.
+
+### Q-37 Spec section 6 and the "known gap" predate Amendment 1
+- The `seedv3` spec still shows 15.8% and −20.7% and the $94,998 paper value, and says the live script uses "the latest revised FRED data".
+- This branch runs on point-in-time NFCI (Amendment 1): 15.25% and −22.87%, paper replay $100,662, and the tracker no longer reads revised NFCI for recent dates.
+- **Default:** the body of the spec is left as the owner wrote it; Amendment 1 at the top carries the restated numbers.
+- **Recommendation:** fold Amendment 1 into sections 6 and 7 in the owner's next spec revision, together with the Phase 5 verdict (Q-27).
+
 ## Answered by the spec (no longer open)
 
 | Earlier question | Answer taken from the spec |
