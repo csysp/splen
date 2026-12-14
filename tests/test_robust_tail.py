@@ -23,10 +23,12 @@ CUTOFF = "2024-03-15"
 
 
 def add_extra(folder):
-    """data/extra/ for a synthetic folder: the SPY bars and RSP, as robust_tail reads them."""
+    """data/extra/ for a synthetic folder: the SPY bars, RSP and a fund file, as robust_tail reads them.
+    The fund file is SPY itself, so a replay on the fund must give the replay on SPY."""
     extra = rt.extra_folder(folder)
     os.makedirs(extra, exist_ok=True)
     shutil.copy(os.path.join(folder, "SPY.csv"), os.path.join(extra, rt.OHLC_FILE))
+    shutil.copy(os.path.join(folder, "SPY.csv"), os.path.join(extra, rt.FUND_FILE))
     shutil.copy(os.path.join(folder, "RSP.csv"), os.path.join(extra, rt.RSP_FILE))
 
 
@@ -130,6 +132,85 @@ def test_liquidity_lag_delays_the_series_and_changes_the_rules(ctx, folder):
     np.testing.assert_allclose(late.loc[both].values, moved.loc[both].values, rtol=0, atol=1e-12, equal_nan=True)
     out = rt.liquidity_outcome(ctx, rt.liquidity_cue(ctx, 7))
     assert not out.pos.equals(ctx.frame["held"])
+
+
+def test_liquidity_cue_drives_the_gate_leg_too(ctx):
+    """F5: the cue must reach the liquidity leg of the gate, not only the stress flag."""
+    pc = ctx.pieces
+    seen = 0
+    for cue in [all_true(ctx), all_false(ctx), ~rt.as_bool(pc.liquidity_up)]:
+        up = pd.Series(cue, ctx.idx)
+        flags = pc.flags.copy()
+        flags["liquidity"] = ~up
+        want = rt.assemble(ctx.inp, RULES, flags, pc.exit_on, pc.rec, up | pc.pivot, pc.low)
+        flag_only = rt.assemble(ctx.inp, RULES, flags, pc.exit_on, pc.rec, rt.gate_of(pc), pc.low)
+        got = rt.liquidity_outcome(ctx, cue)
+        same_series(got.pos, want["held"])
+        assert got.info["fires"] == int(want["reentry_fired"].loc[ctx.market.index].sum())
+        seen += int(not want["held"].equals(flag_only["held"]))
+    assert seen > 0          # on at least one of the cues the gate leg decides a position
+
+
+def test_lag_placebo_keeps_the_baseline_cue_and_moves_only_the_changed_days(ctx):
+    """F4: the placebo of the liquidity lag changes as many days as the lag does, at other dates."""
+    base = rt.as_bool(ctx.pieces.liquidity_up)
+    cue = rt.liquidity_cue(ctx, 7)
+    changed = cue != base
+    assert changed[ctx.start:].sum() > 0
+    assert (rt.changed_days_placebo(ctx, cue, 0) == cue).all()
+    fake = rt.changed_days_placebo(ctx, cue, 200)
+    assert ((fake != base) == rt.shifted(changed, ctx.start, 200)).all()
+    assert (fake != base)[ctx.start:].sum() == changed[ctx.start:].sum() and not (fake == cue).all()
+    assert (fake[:ctx.start] == cue[:ctx.start]).all()             # days before the measured period are not moved
+    assert (rt.changed_days_placebo(ctx, base, 123) == base).all()  # no lag: every placebo is the baseline
+    item = next(i for i in rt.ITEMS if i.key == "lag1")
+    assert item.placebo is rt.changed_days_placebo
+    offsets = np.array([200, 333])
+    res = rt.evaluate(ctx, item, offsets)
+    for k, offset in enumerate(offsets):
+        want, _ = rt.run_item(ctx, item, cue=rt.changed_days_placebo(ctx, cue, int(offset)))
+        whole, _ = rt.run_item(ctx, item, cue=rt.shifted(cue, ctx.start, int(offset)))
+        for name in rt.ACCOUNTS:
+            assert res["placebo"][name]["Sharpe above cash"][k] == want[name]["Sharpe above cash"]
+            assert res["placebo whole cue"][name]["Sharpe above cash"][k] == whole[name]["Sharpe above cash"]
+
+
+@pytest.mark.parametrize("mode", list(rt.FLAG_MODES))
+def test_flag_filter_of_one_close_is_the_baseline(ctx, mode):
+    cue = rt.flag_holdback_cue(ctx, 1, mode)
+    assert cue.shape == (len(ctx.idx), len(rt.FLAGS)) and not cue.any()
+    held_is_baseline(ctx, rt.flag_freeze_outcome(ctx, cue))
+
+
+def test_flag_filter_holds_each_flag_in_its_own_direction(ctx):
+    raw = ctx.pieces.flags[rt.FLAGS].values.astype(float)
+    for mode, sessions in [("off", 3), ("on", 3), ("both", 2)]:
+        cue = rt.flag_holdback_cue(ctx, sessions, mode)
+        assert cue.any()
+        kept = np.column_stack([rt.freeze(raw[:, j], cue[:, j]) for j in range(raw.shape[1])])
+        for j in range(raw.shape[1]):
+            assert (kept[:, j] == rt.persistence_filter(raw[:, j], sessions, rt.FLAG_MODES[mode])).all()
+        if mode == "off":
+            assert (kept >= raw).all() and (kept > raw).any()      # a flag only stays ON longer
+        if mode == "on":
+            assert (kept <= raw).all() and (kept < raw).any()      # a flag only comes on later
+        pc = ctx.pieces
+        flags = pd.DataFrame(kept.astype(bool), ctx.idx, columns=rt.FLAGS)
+        want = rt.assemble(ctx.inp, RULES, flags, pc.exit_on, pc.rec, rt.gate_of(pc), pc.low)
+        out = rt.flag_freeze_outcome(ctx, cue)
+        same_series(out.pos, want["held"])
+        assert not out.pos.equals(ctx.frame["held"])
+    off = np.array([1, 1, 0, 0, 1, 0, 0, 0, 1], float)             # by hand: off must last 3 closes
+    assert list(rt.persistence_filter(off, 3, rt.FLAG_MODES["off"])) == [1, 1, 1, 1, 1, 1, 1, 0, 1]
+    assert list(rt.persistence_filter(1 - off, 3, rt.FLAG_MODES["on"])) == [0, 0, 0, 0, 0, 0, 0, 1, 0]
+
+
+def test_whipsaw_families_pair_the_target_form_with_the_flag_form():
+    family = {item.family: item for item in rt.ITEMS if item.family and item.param == 5}
+    assert len(family) == 6 and set(rt.TWIN) == set(family)
+    assert rt.TWIN["target:increases"] == "flag:off" and rt.TWIN["flag:on"] == "target:cuts"   # same direction of exposure
+    assert rt.SPEC_PERSIST == (2, 3)
+    assert len([item for item in rt.ITEMS if item.family.startswith("flag")]) == 9
 
 
 def test_seventh_flag_that_is_never_on_is_the_baseline(ctx):
@@ -391,10 +472,149 @@ def test_stated_1987_path():
     t = rt.stated_1987_table()
     closes = [c for _, c in rt.OCT_1987_CLOSES]
     assert closes[-1] / closes[-2] - 1 == pytest.approx(-rt.OCT_1987_FALL, abs=5e-5)   # the two stated figures agree
-    spy = closes[-1] / closes[0] - 1
-    assert t["account loss %"].iloc[0] == pytest.approx(-2 * spy * 100)
-    assert t["account loss %"].iloc[-1] == pytest.approx(-2 * (closes[2] / closes[0] - 1) * 100)
-    assert (t["account loss %"].diff().dropna() < 0).all()        # each earlier assumed exit loses less
+    assert len(t) == 4 and not t["case"].str.contains("assumed").any()                 # no assumed rule response
+    for k in range(4):                                             # 200% from close k, no trade, to 19 October
+        assert t["account loss %"].iloc[k] == pytest.approx(-2 * (closes[-1] / closes[k] - 1) * 100)
+        assert t["S&P 500 %"].iloc[k] == pytest.approx((closes[-1] / closes[k] - 1) * 100)
+    # the worst no-trade start is the close of 13 October (an up day), not the five-session window from 12 October
+    assert t["account loss %"].idxmax() == 1 and "1987-10-13" in t["case"].iloc[1]
+    assert t["account loss %"].iloc[1] == pytest.approx(57.03, abs=0.01)
+    assert t["lowest equity / position %"].iloc[1] == pytest.approx(30.06, abs=0.01)
+    assert (t["worst point %"] >= t["account loss %"] - 1e-12).all()
+    assert not t["25% breached"].any() and t["30% breached"].sum() == 0 and t["50% breached"].all()
+
+
+def test_stated_1987_worst_point_is_inside_the_window():
+    t = rt.stated_1987_table([("a", 100.0), ("b", 80.0), ("c", 90.0), ("d", 99.0)])
+    assert t["account loss %"].iloc[0] == pytest.approx(2.0)
+    assert t["worst point %"].iloc[0] == pytest.approx(40.0)       # the low came after the first session
+    assert t["lowest equity / position %"].iloc[0] == pytest.approx(60 / 160 * 100)
+
+
+# ------------------------------------------------------------------ every window, and the fund (findings F1, F2, F6)
+def test_scan_is_the_replay_of_every_window(ctx):
+    target = rt.price_only_target(ctx.inp.spy)
+    first, last = ctx.idx[600], ctx.idx[640]
+    scan = rt.scan_windows(ctx.market, target, first=first, last=last)
+    assert list(scan["from"]) == [str(d.date()) for d in ctx.idx[600:641]]             # every start, both ends in
+    picks = scan.iloc[[0, 7, 23, 40]]
+    table = rt.replay_table(ctx, pd.DataFrame({"first": pd.to_datetime(picks["from"])}), lates=[0])
+    for column in ["positions held %", "loss after 5, realistic %", "loss after 5, spec %",
+                   "worst point in 5, realistic %", "lowest equity / position %"]:
+        assert list(table[column]) == list(picks[column])
+    k = 607
+    assert scan["to"].iloc[7] == str(ctx.idx[k + 4].date())
+    assert scan["price 5 sessions %"].iloc[7] == pytest.approx(((1 + ctx.market.spy_ret.iloc[k:k + 5]).prod() - 1) * 100)
+    assert (scan["worst point in 5, realistic %"] >= scan["loss after 5, realistic %"] - 1e-12).all()
+    tail = rt.scan_windows(ctx.market, target, first=ctx.idx[-8])
+    assert list(tail["from"]) == [str(d.date()) for d in ctx.idx[-8:-4]]              # the last full window
+    assert len(rt.scan_windows(ctx.market, target, first=ctx.idx[50], last=ctx.idx[40])) == 0
+
+
+def made_up_market(ctx, returns, start=400):
+    """The synthetic market with SPY's return replaced from session `start` on, flat before it."""
+    r = pd.Series(0.0, ctx.idx)
+    r.iloc[start:start + len(returns)] = returns
+    price = 100 * (1 + r).cumprod()
+    return rt.price_market(price, price, ctx.data_dir), price
+
+
+def test_worst_account_loss_is_not_in_the_window_with_the_worst_price_fall(ctx):
+    """F2: two sharp sessions then a rebound lose more at 200% than a steady five-session slide, because the
+    first two sessions are always held at 200%. Picking windows by the price fall misses it."""
+    returns = [-0.08, -0.08, 0.08, 0.08, 0.0] + [0.0] * 20 + [-0.04] * 5
+    market, price = made_up_market(ctx, returns)
+    target = rt.price_only_target(price)
+    by_price = rt.worst_windows(market.spy_ret, 5, 1, first=ctx.idx[300])
+    assert by_price["first"].iloc[0] == ctx.idx[425]              # the slide is the worst five-session price fall
+    picked = rt.replay_table(ctx, by_price, target, market=market, lates=[0])
+    scan = rt.scan_windows(market, target, first=ctx.idx[300], last=ctx.idx[440])
+    worst = rt.worst_row(scan, "loss after 5, realistic %")
+    assert pd.Timestamp(worst["from"]) in ctx.idx[397:401]       # a window that holds both sharp sessions at 200%
+    assert worst["loss after 5, realistic %"] > picked["loss after 5, realistic %"].iloc[0] + 5
+    lines = rt.c10_lines(rt.one_day_table(rt.one_day_falls(market.spy_ret), [("200% at target", 2.0)]), scan, picked)
+    assert f"{worst['loss after 5, realistic %']:.1f}%" in lines["measured"].iloc[1]   # the line reads the scan
+
+
+def scan_rows(pairs):
+    return pd.DataFrame([{"from": f"2020-01-{k + 1:02d}", "to": "-", "positions held %": "200 200 0 0 0",
+                          "loss after 5, realistic %": real, "loss after 5, spec %": spec}
+                         for k, (real, spec) in enumerate(pairs)])
+
+
+def test_c10_five_day_line_reads_the_worst_window_on_both_accounts():
+    one_day = rt.one_day_table([("S&P 500, 1987-10-19 (stated figure, not downloaded)", rt.OCT_1987_FALL),
+                                ("SPY, 2020-03-16", 0.1094)], [("200% at target", 2.0)])
+    def five_day(pairs, fund=None):
+        return rt.c10_lines(one_day, scan_rows(pairs), fund=fund)
+    met = five_day([(10.0, 9.0), (40.0, 39.0), (20.0, 19.0)])
+    assert list(met["line met"]) == ["yes", "yes", "no"]
+    assert "40.0%" in met["measured"].iloc[1] and "2020-01-02" in met["measured"].iloc[1]
+    # best and worst window on opposite sides of 50%: the worst decides (a .min() would say yes)
+    assert five_day([(10.0, 9.0), (60.0, 45.0), (20.0, 19.0)])["line met"].iloc[1] == "no"
+    assert five_day([(10.0, 9.0), (45.0, 60.0), (20.0, 19.0)])["line met"].iloc[1] == "no"     # the spec account too
+    assert five_day([(49.99, 49.99)])["line met"].iloc[1] == "yes"
+    assert five_day([(50.0, 10.0)])["line met"].iloc[1] == "no"                                # under 50%, not at it
+    both = five_day([(10.0, 9.0)], fund={"basis one": scan_rows([(57.3, 52.6), (5.0, 5.0)]),
+                                         "basis two": scan_rows([(49.3, 47.1)]), "none": pd.DataFrame()})
+    assert list(both["line met"]) == ["yes", "yes", "no", "yes", "no"]                         # one row per basis
+    assert "57.3%" in both["measured"].iloc[2] and "basis one" in both["line"].iloc[2]
+    assert both["line"].iloc[4].startswith("fail")
+
+
+def test_worst_of_scan_takes_windows_that_do_not_overlap():
+    scan = scan_rows([(1, 1), (30, 5), (29, 5), (2, 2), (3, 3), (4, 4), (28, 9), (5, 5), (6, 6), (7, 7), (8, 8), (9, 20)])
+    top = rt.worst_of_scan(scan, count=3)
+    assert list(top["loss after 5, realistic %"]) == [30, 28, 9]     # 29 overlaps 30; 8 and 7 overlap 9 and 28
+    assert list(rt.worst_of_scan(scan, "loss after 5, spec %", count=2)["loss after 5, spec %"]) == [20, 9]
+
+
+def test_a_fund_that_is_spy_replays_like_spy(ctx):
+    """price_market builds the replay's market from a price file. With SPY's own file it is the backtest's market."""
+    market, targets = rt.fund_setup(ctx)
+    same_series(market.spy_ret, ctx.market.spy_ret)
+    same_series(market.dividend, ctx.market.dividend)
+    same_series(market.dff, ctx.market.dff)
+    same_series(targets["dividend-adjusted NAV"], rt.price_only_target(ctx.inp.spy))
+    raw = pd.read_csv(os.path.join(ctx.data_dir, "SPY.csv"), parse_dates=[0], index_col=0)["Close"]
+    same_series(targets["NAV as published"], rt.price_only_target(raw))
+    windows = pd.DataFrame({"first": [ctx.idx[700], ctx.idx[1100]]})
+    on_fund = rt.replay_table(ctx, windows, targets["dividend-adjusted NAV"], market=market, lates=[0, 5])
+    on_spy = rt.replay_table(ctx, windows, lates=[0, 5])
+    same_frame(on_fund, on_spy)
+    assert list(on_spy["rules act"]) == ["on schedule", "5 late"] * 2
+    assert (on_spy["worst point in 5, realistic %"] >= on_spy["loss after 5, realistic %"] - 1e-12).all()
+
+
+def test_fund_tables_and_the_scan_before_spy(ctx):
+    assert all(len(t) == 0 for t in rt.fund_scans(ctx, rt.price_rules_first_day(ctx.inp.spy)).values())
+    assert len(rt.fund_replay_table(ctx)) == 0                    # the synthetic fund has no 1987
+    scans = rt.fund_scans(ctx, ctx.idx[300])
+    first = rt.price_rules_first_day(ctx.fund["Adj Close"])
+    k = ctx.idx.get_loc(first)
+    assert list(scans) == [label for label, _ in rt.FUND_BASES] and k < 299
+    for t in scans.values():                                       # from the first day the rules exist to the day before
+        assert list(t["from"]) == [str(d.date()) for d in ctx.idx[k:300]]
+    shown = (str(ctx.idx[500].date()), str(ctx.idx[504].date()))
+    state = rt.fund_state_table(ctx.fund, *shown)
+    assert len(state) == 10 and list(state["basis"].unique()) == [label for label, _ in rt.FUND_BASES]
+    spy = ctx.inp.spy
+    adjusted = state[state["basis"] == "dividend-adjusted NAV"]
+    assert list(adjusted["trend flag"]) == list((spy < spy.rolling(RULES.trend_window).mean()).iloc[500:505])
+    assert list(adjusted["volatility exit"]) == list(ctx.pieces.exit_on.iloc[500:505])
+    assert list(adjusted["target at that close %"]) == list(rt.price_only_target(spy).iloc[500:505] * 100)
+    table = rt.fund_replay_table(ctx, starts=[shown[0], "1987-10-13"], lates=(0, rt.MAX_LATE))
+    assert len(table) == 4 and list(table["rules act"]) == ["on schedule", "no trade (5 late)"] * 2
+    assert table["fund 5 sessions %"].iloc[0] == pytest.approx(((1 + ctx.market.spy_ret.iloc[500:505]).prod() - 1) * 100)
+
+
+def test_one_day_falls_can_add_the_fund_day_before_spy(ctx):
+    early = pd.Series([0.01, -0.2046, 0.02], pd.to_datetime(["1987-10-16", "1987-10-19", "1987-10-20"]))
+    fund_ret = pd.concat([early, ctx.market.spy_ret * 3])          # later fund days must not be read
+    falls = rt.one_day_falls(ctx.market.spy_ret, count=2, fund_ret=fund_ret)
+    assert len(falls) == 4 and "stated" in falls[0][0]
+    assert falls[1] == (f"{rt.FUND} fund NAV, 1987-10-19 (downloaded)", 0.2046)
+    assert len(rt.one_day_falls(ctx.market.spy_ret, count=2, fund_ret=ctx.market.spy_ret)) == 3   # no earlier history
 
 
 def test_worst_windows_do_not_overlap():
@@ -509,8 +729,11 @@ def test_tail_tables_on_synthetic_data(ctx):
     assert list(state["from"]) == [str(d.date()) for d in windows["first"]]
     top, day = rt.highest_drifted_leverage(ctx.market)
     one_day = rt.one_day_table(rt.one_day_falls(ctx.market.spy_ret), [("200% at target", 2.0), ("drifted", top)])
-    lines = rt.c10_lines(one_day, replays.assign(**{"rules act": replays["rules act"].replace("3 late", "5 late")}))
+    scan = rt.scan_windows(ctx.market, rt.price_only_target(ctx.inp.spy), first=windows["first"].min(),
+                           last=windows["first"].min() + pd.Timedelta(days=30))
+    lines = rt.c10_lines(one_day, scan, replays.assign(**{"rules act": replays["rules act"].replace("3 late", "5 late")}))
     assert list(lines["line met"])[:3] == ["yes", "yes", "no"]     # 20.47% from 200% leaves 37% equity / position
+    assert lines["line"].iloc[2].startswith("fail") and len(lines) == 4
 
 
 def test_history_tables(ctx):
@@ -530,6 +753,21 @@ def test_history_tables(ctx):
     assert (losses[losses["account"] == "spec"]["account %"].diff().dropna() >= 0).all()   # worst first
 
 
+def test_worst_losses_from_calm_reads_the_position_of_the_first_session(ctx):
+    """F5: a window counts when its FIRST session was held at 200%, whatever the last one held."""
+    days = ctx.market.index[:12]
+    held = pd.Series([1, 1, 1, 1, 1, 2, 1, 1, 1, 1, 1, 2], days, dtype=float)
+    ret = pd.Series([0.0, -0.3, 0, 0, 0, -0.05, -0.05, -0.05, -0.05, -0.05, 0.0, -0.01], days)
+    frame = pd.DataFrame({"held": held, "spy_ret": ret / 2})
+    market = dataclasses.replace(ctx.market, frame=frame, index=days)
+    frames = {name: pd.DataFrame({"ret": ret, "leverage": held}) for name in rt.ACCOUNTS}
+    losses = rt.worst_losses_from_calm(market, frames, 5, 3)
+    # only the window from session 5 starts at 200%. The windows that END at 200% (from sessions 1 and 7) do not count
+    assert list(losses["from"]) == [str(days[5].date())] * 2
+    assert losses["account %"].iloc[0] == pytest.approx((0.95 ** 5 - 1) * 100)
+    assert list(losses["sessions held at 200%"]) == [1, 1] and list(losses["lowest position held %"]) == [100.0] * 2
+
+
 # ------------------------------------------------------------------ placebo and criteria machinery
 def test_shifted_moves_only_the_measured_days():
     cue = np.arange(20) % 3 == 0
@@ -539,6 +777,13 @@ def test_shifted_moves_only_the_measured_days():
     assert out.sum() == cue.sum()
     assert (rt.shifted(cue, 5, 0) == cue).all()
     assert cue.sum() == 7 and (cue == (np.arange(20) % 3 == 0)).all()         # the input is not changed
+
+
+def test_shifted_moves_the_columns_of_a_cue_together():
+    cue = np.column_stack([np.arange(12) % 4 == 0, np.arange(12) % 5 == 0])
+    out = rt.shifted(cue, 2, 3)
+    assert out.shape == cue.shape and (out[:2] == cue[:2]).all()
+    assert (out[2:, 0] == np.roll(cue[2:, 0], 3)).all() and (out[2:, 1] == np.roll(cue[2:, 1], 3)).all()
 
 
 def test_placebo_offsets_are_fixed_by_the_seed():
@@ -558,7 +803,8 @@ def test_parameter_moves():
     assert by["persist3cuts"].moved() == (2, 4) and by["persist5increases"].moved() == (4, 6)
     assert by["high5"].moved() == pytest.approx((4.0, 6.0)) and by["quiet10"].moved() == (8, 12)
     assert by["funds_add"].moved() == pytest.approx((0.20, 0.30))
-    assert len(rt.ITEMS) == 27 and len(by) == 27
+    assert by["flag2off"].moved() == (None, 3) and by["flag5both"].moved() == (4, 6)
+    assert len(rt.ITEMS) == 36 and len(by) == 36                  # 27 as first tested, plus 9 flag-level whipsaw rows
     assert sorted({item.group for item in rt.ITEMS}) == list(rt.GROUPS)
 
 
@@ -607,6 +853,30 @@ def test_criteria_lines():
     assert rt.candidate_table(rt.criteria_table([cases[0][0]], base))["candidate"].iloc[0] == "candidate"
 
 
+def test_candidate_notes_set_a_whipsaw_candidate_against_the_spec_wording():
+    """F3: a candidate at 5 closes on the final target is shown with the spec's 2 to 3 closes and its flag form."""
+    base = {name: {"return %/yr": 10.0, "vol %": 15.0, "Sharpe above cash": 0.5, "max drawdown %": -20.0}
+            for name in rt.ACCOUNTS}
+    key = {item.key: item for item in rt.ITEMS}
+    low = [0.1] * 95 + [0.9] * 5
+    good = [(0.02, 0.5), (0.03, 0.2)]
+    results = [made_up_result(key["persist5increases"], 0.05, 1.0, good, low),
+               made_up_result(key["persist2increases"], -0.01, -0.2, [None, (0.03, 0.2)], low),
+               made_up_result(key["persist3increases"], 0.02, -0.4, good, low),
+               made_up_result(key["flag5off"], 0.02, 1.4, [(-0.02, 0.9), (0.07, 2.5)], low),
+               made_up_result(key["high5"], 0.05, 1.0, good, low)]
+    criteria = rt.criteria_table(results, base)
+    notes = rt.candidate_notes(results, criteria)
+    assert len(notes) == 4                                         # nothing for the non-whipsaw candidate
+    assert "2 to 3 closes" in notes[0] and "waits 5 closes, outside that range" in notes[0]
+    assert key["persist2increases"].label in notes[1] and "lines met: 2, 3" in notes[1]
+    assert key["persist3increases"].label in notes[2] and "d Sharpe +0.020, d drawdown -0.40, lines met: 2, 3" in notes[2]
+    assert key["flag5off"].label in notes[3] and "the six flags" in notes[3] and "lines met: 1, 3" in notes[3]
+    assert rt.candidate_notes(results[1:4], rt.criteria_table(results[1:4], base)) == []
+    inside = [made_up_result(key["persist3increases"], 0.05, 1.0, good, low)]
+    assert not any("outside that range" in n for n in rt.candidate_notes(inside, rt.criteria_table(inside, base)))
+
+
 def test_run_item_on_its_own_cue_and_on_a_given_cue(ctx):
     item = next(i for i in rt.ITEMS if i.key == "high5")
     s, info = rt.run_item(ctx, item)
@@ -629,7 +899,16 @@ def test_evaluate_and_every_table_and_both_renderings(ctx):
     assert len(criteria) == 2 * len(rt.ITEMS)
     assert len(rt.candidate_table(criteria)) == len(rt.ITEMS)
     runs = sum(len(rt.variant_table(results, base, group)) for group in rt.GROUPS)
-    assert runs == 2 * (3 * len(rt.ITEMS) - 3)                    # three whipsaw items have no lower neighbour
+    assert runs == 2 * (3 * len(rt.ITEMS) - 6)                    # six whipsaw items (N = 2) have no lower neighbour
+    variants, per_account, distinct = rt.run_counts(results)
+    assert (variants, per_account) == (len(rt.ITEMS), runs // 2) and distinct < per_account
+    assert f"That is {per_account} runs on each account" in rt.caveat_section(ctx, 22, results).notes[-2]
+    lagged = [res for res in results if res["item"].placebo is not None]
+    assert [res["item"].group for res in lagged] == ["a", "a"]
+    assert all("placebo whole cue" in res for res in lagged)
+    assert not any("placebo whole cue" in res for res in results if res["item"].placebo is None)
+    spread = rt.placebo_spread_table(results)
+    assert len(spread) == 2 * len(rt.ITEMS) + 4 and spread["case"].str.endswith(rt.WHOLE_CUE).sum() == 4
     met = criteria.copy()
     met["all three lines"] = met["case"] == rt.ITEMS[5].label
     halves = rt.halves_table(ctx, results, met)
@@ -645,6 +924,8 @@ def test_evaluate_and_every_table_and_both_renderings(ctx):
     for part in parts:
         assert part.title in text and f"## {part.title}" in markdown
     assert "stated figure, not downloaded" in markdown
+    assert "could not be run" not in markdown and "assumed:" not in markdown
+    assert "## 4c. Every five-session SPY window" in markdown and "## 5b. October 1987 replayed" in markdown
     assert "not a candidate" in markdown or "| candidate |" in markdown
 
 
@@ -667,3 +948,37 @@ def test_real_extra_files_and_baseline(real_dir):
     assert max(f for _, f in falls[1:]) < rt.OCT_1987_FALL        # no SPY day in the file is as bad as October 1987
     for item in rt.ITEMS:                                         # a variant's cue is not empty on the real data
         assert item.cue(c, item.param)[c.start:].any()
+
+
+def test_october_1987_on_the_real_fund_file(real_dir):
+    """F1: the fund's NAV reaches 1987, tracks the stated S&P 500 figures, and the price rules run on it."""
+    extra = rt.extra_folder(real_dir)
+    for name in [rt.OHLC_FILE, rt.RSP_FILE, rt.FUND_FILE]:
+        if not os.path.exists(os.path.join(extra, name)):
+            pytest.skip(f"data/extra/{name} not present")
+    c = rt.load_context(real_dir)
+    fund = c.fund
+    assert fund.index[0] <= pd.Timestamp("1980-01-02")
+    day = fund["Adj Close"].pct_change()
+    assert -day.loc["1987-10-19"] == pytest.approx(rt.OCT_1987_FALL, abs=2e-4)
+    closes = [x for _, x in rt.OCT_1987_CLOSES]
+    assert fund["Close"].loc["1987-10-19"] / fund["Close"].loc["1987-10-12"] - 1 == pytest.approx(closes[-1] / closes[0] - 1, abs=2e-4)
+    falls = rt.one_day_falls(c.market.spy_ret, fund_ret=day)
+    assert falls[1][0].startswith(f"{rt.FUND} fund NAV, 1987-10-19")
+    state = rt.fund_state_table(fund).set_index(["basis", "close of"])
+    adjusted, published = state.loc["dividend-adjusted NAV"], state.loc["NAV as published"]
+    assert not adjusted["trend flag"].loc["1987-10-15"] and not adjusted["volatility exit"].loc["1987-10-15"]
+    assert adjusted["trend flag"].loc["1987-10-16"] and adjusted["volatility exit"].loc["1987-10-16"]
+    assert published["trend flag"].loc["1987-10-15"] and not published["volatility exit"].loc["1987-10-15"]
+    t = rt.fund_replay_table(c)
+    on_time = t[t["rules act"] == "on schedule"].set_index(["basis", "from"])
+    first = on_time.loc[("dividend-adjusted NAV", "1987-10-13")]
+    assert first["positions held %"] == "200 200 200 200 200" and first["loss after 5, realistic %"] > rt.C10_FIVE_DAY_LOSS
+    assert on_time.loc[("NAV as published", "1987-10-13")]["positions held %"] == "200 200 200 200 100"
+    none = t[t["rules act"] != "on schedule"].set_index(["basis", "from"]).loc[("NAV as published", "1987-10-13")]
+    stated = rt.stated_1987_table()
+    assert none["loss after 5, realistic %"] == pytest.approx(stated["account loss %"].iloc[0], abs=0.5)
+    assert not t["25% breached"].any()                             # no forced sale at 25% in any 1987 replay
+    market, targets = rt.fund_setup(c)
+    scan = rt.scan_windows(market, targets["dividend-adjusted NAV"], first="1987-10-01", last="1987-10-30")
+    assert not rt.five_day_line(scan) and rt.worst_row(scan, "loss after 5, realistic %")["from"] == "1987-10-14"

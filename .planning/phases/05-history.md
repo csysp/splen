@@ -16,7 +16,8 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 - C6 primary row: the whole span before 2005 (1994-02-14 to 2004-12-31), treatment A, spec account, against SPY buy and hold with no tax. Treatment A is the spec's own rule for an unknown input: the liquidity flag is on while core liquidity is unknown. It is `strategy.build()` as it is, with no substitute logic.
 - C7 primary row: RSP, QQQ and EFA, signals unchanged (all from the US inputs), spec account, 2005 to the end of the data. EFA was named as the one non-US index before any number was read. EWC is extra.
-- Every other row (treatments B to D, the realistic account, the own-price version, EWC) is shown for comparison and has its criterion value next to it.
+- Every other row (treatments B to D, the rotation sensitivity of section 6b, the realistic account, the own-price version, EWC) is shown for comparison and has its criterion value next to it.
+- The primary C6 row is kept as pre-registered. Section 6 says what it does not test.
 
 ## 1. How far back each input goes
 
@@ -25,13 +26,15 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 - The 63-day change of core liquidity is first known on 2003-03-25. Before that day the liquidity flag and the liquidity leg of the re-entry gate have no input. This is the one input with no history for most of the span.
 - The finance flag before 25 May 2011 can only use today's revised NFCI. No vintage exists. So no number before 2005 in this file is point-in-time for the finance flag.
 - Before 1998-12-22 the rotation flag and the breadth recovery flag are off, because there are no sector funds. A re-entry then needs two of the three other recovery flags.
-- The `first session with a value` column counts the rule's own window on SPY's sessions, as the backtest does.
+- The rotation flag is live from the day after the funds start, not from 1999-10-07. `strategy.rotation_ratio` fills the days before the funds exist with a ratio of 1.0, so the 200-day mean exists from 1993 and is made partly of padded values until 1999-10-07. In that stretch the flag was on for 5 sessions (1998-12-23, 1999-01-19, 1999-01-20, 1999-01-22, 1999-01-28). The rules were run this way, as coded. Section 6b gives the result with the flag held off until its mean is complete.
+- The breadth recovery flag has no such padding: it counts only funds that have a 10-day mean.
+- The `first session with a value` column counts the rule's own window on SPY's sessions, as the backtest does. For the rotation flag it is the first session with a complete mean, which is later than the first session the backtest's flag can be on.
 
 | input | file starts | used by | first session with a value | before that |
 | --- | --- | --- | --- | --- |
 | SPY | 1993-01-29 | trend flag (200-day mean) | 1993-11-11 | flag off (no mean to compare with) |
 | SPY |  | volatility exit (10-day volatility, 252-day median) | 1994-02-09 | no exit |
-| sector ETFs (9 of 11) | 1998-12-22 | rotation flag (200-day mean of the ratio) | 1999-10-07 | flag off; the spec has no rule for an unknown ratio |
+| sector ETFs (9 of 11) | 1998-12-22 | rotation flag (200-day mean of the ratio) | 1999-10-07 | NOT masked: off until the funds start, then live on a mean padded with 1.0 (section 6b) |
 | sector ETFs (9 of 11) |  | breadth recovery flag | 1999-01-20 | flag off |
 | VIXCLS | 1990-01-02 | vol flag (252-day median), vol_crush | 1994-01-26 | flag off; the median is rolled on SPY's sessions |
 | BAA10Y | 1986-01-02 | credit flag (126-day mean), credit_turn | 1993-07-29 | flag off; the mean is rolled on SPY's sessions |
@@ -135,12 +138,17 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 ## 6. Criterion C6
 
+- **How to carry C6 into the verdict: Pass on the pre-registered row; not informative for the 200% step (exposure could not pass 100% on 84% of the days); 2 of 4 treatments (B, D) meet the fail line on the whole span, and so does the one window where every input exists.** C6 is not evidence for or against the 200% level when no flag is on.
 - Pass line: drawdown shallower than SPY's and return no more than 1 point a year below SPY.
 - Fail line: deeper drawdown than SPY, or more than 3 points a year below.
 - The first row is the primary row named at the top. The others are for comparison.
 - A row can meet neither line: it then lies between pass and fail.
 - Primary row by part, return minus SPY in points a year: before 2000 -3.21; 2000 to 2002 +6.86; from 2003-03-28 (every input exists) +14.20.
 - Under treatment A exposure cannot pass 100% before 2003-03-25, because the liquidity flag is on while its input is unknown. So the primary row tests the cuts, the volatility exit and the re-entry on 1994 to early 2003, but not the 200% step. The 200% step is in the primary row only from 2003-03-25 to 2004-12-31.
+- In numbers, primary row: core liquidity is unknown on 2293 of the 2741 sessions (84%). The rules held more than 100% on 0 of those sessions, and on 298 sessions of the whole span. With the liquidity flag always on, one fast flag is enough to cut to 50%.
+- Treatments that meet the fail line on the whole span: 2 of 4 on the spec account (B, D) and 2 of 4 on the realistic account (B, D). The window where every input exists meets the fail line on the spec account and meets it on the realistic account.
+- The pass is not a point-in-time result. The finance flag before 25 May 2011 uses the NFCI as revised today; the index was first published in 2011, so no value before that existed at the time. The finance flag is on for 856 of the 2741 sessions of the span, and for 175 of the 752 sessions of 2000 to 2002. No run with the finance flag off before 2005 was made.
+- The rotation flag ran on a partly padded mean from 1998-12-22 to the day before 1999-10-07 (section 1). With it held off there, the primary row's return minus SPY is +2.87 points a year instead of +3.01 (section 6b).
 - Treatments B and D switch the 200% step on for the whole span. Worst drawdown, spec account: B -48.90%, D -52.09%, SPY -47.52%. They are not the rules as written: they assume the liquidity flag was never on from 1994 to early 2003.
 - In the window where every input exists (2003-03-28 to 2004-12-31) the rules returned 36.67% a year against 22.48% for SPY, with a worst drawdown of -14.13% against -7.53%. It is a short window in a rising market.
 
@@ -162,6 +170,24 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 | C | realistic | every input exists | no | 12.27 | -13.82 | -7.63 | no | yes |
 | D | realistic | whole span before 2005 | no | 1.55 | -53.12 | -47.77 | no | yes |
 | D | realistic | every input exists | no | 12.27 | -13.82 | -7.63 | no | yes |
+
+## 6b. Sensitivity: rotation flag off until its mean is complete
+
+- `A-rot` is treatment A with the rotation flag forced off before 1999-10-07, the first session on which its 200-day mean holds real sector prices only. `A` is the rule as coded and stays the primary row. Nothing after 2005 changes: the mean is complete from 1999.
+- The target exposure differs on 1 of the 2741 sessions of the whole span.
+- The every-input window starts in 2003. On the spec account it is the same in both rows. On the realistic account it is also opened fresh in 2003, so it is the same there too.
+- This row was added after a review found that the first version of this file called the flag off until October 1999. It is a sensitivity line, not a criterion row.
+
+| treatment | account | window | return minus SPY, points/yr | max drawdown % | SPY drawdown % | meets pass line | meets fail line |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A | spec | whole span before 2005 | 3.01 | -23.82 | -47.52 | yes | no |
+| A | spec | every input exists | 14.20 | -14.13 | -7.53 | no | yes |
+| A-rot | spec | whole span before 2005 | 2.87 | -23.82 | -47.52 | yes | no |
+| A-rot | spec | every input exists | 14.20 | -14.13 | -7.53 | no | yes |
+| A | realistic | whole span before 2005 | 2.50 | -24.84 | -47.77 | yes | no |
+| A | realistic | every input exists | 12.27 | -13.82 | -7.63 | no | yes |
+| A-rot | realistic | whole span before 2005 | 2.37 | -24.84 | -47.77 | yes | no |
+| A-rot | realistic | every input exists | 12.27 | -13.82 | -7.63 | no | yes |
 
 ## 7. Other assets: what was run
 
@@ -274,10 +300,10 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 - A day counts as a dividend when its total return is above its price return by more than 4 bp.
 - Five in a year can be real (a special payment); it is listed but not treated as an error.
 
-| fund | years checked | years with four dividends | other years (count) |
-| --- | --- | --- | --- |
-| SPY | 1994 to 2025 | 27 | 1994 (0), 1995 (3), 2004 (5), 2005 (3), 2012 (3) |
-| IVV | 2001 to 2025 | 23 | 2015 (5), 2018 (5) |
+| fund | years checked | expected a year | years with the expected count | years with none | other years (count) |
+| --- | --- | --- | --- | --- | --- |
+| SPY | 1994 to 2025 | 4 | 27 | 1 | 1994 (0), 1995 (3), 2004 (5), 2005 (3), 2012 (3) |
+| IVV | 2001 to 2025 | 4 | 23 | 0 | 2015 (5), 2018 (5) |
 
 ## 11b-2. SPY dividends in the file, each year before 2005
 
@@ -327,20 +353,75 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 | 2005-12-16 | no | 2005-12-23 | 0.402 | 100.000 | 0.402 | 0.402 |
 | 2012-09-21 | no | 2012-09-25 | 0.535 | 100.000 | 0.535 | 0.535 |
 
+## 11d. Dividends in the files of the other funds
+
+- The same count as in 11b, on the files of the traded funds. RSP and QQQ pay four times a year, EFA and EWC twice. The first and last year of each file are left out.
+- This reads the files only. No second source for any fund's dividend record is on an allowed host.
+- QQQ: the file shows no dividend at all from 2000 to 2011, and too few in the year after. QQQ paid dividends in 2005 to 2011 (general knowledge, not a source on an allowed host). So QQQ's total return in this file is a price return for 7 of the 22 years measured in sections 8 to 10.
+- Size, as an upper estimate: the file's first three full years with dividends show 1.22% a year. At that yield the gap would be about 0.39 points a year over 2005 to the end of the data. The fund's yield was lower in 2005 to 2011 than in those later years (reviewer's estimate: about 0.2 points a year). Neither figure comes from a second source.
+- Effect on C7: the gap lowers the rules and buy and hold of QQQ alike. The rules hold a little over 100% on average, so they lose slightly more. The drawdown cut and the Sharpe comparison of QQQ are far from their lines (section 10), so the count does not change. Nothing was corrected.
+- RSP: the years listed are short of four. 2012 has the same September gap as SPY.
+- EFA: one payment a year to 2007 and two from 2008. Whether the fund paid once a year then was not checked. EWC: two a year throughout.
+
+| fund | years checked | expected a year | years with the expected count | years with none | other years (count) |
+| --- | --- | --- | --- | --- | --- |
+| RSP | 2004 to 2025 | 4 | 21 | 0 | 2012 (3) |
+| QQQ | 2000 to 2025 | 4 | 11 | 12 | 2000 (0), 2001 (0), 2002 (0), 2003 (0), 2004 (0), 2005 (0), 2006 (0), 2007 (0), 2008 (0), 2009 (0), 2010 (0), 2011 (0), 2012 (1), 2014 (5), 2023 (5) |
+| EFA | 2002 to 2025 | 2 | 17 | 0 | 2002 (1), 2003 (1), 2004 (1), 2005 (1), 2006 (1), 2007 (1), 2021 (3) |
+| EWC | 2009 to 2025 | 2 | 17 | 0 | none |
+
+## 11e. QQQ against FRED's NASDAQ100 index
+
+- FRED's NASDAQ100 is a price index with no dividends. QQQ's total return minus the index should be about the year's dividend yield less the fund's fee of 0.2%.
+- In the years the file shows no dividend, total return and price return are the same number, so the last column equals the price column. This confirms the gap is in the dividends, not in the prices.
+- It does not give the size of the missing dividends.
+- 2003 and 2004 are off by about 1.4 points in opposite directions. That points to one odd price at the end of 2003 in one of the two files. It is before the measured period and was not examined.
+
+| year | NASDAQ100 index (FRED), price % | QQQ price return % | QQQ price minus index | QQQ total return % | QQQ total minus index |
+| --- | --- | --- | --- | --- | --- |
+| 2000 | -36.84 | -36.11 | 0.73 | -36.11 | 0.73 |
+| 2001 | -32.65 | -33.34 | -0.69 | -33.34 | -0.69 |
+| 2002 | -37.59 | -37.37 | 0.22 | -37.37 | 0.22 |
+| 2003 | 48.23 | 49.61 | 1.38 | 49.61 | 1.38 |
+| 2004 | 11.05 | 9.49 | -1.56 | 9.49 | -1.56 |
+| 2005 | 1.54 | 1.23 | -0.31 | 1.23 | -0.31 |
+| 2006 | 6.79 | 6.81 | 0.02 | 6.81 | 0.02 |
+| 2007 | 18.67 | 18.67 | 0.00 | 18.67 | 0.00 |
+| 2008 | -41.89 | -41.94 | -0.05 | -41.94 | -0.05 |
+| 2009 | 53.54 | 53.83 | 0.30 | 53.83 | 0.30 |
+| 2010 | 19.22 | 19.04 | -0.18 | 19.04 | -0.18 |
+| 2011 | 2.70 | 2.52 | -0.19 | 2.52 | -0.19 |
+| 2012 | 16.82 | 16.66 | -0.16 | 16.93 | 0.11 |
+| 2013 | 34.99 | 35.05 | 0.06 | 36.63 | 1.64 |
+| 2014 | 17.94 | 17.38 | -0.55 | 19.18 | 1.24 |
+| 2015 | 8.43 | 8.34 | -0.09 | 9.43 | 1.01 |
+| 2016 | 5.89 | 5.92 | 0.03 | 7.09 | 1.21 |
+| 2017 | 31.52 | 31.47 | -0.05 | 32.66 | 1.15 |
+| 2018 | -1.04 | -0.96 | 0.08 | -0.13 | 0.91 |
+| 2019 | 37.96 | 37.83 | -0.14 | 38.96 | 0.99 |
+| 2020 | 47.58 | 47.57 | -0.01 | 48.62 | 1.04 |
+| 2021 | 26.63 | 26.81 | 0.18 | 27.42 | 0.79 |
+| 2022 | -32.97 | -33.07 | -0.10 | -32.58 | 0.39 |
+| 2023 | 53.81 | 53.79 | -0.01 | 54.85 | 1.05 |
+| 2024 | 24.88 | 24.84 | -0.04 | 25.58 | 0.70 |
+| 2025 | 20.17 | 20.16 | -0.00 | 20.77 | 0.60 |
+
 ## What could not be done, and other caveats
 
 - Core liquidity has no history before 18 December 2002 (WSHOSHO, WTREGEN and WALCL all start there on FRED). No proxy was built, because a proxy would be a new rule input. Treatments A to D bracket it instead.
-- The rotation flag and the breadth recovery flag have no input before the sector funds start (22 December 1998; first rotation value 7 October 1999). They are off there. No treatment with them on was run.
-- The finance flag before 2005 is from revised NFCI. The Chicago Fed built the index in 2011, so every value before that was estimated after the fact with weights nobody had at the time.
+- The rotation flag and the breadth recovery flag have no input before the sector funds start (1998-12-22). They are off there. No treatment with them on before that day was run.
+- From 1998-12-22 to the day before 1999-10-07 the rotation flag ran on a 200-day mean made partly of padded 1.0 values. It was on for 5 sessions. Section 6b shows the result with the flag held off there. `strategy.py` was not changed; 2005 on is not affected.
+- The finance flag before 2005 is from revised NFCI. The Chicago Fed built the index in 2011, so every value before that was estimated after the fact with weights nobody had at the time. The C6 pass rests partly on this flag (section 6).
+- FRED's VIXCLS before 22 September 2003 is the VIX of the 2003 method, calculated back to 1990. It is not the index that was published at the time (that one is now called VXO). The vol flag and the vol_crush recovery flag before that date therefore use a number nobody saw then. No run with VXO was made.
 - SAHMREALTIME before 2005 is FRED's series as it stands. Whether its early values are true real-time values was not checked.
 - SPY's first year, 1993, is warm-up for the 200-day and 252-day windows. The span starts on 1994-02-14.
 - The thresholds and windows were chosen on 2005 to 2026. The years before 2005 were not used to choose them, as far as the spec records. Section 6 of the spec says each component was designed after seeing which periods failed; that applies to 2005 on.
 - Other assets share the US signals, and RSP and QQQ are US stocks that fall with SPY. They are not independent tests. EFA is the least dependent of the three, and it is still measured over the same 2005 to 2026 years on which the rules were built.
 - EWC could not be measured from 2005: Twelve Data starts it in 2008. Its rows are shorter and are not part of C7.
-- Dividend records of RSP, QQQ, EFA and EWC were not checked against a second source. A missing dividend would lower the rules and buy and hold of that fund alike.
+- Dividend records of RSP, QQQ, EFA and EWC were counted from their files (section 11d) but not checked against a second source. The QQQ file has no dividend before 2012 and RSP is one short in 2012. A missing dividend lowers the rules and buy and hold of that fund alike.
 - A 200% position in QQQ, EFA or EWC is financed at the US rate of the spec. A real account may face other margin requirements for these funds.
-- Two versions, two accounts and four treatments were run. One good cell is not evidence. Only the primary rows named at the top are the criterion values.
+- Two versions, two accounts, four treatments and one rotation sensitivity were run. One good cell is not evidence. Only the primary rows named at the top are the criterion values.
 
 ## Run
 
-- Built in 4 seconds. Data to 2026-12-11.
+- Built in 6 seconds. Data to 2026-12-11.

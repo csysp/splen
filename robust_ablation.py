@@ -18,6 +18,7 @@ Parts of this file:
   criterion_c9             the 200% step, realistic account
   Real, Family, draw_target the placebo machinery; FAMILIES lists every placebo family
   run_placebos             the draws (fixed seed), placebo_tables and criterion_c4 / criterion_c5 read them
+  run_exact, exact_table   every possible offset of the one-offset shift families, no random draw
 
 Two accounts are measured everywhere:
   spec account       spec section 4.8 (2 bp, margin at fed funds + 1.5%, reset to the target every day, no tax)
@@ -202,6 +203,17 @@ def liquidity_measures(inp, data_dir=strategy.DATA_DIR):
     return out
 
 
+def measure_coverage(measures, idx):
+    """One sentence on missing values of the gate series on the measured days. It counts them."""
+    missing = measures.loc[idx, MEASURES].isna().sum()
+    if int(missing.sum()) == 0:
+        return (f"All {len(MEASURES)} series have a value on every one of the {len(idx)} measured days "
+                f"(0 missing; first day {idx[0].date()}).")
+    parts = ", ".join(f"{name} {int(count)}" for name, count in missing.items() if count)
+    return (f"Missing values on the {len(idx)} measured days: {parts}. On such a day the liquidity leg of "
+            "that gate is closed.")
+
+
 # ------------------------------------------------------------------ statistics
 def quick_stats(r, rf):
     """Return per year, Sharpe above cash and worst drawdown (all as report.st gives them) on numpy arrays."""
@@ -372,12 +384,13 @@ def calm_table(market):
     return pd.DataFrame(rows)
 
 
-def criterion_c9(cells):
-    """C9 from the calm_table rows of the realistic account with the volatility exit on.
+def criterion_c9(cells, account="realistic"):
+    """C9 from the calm_table rows of the realistic account with the volatility exit on. (The criterion is
+    defined on the realistic account; another account can be asked for as a comparison only.)
 
     Pass: Sharpe above cash at 200% within 0.03 of the best of the three AND drawdown at 200% no more than
     5 points deeper than at 100%. Fail: Sharpe lower by more than 0.05 OR drawdown deeper by more than 10."""
-    c = cells[(cells["account"] == "realistic") & (cells["volatility exit"] == "yes")].set_index("calm exposure %")
+    c = cells[(cells["account"] == account) & (cells["volatility exit"] == "yes")].set_index("calm exposure %")
     sharpe = c["Sharpe above cash"]
     gap = sharpe.max() - sharpe[200]
     deeper = c["max drawdown %"][100] - c["max drawdown %"][200]
@@ -525,12 +538,19 @@ def target_with_fires(real, fire_days):
     return strategy.reentry_override(frame["base"], n, count, always, real.low, RULES)
 
 
-def reentry_setup(real):
-    """What the random re-entry draws need: eligible days (measured days with base below 100%), the number
-    of real fires on measured days, the next-low table and the first free measured day."""
+def reentry_setup(real, any_day=False):
+    """What the random re-entry draws need: eligible days, the number of real fires on measured days, the
+    next-low table and the first free measured day.
+
+    any_day=True: every measured day is eligible. This is the wording of C5 in 05-CRITERIA.md ("random
+    re-entry dates at the same frequency").
+    any_day=False: only measured days with base exposure below 100% ("cut days"). A narrower placebo that
+    the criteria file does not ask for; it is easier for the real re-entry to beat on drawdown."""
     frame = real.market.frame
     base = frame["base"].values
-    eligible = np.arange(real.start, len(base))[base[real.start:] < 1.0]
+    eligible = np.arange(real.start, len(base))
+    if not any_day:
+        eligible = eligible[base[real.start:] < 1.0]
     count = int(frame["reentry_fired"].values[real.start:].sum())
     return {"eligible": eligible, "count": count, "next_low": next_low_after(real.low.values),
             "free": carried_free(real, frame)}
@@ -546,6 +566,8 @@ class Family:
     keep: tuple = ()          # series left at their real dates: stress flag names and "vol_exit"
     ladder_only: bool = False # flag ladder only: no volatility exit, no re-entry (supplementary)
     in_c4: bool = True
+    any_day: bool = False     # random re-entry only: fires on any measured day, not only on cut days
+    in_c5: bool = False
 
 
 SPY_BASED = ("trend", "vol_exit")
@@ -562,11 +584,19 @@ FAMILIES = [
     Family("c1", "c. final exposure path shifted (flags, exit and re-entry all move)", "path"),
     Family("c2", "c. flag-ladder path shifted; real exit and re-entry rules on top", "shift", together=True,
            keep=("vol_exit",)),
-    Family("d", "d. re-entry on random cut days, same number of fires", "reentry", in_c4=False),
+    Family("d2", "d. re-entry on random days, any measured day (C5 as worded), same number of fires", "reentry",
+           in_c4=False, any_day=True, in_c5=True),
+    Family("d", "d. re-entry on random cut days only (narrower than C5 as worded), same number of fires",
+           "reentry", in_c4=False, in_c5=True),
     Family("s1", "extra: flag ladder only, each flag its own offset", "shift", ladder_only=True, in_c4=False),
     Family("s2", "extra: flag ladder only, each flag its own block order", "blocks", ladder_only=True, in_c4=False),
 ]
 FAMILY = {f.key: f for f in FAMILIES}
+# The random stream of a family is its position in this list. New families are added at the END, so the
+# draws of the older families do not change.
+SEED_STREAMS = ["a1", "a2", "a3", "a4", "b1", "b2", "b3", "b4", "c1", "c2", "d", "s1", "s2", "d2"]
+# Families with one offset for everything: every possible offset can be listed, no random draw needed.
+ENUMERABLE = [f.key for f in FAMILIES if f.in_c4 and (f.how == "path" or (f.how == "shift" and f.together))]
 
 
 def moved_series(family):
@@ -580,19 +610,38 @@ def new_order(rng, family, size):
     return block_order(rng, size)
 
 
-def placebo_flags(rng, family, real):
-    """One draw of a shift or block-shuffle family: (flag array, exit array)."""
+def moved_flags(real, orders):
+    """(flag array, exit array) with each series named in `orders` put in its order; the rest stay real."""
     flags = real.flags.copy()
     exit_on = real.exit_on.copy()
-    shared = new_order(rng, family, real.size) if family.together else None
-    for name in moved_series(family):
-        order = shared if family.together else new_order(rng, family, real.size)
+    for name, order in orders.items():
         if name == "vol_exit":
             exit_on = reorder(real.exit_on, real.start, order)
         else:
             col = FLAGS.index(name)
             flags[:, col] = reorder(real.flags[:, col], real.start, order)
     return flags, exit_on
+
+
+def placebo_flags(rng, family, real):
+    """One draw of a shift or block-shuffle family: (flag array, exit array)."""
+    shared = new_order(rng, family, real.size) if family.together else None
+    orders = {}
+    for name in moved_series(family):
+        orders[name] = shared if family.together else new_order(rng, family, real.size)
+    return moved_flags(real, orders)
+
+
+def one_offset_target(family, real, offset):
+    """The placebo target of a one-offset family (ENUMERABLE) for a given offset. draw_target gives exactly
+    this when its random offset is `offset`."""
+    if family.key not in ENUMERABLE:
+        raise ValueError(f"family {family.key!r} does not have one offset for everything")
+    order = shift_order(real.size, offset)
+    if family.how == "path":
+        return pd.Series(reorder(real.target, real.start, order), real.index)
+    flags, exit_on = moved_flags(real, {name: order for name in moved_series(family)})
+    return target_from(real, flags, exit_on)
 
 
 def reference_target(family, real):
@@ -609,7 +658,7 @@ def draw_target(rng, family, real, setup=None):
         return pd.Series(reorder(real.target, real.start, order), real.index)
     if family.how == "reentry":
         if setup is None:
-            setup = reentry_setup(real)
+            setup = reentry_setup(real, family.any_day)
         days = random_fire_days(rng, setup["eligible"], setup["count"], setup["next_low"],
                                 len(real.index), setup["free"])
         return target_with_fires(real, days)["target"]
@@ -621,7 +670,7 @@ def draw_target(rng, family, real, setup=None):
 
 def family_seed(family, seed=SEED):
     """One random stream per family, so the result does not depend on the order or on --jobs."""
-    return np.random.default_rng([seed, [f.key for f in FAMILIES].index(family.key)])
+    return np.random.default_rng([seed, SEED_STREAMS.index(family.key)])
 
 
 def target_stats(market, target):
@@ -636,7 +685,7 @@ def run_family(args):
     family = FAMILY[key]
     real = real_pieces(market)
     rng = family_seed(family, seed)
-    setup = reentry_setup(real) if family.how == "reentry" else None
+    setup = reentry_setup(real, family.any_day) if family.how == "reentry" else None
     rows = []
     for k in range(draws):
         stats = target_stats(market, draw_target(rng, family, real, setup))
@@ -655,6 +704,70 @@ def run_placebos(market, draws=DRAWS, seed=SEED, jobs=1, families=None):
     else:
         parts = [run_family(t) for t in tasks]
     return pd.DataFrame([row for part in parts for row in part])
+
+
+def exact_chunk(args):
+    """Rows of family, account, offset and the three metrics for the given offsets of a one-offset family."""
+    market, key, offsets = args
+    family = FAMILY[key]
+    real = real_pieces(market)
+    rows = []
+    for offset in offsets:
+        stats = target_stats(market, one_offset_target(family, real, int(offset)))
+        for account, s in stats.items():
+            rows.append({"family": key, "account": account, "offset": int(offset), **s})
+    return rows
+
+
+def all_offsets(size, every=1):
+    """Offsets 1 to size - 1. every > 1 keeps each `every`-th one (a quick look, not the full list)."""
+    return np.arange(1, size, every)
+
+
+def run_exact(market, jobs=1, families=None, offsets=None):
+    """Every offset from 1 to N - 1 (or the given offsets) of each one-offset family. No random numbers."""
+    keys = ENUMERABLE if families is None else list(families)
+    size = len(market.index)
+    if offsets is None:
+        offsets = all_offsets(size)
+    chunks = np.array_split(np.asarray(offsets, int), max(1, jobs))
+    tasks = [(market, key, chunk) for key in keys for chunk in chunks if len(chunk)]
+    if jobs > 1:
+        with get_context("fork").Pool(jobs) as pool:
+            parts = pool.map(exact_chunk, tasks, chunksize=1)
+    else:
+        parts = [exact_chunk(t) for t in tasks]
+    return pd.DataFrame([row for part in parts for row in part])
+
+
+def exact_table(market, exact, metric="Sharpe above cash"):
+    """Per one-offset family and account: percent of offsets the real rules beat on Sharpe above cash,
+    (1) over the offsets the random draws use (MIN_SHIFT to N - MIN_SHIFT) and (2) over every offset
+    1 to N - 1. Then the small shifts the draws leave out: how many of them match or beat the real rules.
+    An offset of k moves the series k sessions LATER. An offset of N - k moves it k sessions EARLIER,
+    which gives the placebo k sessions of foresight."""
+    size = len(market.index)
+    real = target_stats(market, pd.Series(real_pieces(market).target, market.frame.index))
+    rows = []
+    for key in exact["family"].unique():
+        for account in ACCOUNTS:
+            d = exact[(exact["family"] == key) & (exact["account"] == account)]
+            value = real[account][metric]
+            inside = d[(d["offset"] >= MIN_SHIFT) & (d["offset"] <= size - MIN_SHIFT)]
+            later = d[d["offset"] < MIN_SHIFT]
+            earlier = d[d["offset"] > size - MIN_SHIFT]
+            rows.append({"case": FAMILY[key].label, "account": account,
+                         f"offsets {MIN_SHIFT} to N-{MIN_SHIFT}": len(inside),
+                         "real beats % (those offsets)": share_beaten(value, inside[metric].values),
+                         "all offsets 1 to N-1": len(d),
+                         "real beats % (all offsets)": share_beaten(value, d[metric].values),
+                         f"1 to {MIN_SHIFT - 1} later: placebo matches or beats real":
+                             f"{int((later[metric].values >= value).sum())} of {len(later)}",
+                         f"1 to {MIN_SHIFT - 1} earlier: placebo matches or beats real":
+                             f"{int((earlier[metric].values >= value).sum())} of {len(earlier)}"})
+    out = pd.DataFrame(rows)
+    out["where all offsets stand"] = [against_lines(v, C4_PASS, C4_FAIL) for v in out["real beats % (all offsets)"]]
+    return out
 
 
 def share_beaten(real_value, placebo_values):
@@ -712,12 +825,18 @@ def criterion_c4(summary, draws_table, market):
     return out
 
 
+C5_DAYS = {True: "any measured day (C5 as worded)", False: "cut days only (narrower)"}
+
+
 def criterion_c5(summary):
     """C5: percent of random re-entry placebos the real re-entry beats. The criteria file names no metric,
-    so all three are given."""
-    s = summary[summary["family"] == "d"]
+    so all three are given. The any-day rows are the wording of the criterion ("random re-entry dates at
+    the same frequency"); the cut-day rows are a narrower placebo, given beside them."""
+    s = summary[summary["family"].map(lambda k: FAMILY[k].in_c5)]
     out = s[["account", "metric", "draws", "real", "median", "real beats %"]].rename(
-        columns={"median": "placebo median"}).reset_index(drop=True)
+        columns={"median": "placebo median"})
+    out.insert(0, "random fire days", [C5_DAYS[FAMILY[k].any_day] for k in s["family"]])
+    out = out.reset_index(drop=True)
     out["pass line"] = f">= {C5_PASS:.0f}"
     out["fail line"] = f"< {C5_FAIL:.0f}"
     out["where it stands"] = [against_lines(v, C5_PASS, C5_FAIL) for v in out["real beats %"]]
@@ -725,17 +844,72 @@ def criterion_c5(summary):
 
 
 # ------------------------------------------------------------------ output
+def side_of(lo, hi, line):
+    if hi < line:
+        return "below"
+    if lo > line:
+        return "above"
+    return "on both sides of"
+
+
+def placebo_scale_notes(summary, spy_sharpe):
+    """Where the median placebo Sharpe of the C4 families stands against SPY buy and hold, per account.
+    spy_sharpe: {account: SPY's Sharpe above cash to compare with}. Families that move the trend flag and
+    families that keep it real are given apart, because they stand on different sides."""
+    s = summary[(summary["metric"] == "Sharpe above cash") & summary["family"].map(lambda k: FAMILY[k].in_c4)]
+    kept = s["family"].map(lambda k: "trend" in FAMILY[k].keep)
+    notes = []
+    for account in ACCOUNTS:
+        line = spy_sharpe[account]
+        parts = []
+        for mask, what in [(~kept, "Placebos with the trend flag moved"),
+                           (kept, "Placebos that keep the real trend flag and volatility exit")]:
+            m = s[mask & (s["account"] == account)]["median"]
+            if len(m):
+                parts.append(f"{what} have a median Sharpe above cash of {m.min():.2f} to {m.max():.2f}, "
+                             f"{side_of(m.min(), m.max(), line)} SPY's {line:.2f}.")
+        notes.append(f"Typical placebo against SPY, {ACCOUNT_LABELS[account]}: " + " ".join(parts))
+    return notes
+
+
+def c5_notes(c5):
+    """One sentence per metric: where each account stands with any-day fires and with cut-day fires."""
+    notes = []
+    for metric in METRICS:
+        parts = []
+        for any_day in [True, False]:
+            rows = c5[(c5["metric"] == metric) & (c5["random fire days"] == C5_DAYS[any_day])].set_index("account")
+            if len(rows) == 0:
+                continue
+            cells = ", ".join(f"{account} {rows.loc[account, 'real beats %']:.1f}% "
+                              f"({rows.loc[account, 'where it stands']})" for account in ACCOUNTS)
+            parts.append(f"{'any measured day' if any_day else 'cut days only'}: {cells}")
+        name = {"return %/yr": "Return per year", "max drawdown %": "Worst drawdown"}.get(metric, metric)
+        notes.append(f"{name}, share of placebos the real re-entry beats. " + "; ".join(parts) + ".")
+    return notes
+
+
+def lowest_c4_note(c4):
+    """The lowest single-family share of the C4 table and how far it is from the pass line."""
+    low = c4[~c4["case"].str.contains("pooled")].sort_values("real beats %", kind="stable").iloc[0]
+    margin = low["real beats %"] - C4_PASS
+    return (f"Lowest single family: '{low['case']}' on the {low['account']} account, {low['real beats %']:.1f}% "
+            f"of {low['draws']} draws. That is {abs(margin):.1f} points {'above' if margin >= 0 else 'below'} "
+            f"the {C4_PASS:.0f}% pass line.")
+
+
 def metric_table(summary, metric):
     cols = ["case", "account", "draws", "real", "placebo mean", "p5", "p25", "median", "p75", "p95", "min", "max",
             "real beats %"]
     return summary[summary["metric"] == metric][cols].reset_index(drop=True)
 
 
-def sections(market, measures, draws_table, seed=SEED):
+def sections(market, measures, draws_table, seed=SEED, exact=None):
     idx = market.index
     period = f"{idx[0].date()} to {idx[-1].date()}"
     real = real_pieces(market)
     setup = reentry_setup(real)
+    setup_any = reentry_setup(real, any_day=True)
     draws = int(draws_table.groupby(["family", "account"]).size().min())
     out = []
     S = honest.Section
@@ -782,7 +956,7 @@ def sections(market, measures, draws_table, seed=SEED):
     out.append(S("1c. The same ablation cases in two halves (spec account)", [" ".join(halves)],
                  ablation_period_table(market, measures)))
 
-    first = measures.loc[idx].dropna().index[0].date()
+    coverage = measure_coverage(measures, idx)
     out.append(S("2. Re-entry gate: which liquidity series", [
         "Only the liquidity leg of the re-entry gate changes. The liquidity stress flag keeps core liquidity.",
         "Each series is tested with the yield-pivot leg (the current gate) and without it.",
@@ -799,7 +973,7 @@ def sections(market, measures, draws_table, seed=SEED):
         "The G3 series are today's revised FRED histories, not point-in-time. A G3 total in USD also moves "
         "when the dollar moves, with no change in any balance sheet. The exchange-rate files end on "
         "2026-12-04 and are carried forward after that.",
-        f"All four series have values on every measured day (first: {first}).",
+        coverage,
         "The year columns are calendar-year returns of the spec account."],
         gate_table(market, measures)))
 
@@ -809,6 +983,7 @@ def sections(market, measures, draws_table, seed=SEED):
         cells))
 
     c9 = criterion_c9(cells)
+    c9_spec = criterion_c9(cells, account="spec")
     out.append(S("3b. Criterion C9 (the 200% step, realistic account, volatility exit on)", [
         f"Sharpe above cash: 100% {c9['Sharpe 100%']:.4f}, 130% {c9['Sharpe 130%']:.4f}, 200% "
         f"{c9['Sharpe 200%']:.4f}. Best of the three: {c9['best']}%.",
@@ -821,6 +996,13 @@ def sections(market, measures, draws_table, seed=SEED):
         f"{C9_DRAWDOWN_FAIL:.0f} points.",
         f"Both pass lines met: {'yes' if c9['pass'] else 'no'}. Either fail line crossed: "
         f"{'yes' if c9['fail'] else 'no'}.",
+        f"Margin to the Sharpe pass line: {C9_SHARPE_PASS - c9['Sharpe gap']:+.4f} (positive is inside the "
+        f"line). Margin to the drawdown pass line: {C9_DRAWDOWN_PASS - c9['drawdown deeper by']:+.2f} points."
+        + (" The Sharpe margin is thin: under a third of the 0.03 line, so the result on Sharpe rests on "
+           "the third decimal." if 0 <= C9_SHARPE_PASS - c9['Sharpe gap'] < C9_SHARPE_PASS / 3 else ""),
+        f"For comparison only (C9 is defined on the realistic account): on the spec account the Sharpe at "
+        f"200% is {c9_spec['Sharpe gap']:.4f} below the best of the three and the drawdown is "
+        f"{c9_spec['drawdown deeper by']:.2f} points deeper than at 100%.",
         f"Period: {period}."]))
 
     summary = placebo_summary(market, draws_table)
@@ -848,10 +1030,17 @@ def sections(market, measures, draws_table, seed=SEED):
         "can be kept real in that version. The second row c shifts the six flags together, then applies the "
         "real volatility exit and the real re-entry rule. The trend flag cannot be kept apart there.",
         f"d. Re-entry: the {setup['count']} real fires on measured days are replaced by {setup['count']} "
-        f"fires on random days among the {eligible} measured days with base exposure below 100%. Same 40-day "
-        "length, same 20-day-low cancel, same flags and exit. A day is used only if the override really "
-        "fires there (not inside another override), so every draw has the same number of fires as the real "
-        f"rules. {on_cut} of the {setup['count']} real fires were on such days.",
+        "fires on random days. Same 40-day length, same 20-day-low cancel, same flags and exit. A day is "
+        "used only if the override really fires there (not inside another override), so every draw has the "
+        "same number of fires as the real rules.",
+        f"d, any measured day: the random days come from all {len(setup_any['eligible'])} measured days. This "
+        "is C5 as 05-CRITERIA.md words it ('random re-entry dates at the same frequency'). On a day with "
+        "base exposure at 100% or more a fire changes nothing that day; it only holds the floor if a cut "
+        f"comes within its 40 days. {eligible} of the {len(setup_any['eligible'])} measured days "
+        f"({eligible / len(setup_any['eligible']) * 100:.0f}%) are cut days, so most of these fires do little.",
+        f"d, cut days only: the random days come only from the {eligible} measured days with base exposure "
+        "below 100%. The criteria file does not say this. It is a narrower placebo, in which every fire "
+        f"adds exposure. {on_cut} of the {setup['count']} real fires were on such days.",
         "Extra rows (not part of C4): the flag ladder alone, with no volatility exit and no re-entry, against "
         "the same ladder with shifted or shuffled flags. The 'real' column there is the real ladder alone.",
         "'Real beats %' is the share of draws with a strictly lower value than the real rules. For the "
@@ -859,28 +1048,70 @@ def sections(market, measures, draws_table, seed=SEED):
         f"For scale: SPY buy and hold has a Sharpe above cash of {spy['Sharpe_excess']:.2f}, a return of "
         f"{spy['CAGR_%']:.2f}% a year and a worst drawdown of {spy['MaxDD_%']:.2f}% ({spy_taxed['Sharpe_excess']:.2f}, "
         f"{spy_taxed['CAGR_%']:.2f}% and {spy_taxed['MaxDD_%']:.2f}% after 15% dividend withholding). A placebo "
-        "pays the same margin interest and trading costs as the rules but its timing is random, so the "
-        "typical placebo is below SPY. Beating placebos shows that the timing of the flags matters. It does "
-        "not show that the rules beat SPY.",
+        "pays the same margin interest and trading costs as the rules but its timing is random.",
+        *placebo_scale_notes(summary, {"spec": spy["Sharpe_excess"], "realistic": spy_taxed["Sharpe_excess"]}),
+        "Beating placebos shows that the timing of the flags matters. It does not show that the rules beat "
+        "SPY.",
         f"Period: {period}. {draws} draws per family. Seed {seed}."]))
 
     out.append(S("4a. Placebo: Sharpe above cash", [], metric_table(summary, "Sharpe above cash")))
     out.append(S("4b. Placebo: return per year (%)", [], metric_table(summary, "return %/yr")))
     out.append(S("4c. Placebo: worst drawdown (%)", [], metric_table(summary, "max drawdown %")))
 
+    c4 = criterion_c4(summary, draws_table, market)
     out.append(S("5. Criterion C4 (shuffled and time-shifted flags, Sharpe above cash)", [
         "C4 as written: the real rules beat 95% or more of placebos on Sharpe above cash to pass; under 80% "
         "fails.",
         "The criteria file does not say which placebo family or which account. Every family and both "
         "accounts are listed, then all families pooled. No overall verdict is given here.",
+        lowest_c4_note(c4),
+        "Four of the families can be run on every possible offset instead of random draws. Section 5b "
+        "gives those exact shares, with and without the minimum shift.",
         f"Period: {period}."],
-        criterion_c4(summary, draws_table, market)))
+        c4))
 
+    if exact is not None and len(exact):
+        size = len(idx)
+        out.append(S("5b. C4 without random draws: every offset of the one-offset families", [
+            "Four of the C4 families move everything by one offset. For those, every possible offset can be "
+            "run, so the share needs no random draw.",
+            f"N is {size} sessions. The random draws above use offsets {MIN_SHIFT} to N-{MIN_SHIFT} "
+            f"({size - 2 * MIN_SHIFT + 1} values). 'All offsets' is 1 to N-1 ({size - 1} values), with no "
+            "minimum shift."
+            + ("" if exact["offset"].nunique() == size - 1 else
+               f" THIS RUN IS NOT THE FULL LIST: only {exact['offset'].nunique()} of the {size - 1} offsets "
+               "were run (--exact-every)."),
+            f"The minimum shift of {MIN_SHIFT} sessions is a choice of this module. It is not in "
+            "05-CRITERIA.md. The table gives the share with it and without it.",
+            "An offset of k moves a series k sessions later. An offset of N-k moves it k sessions earlier, "
+            "which gives the placebo k sessions of foresight.",
+            "The last two columns count the small shifts that the random draws leave out. A small shift "
+            "earlier is foresight. Where many small later shifts also match or beat the real rules, the exact "
+            "day of the moved flags matters little.",
+            "Measure: Sharpe above cash. Pass line 95% or more, fail line under 80%.",
+            f"Period: {period}."],
+            exact_table(market, exact)))
+
+    c5 = criterion_c5(summary)
+    by_case = ablation.set_index(["case", "account"])["max drawdown %"]
+    no_override = {a: by_case[("without the re-entry override", a)] for a in ACCOUNTS}
+    with_override = {a: by_case[("baseline: the rules as they are", a)] for a in ACCOUNTS}
     out.append(S("6. Criterion C5 (random re-entry dates at the same frequency)", [
         "C5 as written: the real re-entry beats 90% or more of placebos to pass; under 60% makes the re-entry "
         "a removal candidate. The file names no metric, so all three are given on both accounts.",
-        f"Period: {period}."],
-        criterion_c5(summary)))
+        "The file says 'random re-entry dates at the same frequency'. It does not limit the dates to cut "
+        "days. The any-day rows are therefore C5 as worded. The cut-day rows are a narrower placebo and are "
+        "shown beside them. The two give different answers on drawdown.",
+        *c5_notes(c5),
+        f"Why the drawdown answer differs: the re-entry adds exposure during sell-offs, so it deepens the "
+        f"worst drawdown. Without any re-entry the worst drawdown is {no_override['spec']:.2f}% (spec) and "
+        f"{no_override['realistic']:.2f}% (realistic), against {with_override['spec']:.2f}% and "
+        f"{with_override['realistic']:.2f}% with it (section 1). Most any-day fires fall on days with no cut "
+        "and do little, so that placebo sits near the no-re-entry drawdown. A cut-day fire always adds "
+        "exposure in a sell-off, at a random point of it.",
+        "Whoever applies the decision rule has to name the C5 metric. This file does not choose.",
+        f"Period: {period}. {draws} draws per row. Seed {seed}."],
+        c5))
 
     out.append(S("7. Limits of these tests", [
         "The rules and their thresholds were chosen on this same period. A placebo test on the design period "
@@ -892,12 +1123,15 @@ def sections(market, measures, draws_table, seed=SEED):
         "of up to 63 sessions.",
         "In the flag placebos the re-entry override still reads the real recovery flags, the real gate and "
         "the real 20-day lows. Only the stress-flag count it needs comes from the placebo flags.",
-        "The random re-entry draws are spread over all cut days. The real fires come in clusters after "
-        "sell-offs. The draws keep the number of fires, not the clustering.",
+        "The random re-entry draws are spread evenly over the eligible days (all measured days, or all cut "
+        "days). The real fires come in clusters after sell-offs. The draws keep the number of fires, not "
+        "the clustering.",
         "The ablation removes one piece at a time. It does not test removing two pieces together.",
         f"Besides the baseline, {len(ablation_variants()) - 1} ablation cases, {len(gate_variants()) - 1} gate "
         f"cases, {len(calm_variants()) - 1} calm-exposure cells and {len(FAMILIES)} placebo families were run. "
-        "All are in the tables above."]))
+        "All are in the tables above."
+        + (f" The {len(exact['family'].unique())} one-offset families were also run on every offset "
+           "(section 5b)." if exact is not None and len(exact) else "")]))
     return out
 
 
@@ -928,12 +1162,16 @@ def main(argv=None):
     ap.add_argument("--draws", type=int, default=DRAWS, help=f"placebo draws per family (default {DRAWS})")
     ap.add_argument("--seed", type=int, default=SEED, help=f"seed of the random draws (default {SEED})")
     ap.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="worker processes")
+    ap.add_argument("--exact-every", type=int, default=1,
+                    help="section 5b: run every K-th offset only (default 1 = every offset; the text says so "
+                         "when it is not the full list)")
     a = ap.parse_args(argv)
     began = time.time()
     market = honest.load_market(a.data_dir)
     measures = liquidity_measures(market.inputs, a.data_dir)
     draws_table = run_placebos(market, a.draws, a.seed, a.jobs)
-    parts = sections(market, measures, draws_table, a.seed)
+    exact = run_exact(market, a.jobs, offsets=all_offsets(len(market.index), a.exact_every))
+    parts = sections(market, measures, draws_table, a.seed, exact)
     if a.markdown:
         print(render_markdown(parts))
     else:

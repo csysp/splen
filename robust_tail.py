@@ -15,12 +15,17 @@ Extra data (data/extra/, never data/ itself):
   RSP.csv        full history of RSP from 2003-05-01 (python fetch_data.py --out data/extra --tickers RSP --fred)
   SPY_ohlc.csv   SPY daily open, high, low, close, split-adjusted only (python fetch_data.py --out <folder>
                  --tickers SPY --fred --no-vintage, then copied; on 14 Dec 2026 it was byte-identical to data/SPY.csv)
+  VFINX.csv      daily NAV of the Vanguard 500 Index fund from 1980-01-02, plain and dividend-adjusted
+                 (python robust_tail.py --fetch-fund). The proxy for the S&P 500 before SPY: October 1987.
+  manifest_tail.json   source, rows and sha256 of VFINX.csv and SPY_ohlc.csv
 
 Parts of this file:
   Pieces, assemble         strategy.run cut into its steps, so one step can be swapped
   position_return          daily return of a held-position series on the spec account or the realistic account
   one_day_table            arithmetic of a one-day fall from a leveraged position (C10)
   worst_windows, replay    the worst five-session SPY windows replayed from a hypothetical zero-flag state
+  scan_windows             EVERY five-session window replayed the same way; its worst loss is C10's five-day value
+  price_market, fund_*     the same replay on the fund's NAV, 1981 to 1994, which holds October 1987
   history tables           what actually happened at 200% in the backtest
   Item, ITEMS              one entry per section 9 variant: its cue, how the cue changes the rules, its parameter
   evaluate, criteria_table the three lines of 05-CRITERIA.md for section 9 items
@@ -64,21 +69,77 @@ C10_MAINTENANCE = 0.25
 C10_FIVE_DAY_LOSS = 50.0   # the five-day loss must stay under this share of the account, in percent
 OCT_1987_FALL = 0.2047     # S&P 500, close of 16 Oct 1987 to close of 19 Oct 1987. A STATED figure, not downloaded
 # S&P 500 closes of 12 to 19 October 1987. STATED figures, not downloaded: FRED's SP500 series covers ten years.
+# The fund's NAV (data/extra/VFINX.csv) is downloaded and gives the same falls; see fund_sections.
 OCT_1987_CLOSES = [("1987-10-12", 309.39), ("1987-10-13", 314.52), ("1987-10-14", 305.23),
                    ("1987-10-15", 298.08), ("1987-10-16", 282.70), ("1987-10-19", 224.84)]
 WINDOW = 5                 # sessions in a "five-day" fall
 WINDOW_COUNT = 5           # how many of the worst windows are replayed
 AFTER = 10                 # the replay is also read after this many sessions
 MAX_LATE = 5
+FUND_1987_STARTS = ["1987-10-13", "1987-10-14", "1987-10-15", "1987-10-16"]   # first sessions of the 1987 replays
+FUND_1987_SHOWN = ("1987-10-09", "1987-10-20")                                  # days of the 1987 state table
 BIG_FALL = 0.03            # history table: SPY fell more than this in one session
 LONG_WINDOW = 21
 
 OHLC_FILE = "SPY_ohlc.csv"
 RSP_FILE = "RSP.csv"
+FUND = "VFINX"             # Vanguard 500 Index fund: a daily NAV from 1980, the proxy for the S&P 500 before SPY
+FUND_FILE = "VFINX.csv"
+TAIL_MANIFEST = "manifest_tail.json"   # this module's own manifest; data/extra/manifest.json is robust_history's
 
 
 def extra_folder(data_dir):
     return os.path.join(data_dir, "extra")
+
+
+# ------------------------------------------------------------------ the fund file (python robust_tail.py --fetch-fund)
+def fund_history(symbol):
+    """Daily NAV of a mutual fund from Twelve Data: Close (adjust=splits) and Adj Close (adjust=all), oldest
+    first. fetch_data.fetch_price cannot be used: a fund has no volume column."""
+    import fetch_data
+    out = {}
+    for column, adjust in [("Close", "splits"), ("Adj Close", "all")]:
+        rows, end_date = [], None
+        while True:
+            page = fetch_data.td_call(symbol, adjust, end_date)
+            rows += page
+            if len(page) < fetch_data.TD_PAGE:
+                break
+            end_date = page[-1]["datetime"]
+        d = pd.DataFrame(rows)
+        d["datetime"] = pd.to_datetime(d["datetime"])
+        out[column] = d.drop_duplicates("datetime").set_index("datetime")["close"].astype(float).sort_index()
+    if not out["Close"].index.equals(out["Adj Close"].index):
+        raise ValueError(f"{symbol}: the two histories have different dates")
+    d = pd.DataFrame(out)
+    d.index.name = "Date"
+    return d
+
+
+def manifest_entry(folder, name, source, when):
+    import fetch_data
+    d = pd.read_csv(os.path.join(folder, name), usecols=[0])
+    return {"file": name, "source": source, "rows": int(len(d)), "first": str(d.iloc[0, 0])[:10],
+            "last": str(d.iloc[-1, 0])[:10], "sha256": fetch_data.sha256(os.path.join(folder, name)),
+            "recorded": when}
+
+
+def fetch_fund(extra_dir, symbol=FUND, now=None):
+    """Download the fund's NAV history into extra_dir and write this module's manifest."""
+    import datetime
+    import json
+    import fetch_data
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    d = fund_history(symbol)
+    d = d[d.index < pd.Timestamp(now.date())]          # a bar dated today may not be final
+    fetch_data.write_text(os.path.join(extra_dir, FUND_FILE), d.to_csv())
+    when = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    url = f"{fetch_data.TD_URL}?symbol={{}}&interval=1day&outputsize={fetch_data.TD_PAGE}&adjust=splits|all"
+    files = [manifest_entry(extra_dir, FUND_FILE, url.format(symbol), when)]
+    if os.path.exists(os.path.join(extra_dir, OHLC_FILE)):
+        files.append(manifest_entry(extra_dir, OHLC_FILE, url.format("SPY") + " (a copy of fetch_data.py's SPY.csv)", when))
+    fetch_data.write_text(os.path.join(extra_dir, TAIL_MANIFEST), json.dumps({"written": when, "files": files}, indent=1) + "\n")
+    return d
 
 
 # ------------------------------------------------------------------ strategy.run in steps
@@ -205,6 +266,7 @@ class Context:
     ohlc: pd.DataFrame = None  # SPY Open, High, Low, Close (not dividend-adjusted), full index
     rsp_ratio: pd.Series = None  # RSP total return over SPY total return, NaN before RSP existed
     data_dir: str = strategy.DATA_DIR
+    fund: pd.DataFrame = None  # the fund's NAV: Close and Adj Close, on its own days (from 1980)
 
     @property
     def inp(self):
@@ -237,6 +299,27 @@ def load_rsp_ratio(path, spy):
     return d["Adj Close"].astype(float).reindex(spy.index) / spy
 
 
+def load_fund(path):
+    """The fund's NAV as published (Close) and dividend-adjusted (Adj Close), on its own days."""
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"{path} is missing; make it with: python robust_tail.py --fetch-fund")
+    d = pd.read_csv(path, parse_dates=[0], index_col=0).sort_index()
+    return d[["Close", "Adj Close"]].astype(float).dropna()
+
+
+def price_market(total, price, data_dir=strategy.DATA_DIR):
+    """A honest.Market for the replay, made from one price history instead of the strategy's run.
+    total: dividend-adjusted closes (the return the account earns). price: closes as published (the
+    difference is the dividend, for the withholding tax). Fed funds comes from fred_DFF.csv as in
+    strategy.load_inputs. The frame holds the days only: no rule has been run."""
+    idx = total.index
+    dff = strategy.asof(strategy.fred_raw("DFF", data_dir=data_dir), idx) / 100
+    ret = total.pct_change()
+    return honest.Market(data_dir=data_dir, inputs=None, frame=pd.DataFrame(index=idx), index=idx, spy_ret=ret,
+                         dff=dff, rf=dff / DAYS, dividend=(ret - price.pct_change()).fillna(0.0),
+                         calendar_fraction=honest.calendar_fraction(idx))
+
+
 def load_context(data_dir=strategy.DATA_DIR, extra_dir=None, start=honest.START):
     if extra_dir is None:
         extra_dir = extra_folder(data_dir)
@@ -245,7 +328,7 @@ def load_context(data_dir=strategy.DATA_DIR, extra_dir=None, start=honest.START)
     return Context(market=market, pieces=pieces(market.inputs), start=int(idx.searchsorted(market.index[0])),
                    ohlc=load_ohlc(os.path.join(extra_dir, OHLC_FILE), idx),
                    rsp_ratio=load_rsp_ratio(os.path.join(extra_dir, RSP_FILE), market.inputs.spy),
-                   data_dir=data_dir)
+                   data_dir=data_dir, fund=load_fund(os.path.join(extra_dir, FUND_FILE)))
 
 
 # ====================================================================== PART 1: the tail at 200% (ROB-10)
@@ -269,10 +352,15 @@ def forced_sale(equity, position, maintenance):
     return 1 - equity / (maintenance * position)
 
 
-def one_day_falls(spy_ret, count=5):
-    """The worst one-session SPY falls in the file, and the stated October 1987 fall of the S&P 500."""
+def one_day_falls(spy_ret, count=5, fund_ret=None):
+    """The stated October 1987 fall of the S&P 500, the worst one-session SPY falls in the file and, when
+    fund_ret is given, the fund's worst one-session fall before SPY's first day."""
     worst = spy_ret.dropna().nsmallest(count)
     falls = [(f"S&P 500, 1987-10-19 (stated figure, not downloaded)", OCT_1987_FALL)]
+    if fund_ret is not None:
+        early = fund_ret[fund_ret.index < spy_ret.index[0]].dropna()
+        if len(early):
+            falls.append((f"{FUND} fund NAV, {early.idxmin().date()} (downloaded)", -early.min()))
     falls += [(f"SPY, {day.date()}", -value) for day, value in worst.items()]
     return falls
 
@@ -419,14 +507,21 @@ def window_state_table(ctx, windows):
     return pd.DataFrame(rows)
 
 
-def replay_table(ctx, windows, price_target=None, max_late=MAX_LATE):
-    """Each window replayed from 200% with the price rules on schedule and 1 to max_late sessions late."""
-    if price_target is None:
-        price_target = price_only_target(ctx.inp.spy)
-    full = dataclasses.replace(ctx.market, index=ctx.idx)
+def replay_table(ctx, windows, price_target=None, max_late=MAX_LATE, market=None, lates=None):
+    """Each window replayed from 200% with the price rules on schedule and 1 to max_late sessions late.
+    market: replay on this market (price_market) instead of the backtest's; price_target must then be given.
+    lates: the delays to show, instead of 0 to max_late. The windows frame needs a column `first`."""
+    if market is None:
+        market = ctx.market
+        if price_target is None:
+            price_target = price_only_target(ctx.inp.spy)
+    full = dataclasses.replace(market, index=market.frame.index)
+    if lates is None:
+        lates = range(max_late + 1)
     rows = []
-    for w in windows.itertuples():
-        for late in range(max_late + 1):
+    for first_day in windows["first"]:
+        w = pd.Series({"first": pd.Timestamp(first_day)})
+        for late in lates:
             real = replay(full, price_target, w.first, late, ACCOUNTS["realistic"])
             spec = replay(full, price_target, w.first, late, ACCOUNTS["spec"])
             five = real.iloc[:WINDOW]
@@ -435,6 +530,7 @@ def replay_table(ctx, windows, price_target=None, max_late=MAX_LATE):
                    "positions held %": " ".join(f"{v * 100:.0f}" for v in five["position"]),
                    "loss after 5, realistic %": (1 - five["value"].iloc[-1]) * 100,
                    "loss after 5, spec %": (1 - spec["value"].iloc[WINDOW - 1]) * 100,
+                   "worst point in 5, realistic %": max(1 - five["value"].min(), 0.0) * 100,
                    "highest leverage": top, "lowest equity / position %": 100 / top if top > 0 else np.nan}
             for m in MAINTENANCE_LEVELS:
                 row[f"{m:.0%} breached"] = bool(top > 0 and 1 / top < m)
@@ -452,30 +548,136 @@ def with_spy_fall(replays, windows):
     return out
 
 
-def stated_1987_table(closes=OCT_1987_CLOSES, leverage=RULES.calm_exposure):
-    """Arithmetic on the stated S&P 500 closes of 12 to 19 October 1987. No rule is run: there is no price
-    history before the window, so the trend flag and the volatility exit cannot be worked out. Each row
-    ASSUMES a position path. No interest, cost or dividend."""
-    prices = np.array([c for _, c in closes])
-    r = prices[1:] / prices[:-1] - 1
-    paths = [("no trade in the five sessions (also: rules 3 or more sessions late)", [leverage] * 5),
-             ("assumed: 100% for the last session (a flag seen at the close of 15 Oct)", [leverage] * 4 + [1.0]),
-             ("assumed: 0% for the last session (an exit seen at the close of 15 Oct)", [leverage] * 4 + [0.0]),
-             ("assumed: 0% for the last two sessions (an exit seen at the close of 14 Oct)", [leverage] * 3 + [0.0] * 2),
-             ("assumed: 0% from the third session (earliest the 2-session lag allows)", [leverage] * 2 + [0.0] * 3)]
+def market_slice(market, start, stop):
+    """The market on the sessions start to stop - 1 of its frame only."""
+    days = market.frame.index[start:stop]
+    return dataclasses.replace(market, frame=market.frame.loc[days], index=days, spy_ret=market.spy_ret.loc[days],
+                               dff=market.dff.loc[days], rf=market.rf.loc[days], dividend=market.dividend.loc[days],
+                               calendar_fraction=market.calendar_fraction.loc[days])
+
+
+def scan_windows(market, price_target, first=None, last=None, length=WINDOW):
+    """EVERY window of `length` sessions replayed from the hypothetical 200% zero-flag state with the rules
+    on schedule: one row per first session, with the loss at the end of the window on both accounts.
+    first, last: the earliest and the latest first session. The same replay() as the tables above."""
+    idx = market.frame.index
+    full = dataclasses.replace(market, index=idx)
+    lo = 1 if first is None else max(int(idx.searchsorted(pd.Timestamp(first))), 1)
+    hi = len(idx) - length
+    if last is not None:
+        hi = min(hi, int(idx.searchsorted(pd.Timestamp(last), side="right")) - 1)
     rows = []
-    for label, target in paths:
-        equity, assets = 1.0, target[0]
-        top = 0.0
-        for k in range(len(r)):
-            if k and target[k] != target[k - 1]:
-                assets = target[k] * equity
+    for k in range(lo, hi + 1):
+        # the replay reads nothing before the close before the window, so a short slice gives the same numbers
+        near = market_slice(full, max(k - 1 - RULES.execution_lag, 0), k + length)
+        target = price_target.iloc[max(k - 1 - RULES.execution_lag, 0):k + length]
+        real = replay(near, target, idx[k], 0, ACCOUNTS["realistic"], sessions=length)
+        spec = replay(near, target, idx[k], 0, ACCOUNTS["spec"], sessions=length)
+        top = real["leverage"].max()
+        rows.append({"from": str(idx[k].date()), "to": str(idx[k + length - 1].date()),
+                     f"price {length} sessions %": ((1 + market.spy_ret.iloc[k:k + length]).prod() - 1) * 100,
+                     "positions held %": " ".join(f"{v * 100:.0f}" for v in real["position"]),
+                     "loss after 5, realistic %": (1 - real["value"].iloc[-1]) * 100,
+                     "loss after 5, spec %": (1 - spec["value"].iloc[-1]) * 100,
+                     "worst point in 5, realistic %": max(1 - real["value"].min(), 0.0) * 100,
+                     "lowest equity / position %": 100 / top if top > 0 else np.nan})
+    return pd.DataFrame(rows)
+
+
+def worst_of_scan(scan, column="loss after 5, realistic %", count=WINDOW_COUNT, length=WINDOW):
+    """The `count` largest losses of a scan among windows that do not overlap, worst first.
+    The rows of a scan are consecutive sessions, so two windows overlap when their rows are under `length` apart."""
+    taken = []
+    for k in np.argsort(-scan[column].values, kind="stable"):
+        if all(abs(k - other) >= length for other in taken):
+            taken.append(k)
+            if len(taken) == count:
+                break
+    return scan.iloc[taken].reset_index(drop=True)
+
+
+# ------------------------------------------------------------------ October 1987 on the fund's NAV
+FUND_BASES = [("dividend-adjusted NAV", "Adj Close"), ("NAV as published", "Close")]
+
+
+def fund_setup(ctx):
+    """The fund as a market for the replay, and the price-rule target on each of the two price bases.
+    The backtest runs its price rules on SPY's dividend-adjusted closes, so the first basis is the like-for-like one."""
+    f = ctx.fund
+    market = price_market(f["Adj Close"], f["Close"], ctx.data_dir)
+    return market, {label: price_only_target(f[column]) for label, column in FUND_BASES}
+
+
+def fund_state_table(fund, first=FUND_1987_SHOWN[0], last=FUND_1987_SHOWN[1], p=RULES):
+    """What the two price rules read on the fund's NAV on each close from first to last, on both bases."""
+    rows = []
+    for label, column in FUND_BASES:
+        price = fund[column]
+        ret = price.pct_change()
+        mean = price.rolling(p.trend_window).mean()
+        rv = strategy.realized_volatility(ret, p)
+        level = strategy.volatility_exit_level(rv, p)
+        exit_on = strategy.volatility_exit(ret, p)
+        target = price_only_target(price, p)
+        for day in price.loc[first:last].index:
+            rows.append({"basis": label, "close of": str(day.date()), "one day %": ret.loc[day] * 100,
+                         "NAV": price.loc[day], "200-day mean": mean.loc[day],
+                         "trend flag": bool(price.loc[day] < mean.loc[day]),
+                         "10-day volatility %": rv.loc[day] * 100, "exit level %": level.loc[day] * 100,
+                         "volatility exit": bool(exit_on.loc[day]), "target at that close %": target.loc[day] * 100})
+    return pd.DataFrame(rows)
+
+
+def fund_replay_table(ctx, starts=FUND_1987_STARTS, lates=(0, MAX_LATE)):
+    """The 1987 windows replayed on the fund with replay(), on both price bases. Starts not in the file are skipped."""
+    market, targets = fund_setup(ctx)
+    days = [pd.Timestamp(d) for d in starts if pd.Timestamp(d) in market.frame.index]
+    days = [d for d in days if market.frame.index.get_loc(d) + AFTER <= len(market.frame.index)]
+    parts = []
+    for label, target in targets.items():
+        if not days:
+            break
+        t = replay_table(ctx, pd.DataFrame({"first": days}), target, market=market, lates=lates)
+        t["rules act"] = t["rules act"].replace(f"{MAX_LATE} late", f"no trade ({MAX_LATE} late)")
+        t.insert(0, "basis", label)
+        k = [market.frame.index.get_loc(pd.Timestamp(d)) for d in t["from"]]
+        t.insert(2, "fund 5 sessions %", [((1 + market.spy_ret.iloc[j:j + WINDOW]).prod() - 1) * 100 for j in k])
+        parts.append(t)
+    return pd.concat(parts, ignore_index=True) if parts else pd.DataFrame()
+
+
+def fund_scans(ctx, before):
+    """{basis: scan of every five-session window of the fund that starts before the day `before`}, from the
+    first day the price rules can be worked out. Empty frames when the fund has no such history."""
+    market, targets = fund_setup(ctx)
+    idx = market.frame.index
+    first = price_rules_first_day(ctx.fund["Adj Close"])
+    k = int(idx.searchsorted(pd.Timestamp(before))) - 1
+    out = {}
+    for label, target in targets.items():
+        out[label] = scan_windows(market, target, first=first, last=idx[k]) if k >= 1 else pd.DataFrame()
+    return out
+
+
+def stated_1987_table(closes=OCT_1987_CLOSES, leverage=RULES.calm_exposure):
+    """Arithmetic on the stated S&P 500 closes of 12 to 19 October 1987: 200% held from each close to the
+    close of 19 October with no trade. No rule is run and nothing is assumed about a rule. No interest, cost
+    or dividend. A cross-check of the fund replay, which is the measurement."""
+    prices = np.array([c for _, c in closes])
+    rows = []
+    for start in range(len(prices) - 2):
+        r = prices[start + 1:] / prices[start:-1] - 1
+        equity, assets = 1.0, leverage
+        top, low = 0.0, 1.0
+        for change in r:
             cash = equity - assets
-            assets *= 1 + r[k]
+            assets *= 1 + change
             equity = assets + cash
             top = max(top, assets / equity if equity > 0 else np.inf)
-        row = {"case": label, "S&P 500 five sessions %": (prices[-1] / prices[0] - 1) * 100,
-               "account loss %": (1 - equity) * 100, "highest leverage": top,
+            low = min(low, equity)
+        row = {"case": f"200% at the close of {closes[start][0]}, no trade for {len(r)} sessions",
+               "S&P 500 %": (prices[-1] / prices[start] - 1) * 100,
+               "account loss %": (1 - equity) * 100, "worst point %": (1 - low) * 100, "highest leverage": top,
                "lowest equity / position %": 100 / top}
         for m in MAINTENANCE_LEVELS:
             row[f"{m:.0%} breached"] = bool(1 / top < m)
@@ -483,57 +685,169 @@ def stated_1987_table(closes=OCT_1987_CLOSES, leverage=RULES.calm_exposure):
     return pd.DataFrame(rows)
 
 
-def c10_lines(one_day, replays, calm_replays=None):
-    """Measured values next to the lines of criterion C10. No verdict beyond each line."""
+def worst_row(scan, column):
+    return scan.loc[scan[column].idxmax()]
+
+
+def five_day_line(scan):
+    """True when the worst five-session loss of a scan is under the C10 line on both accounts."""
+    return bool(scan["loss after 5, realistic %"].max() < C10_FIVE_DAY_LOSS
+                and scan["loss after 5, spec %"].max() < C10_FIVE_DAY_LOSS)
+
+
+def five_day_text(scan):
+    real = worst_row(scan, "loss after 5, realistic %")
+    spec = worst_row(scan, "loss after 5, spec %")
+    return (f"worst of all {len(scan)} five-session windows that start {scan['from'].iloc[0]} to "
+            f"{scan['from'].iloc[-1]}: {real['loss after 5, realistic %']:.1f}% (realistic account, window from "
+            f"{real['from']}, positions {real['positions held %']}); {spec['loss after 5, spec %']:.1f}% "
+            f"(spec account, window from {spec['from']})")
+
+
+def c10_lines(one_day, scan, replays=None, calm_replays=None, fund=None):
+    """Measured values next to the lines of criterion C10. No verdict beyond each line.
+    scan: scan_windows over SPY's record. The five-day value is the worst account loss over EVERY five-session
+    window, not over the windows with the largest SPY fall: the first two sessions are always held at 200%,
+    so the worst account loss is not in the window with the worst SPY total.
+    fund: {basis: scan of the fund's windows before SPY}; each basis gets its own five-day row."""
     calm = one_day[one_day["start"].str.startswith("200%")]
-    worst = calm.loc[calm["SPY fall %"].idxmax()]
+    stated = calm[calm["fall"].str.startswith("S&P 500")]
+    worst = stated.loc[stated["SPY fall %"].idxmax()]
     spy_only = calm[calm["fall"].str.startswith("SPY")]
     worst_spy = spy_only.loc[spy_only["SPY fall %"].idxmax()]
-    on_time = replays[replays["rules act"] == "on schedule"]
-    w_real = on_time.loc[on_time["loss after 5, realistic %"].idxmax()]
-    w_spec = on_time.loc[on_time["loss after 5, spec %"].idxmax()]
     key = f"{C10_MAINTENANCE:.0%} breached"
+    yes_no = {True: "yes", False: "no"}
     rows = [
         {"line": f"pass: a one-day loss leaves equity above a {C10_MAINTENANCE:.0%} maintenance requirement",
          "measured": (f"October 1987 size day ({worst['SPY fall %']:.2f}%, stated): equity / position "
                       f"{worst['equity / position %']:.1f}% after the fall. Worst SPY day in the file "
                       f"({worst_spy['fall'][5:]}, {worst_spy['SPY fall %']:.2f}%): {worst_spy['equity / position %']:.1f}%."),
-         "line met": bool(not calm[key].any())},
-        {"line": f"pass: the five-day loss, rules on schedule, costs under {C10_FIVE_DAY_LOSS:.0f}% of the account",
-         "measured": (f"worst of the {WINDOW_COUNT} replayed SPY windows: {w_real['loss after 5, realistic %']:.1f}% "
-                      f"(realistic account, window from {w_real['from']}); {w_spec['loss after 5, spec %']:.1f}% "
-                      f"(spec account, window from {w_spec['from']})"),
-         "line met": bool(on_time["loss after 5, realistic %"].max() < C10_FIVE_DAY_LOSS
-                          and on_time["loss after 5, spec %"].max() < C10_FIVE_DAY_LOSS)},
+         "line met": yes_no[bool(not calm[key].any())]},
+        {"line": (f"pass: the five-day loss, rules on schedule, costs under {C10_FIVE_DAY_LOSS:.0f}% of the account. "
+                  "Measured on SPY's record"),
+         "measured": five_day_text(scan), "line met": yes_no[five_day_line(scan)]}]
+    for label, table in (fund or {}).items():
+        if len(table) == 0:
+            continue
+        rows.append({"line": (f"the same five-day line on the {FUND} fund before SPY's record, which holds October "
+                              f"1987. Price rules read on the {label}"),
+                     "measured": five_day_text(table), "line met": yes_no[five_day_line(table)]})
+    rows.append(
         {"line": f"fail: a one-day fall on record forces a sale (at {C10_MAINTENANCE:.0%} maintenance)",
          "measured": (f"forced sale after the October 1987 size day: "
                       f"{worst[f'{C10_MAINTENANCE:.0%} forced sale, % of position']:.1f}% of the position; "
                       f"falls in the table that force a sale: {int(calm[key].sum())} of {len(calm)}"),
-         "line met": "yes" if calm[key].any() else "no"},
-    ]
-    for row in rows[:2]:
-        row["line met"] = "yes" if row["line met"] else "no"
-    late = replays[replays["rules act"] == f"{MAX_LATE} late"]
-    l_real = late.loc[late["loss after 5, realistic %"].idxmax()]
-    stated = stated_1987_table().iloc[0]
-    rows.append({"line": "for information, not a C10 line: no trade at all in the five sessions",
-                 "measured": (f"worst of the {WINDOW_COUNT} SPY windows: {l_real['loss after 5, realistic %']:.1f}% "
-                              f"(realistic account, window from {l_real['from']}); "
-                              f"{late['loss after 5, spec %'].max():.1f}% (spec account). Stated October 1987 "
-                              f"closes: {stated['account loss %']:.1f}%, lowest equity / position "
-                              f"{stated['lowest equity / position %']:.1f}%."),
-                 "line met": "-"})
+         "line met": yes_no[bool(calm[key].any())]})
+    late = pd.DataFrame() if replays is None else replays[replays["rules act"] == f"{MAX_LATE} late"]
+    if len(late):
+        l_real = late.loc[late["loss after 5, realistic %"].idxmax()]
+        table = stated_1987_table()
+        worst_stated = table.loc[table["account loss %"].idxmax()]
+        rows.append({"line": "for information, not a C10 line: no trade at all in the five sessions",
+                     "measured": (f"worst of the {late['from'].nunique()} SPY windows with the largest SPY fall: "
+                                  f"{l_real['loss after 5, realistic %']:.1f}% "
+                                  f"(realistic account, window from {l_real['from']}); "
+                                  f"{late['loss after 5, spec %'].max():.1f}% (spec account). Stated October 1987 "
+                                  f"closes, worst start ({worst_stated['case']}): "
+                                  f"{worst_stated['account loss %']:.1f}%, lowest equity / "
+                                  f"position {worst_stated['lowest equity / position %']:.1f}%."),
+                     "line met": "-"})
     if calm_replays is not None and len(calm_replays):
         c_on = calm_replays[calm_replays["rules act"] == "on schedule"]
         c_late = calm_replays[calm_replays["rules act"] == f"{MAX_LATE} late"]
         w = c_on.loc[c_on["loss after 5, realistic %"].idxmax()]
-        rows.append({"line": "for information, not a C10 line: windows that began with the trend flag and the exit off",
+        rows.append({"line": ("for information, not a C10 line: the SPY windows with the largest SPY fall among "
+                              "those that began with the trend flag and the exit off"),
                      "measured": (f"worst of {c_on['from'].nunique()} such windows, rules on schedule: "
                                   f"{w['loss after 5, realistic %']:.1f}% (realistic account, window from {w['from']}); "
                                   f"{c_on['loss after 5, spec %'].max():.1f}% (spec account). With no trade: "
                                   f"{c_late['loss after 5, realistic %'].max():.1f}% (realistic account)."),
                      "line met": "-"})
     return pd.DataFrame(rows)
+
+
+def fund_reading_notes(ctx, funds):
+    """Bullets for section 6: what the five-day line reads when October 1987 counts, from the fund scans."""
+    scans = {label: t for label, t in funds.items() if len(t)}
+    if not scans:
+        return [f"The {FUND} file has no history before SPY's, so October 1987 could not be replayed."]
+    notes = ["The criterion can be read two ways. Read as SPY's own record (1993 on), the five-day line is the "
+             "second row. Read as including the five sessions around 19 October 1987, it is the fund rows. "
+             f"SPY did not exist in 1987, so the {FUND} fund's NAV stands in for it."]
+    for label, t in scans.items():
+        r = worst_row(t, "loss after 5, realistic %")
+        notes.append(f"Fund, price rules on the {label}: worst five-session loss {r['loss after 5, realistic %']:.1f}% "
+                     f"(realistic) and {t['loss after 5, spec %'].max():.1f}% (spec). The "
+                     f"{C10_FIVE_DAY_LOSS:.0f}% line is {'met' if five_day_line(t) else 'NOT met'}.")
+    day = pd.Timestamp("1987-10-15")
+    if day in ctx.fund.index:
+        gap = {label: ctx.fund[column].loc[day] / ctx.fund[column].rolling(RULES.trend_window).mean().loc[day] - 1
+               for label, column in FUND_BASES}
+        notes.append("The two bases differ on one close. On 15 October 1987 the NAV was "
+                     + " and ".join(f"{abs(g) * 100:.2f}% {'below' if g < 0 else 'above'} its 200-day mean on the {label}"
+                                    for label, g in gap.items())
+                     + ". The backtest reads SPY's price rules on dividend-adjusted closes, so the first basis is the "
+                     "like-for-like one.")
+    if not all(five_day_line(t) for t in scans.values()):
+        notes.append("Where the five-day line is not met and the fail line is not triggered, C10 is neither a pass "
+                     "nor a fail on that reading. Which reading applies is for the verdict, not for this file.")
+    return notes
+
+
+def fund_sections(ctx, funds):
+    """Sections 5 to 5d: October 1987 replayed on the fund's NAV."""
+    fund = ctx.fund
+    out = []
+    state = fund_state_table(fund) if pd.Timestamp(FUND_1987_STARTS[0]) in fund.index else pd.DataFrame()
+    out.append(Section("5. October 1987 on the fund's NAV: what the price rules read", bullets(
+        f"Data: `data/extra/{FUND_FILE}`, daily NAV of the Vanguard 500 Index fund ({FUND}) from Twelve Data, "
+        f"{fund.index[0].date()} to {fund.index[-1].date()}. Made by `python robust_tail.py --fetch-fund`. "
+        "A fund NAV is a proxy for SPY, which did not exist. It tracks the stated S&P 500 figures: see the one-day column.",
+        "The trend flag (close below its 200-day mean) and the volatility exit (10-day realized volatility above "
+        "2 times its 252-day median) are worked out with strategy.py's own functions, as for SPY.",
+        "Two price bases. Dividend-adjusted NAV is the basis the backtest uses for SPY. NAV as published is shown "
+        "because the two disagree on the trend flag at the close of 15 October 1987.",
+        "The credit, finance, VIX, rotation and liquidity flags are not built for 1987. As in the SPY replays, "
+        "only the price rules respond."),
+        state))
+    replays = fund_replay_table(ctx)
+    out.append(Section("5b. October 1987 replayed from a hypothetical 200% zero-flag state", bullets(
+        "The same replay code as section 4, on the fund. The account holds 200% at the close before the window. "
+        "From the first session the price rules of section 5 respond, with the 2-session lag.",
+        "Windows that start on 13, 14, 15 and 16 October 1987. The window from 13 October ends on 19 October.",
+        "On schedule = the spec's lag. No trade = nothing is traded in the five sessions.",
+        "Worst point in 5: the largest loss at any close inside the five sessions. It can be larger than the loss "
+        "at the end, because 20 October 1987 was an up day.",
+        "On the dividend-adjusted NAV both price rules first turn on at the close of 16 October, so the first "
+        "trade is at the close of 19 October or later: the account is at 200% through the fall of 19 October.",
+        "Realistic and spec accounts as in section 4. Fed funds for the margin interest is FRED's DFF of 1987."),
+        replays))
+    worst = [worst_of_scan(t).assign(basis=label) for label, t in funds.items() if len(t)]
+    scan_notes = bullets(f"The {FUND} file has no history before SPY's, so there is nothing to scan.")
+    table = pd.DataFrame()
+    if worst:
+        table = pd.concat(worst, ignore_index=True)
+        table = table[["basis"] + [c for c in table.columns if c != "basis"]]
+        any_scan = next(t for t in funds.values() if len(t))
+        scan_notes = bullets(
+            f"Every five-session window of the fund with a first session from {any_scan['from'].iloc[0]} to "
+            f"{any_scan['from'].iloc[-1]}, {len(any_scan)} windows, replayed as in section 4c. This is the record "
+            "before SPY's own scan starts.",
+            "Five largest losses of the realistic account per basis, windows that do not overlap.",
+            "The fund paid capital-gain distributions on 1985-12-27 and 1986-12-09 that the downloaded series "
+            "does not adjust for. They show as one-day falls of 5.6% and 7.0% that the index did not have. "
+            "A window that holds one of those days overstates the loss. They are outside the 200-day mean of "
+            "October 1987.")
+    out.append(Section("5c. Every five-session window of the fund before SPY's record", scan_notes, table))
+    out.append(Section("5d. Cross-check: the stated S&P 500 closes of October 1987 with no trade", bullets(
+        "S&P 500 closes of 12 to 19 October 1987: 309.39, 314.52, 305.23, 298.08, 282.70, 224.84. "
+        "These are stated figures, not downloaded.",
+        "Each row holds 200% from one close to the close of 19 October with no trade. No rule is run and "
+        "nothing is assumed. No interest, cost or dividend. Positions drift.",
+        "The rows agree with the no-trade rows of section 5b to within interest and cost.",
+        "The worst start is the close of 13 October, not 12 October, because 13 October was an up day."),
+        stated_1987_table()))
+    return out
 
 
 # ------------------------------------------------------------------ what actually happened at 200%
@@ -629,6 +943,15 @@ def liquidity_outcome(ctx, cue, param=None):
     gate = (up | pc.pivot) if RULES.gate_yield_leg_on else up
     f = assemble(ctx.inp, RULES, flags, pc.exit_on, pc.rec, gate, pc.low)
     return from_target(f["target"], {"fires": fires(ctx, f)})
+
+
+def changed_days_placebo(ctx, cue, offset):
+    """Placebo for the liquidity lag. The baseline's own liquidity cue is kept, and only the days on which the
+    lagged cue differs from it are shifted in time: the same number of changed days, at other dates.
+    Shifting the whole cue would also destroy the baseline's liquidity signal, and any small lag would then
+    beat the placebos whether or not the lag itself helps."""
+    base = as_bool(ctx.pieces.liquidity_up)
+    return base ^ shifted(np.asarray(cue) != base, ctx.start, offset)
 
 
 # ---- (b) RSP against SPY
@@ -757,6 +1080,33 @@ def freeze_outcome(ctx, cue, param=None):
     return from_target(on_index(ctx, freeze(ctx.frame["target"].values, cue)))
 
 
+# The same filter on each of the six stress flags, the wording of spec section 9 item 6 ("a flag change").
+# What waits: a flag turning "off" (the exposure can only rise), turning "on" (it can only fall), or "both".
+FLAG_MODES = {"off": "cuts", "on": "increases", "both": "both"}     # the direction of the 0/1 flag value that waits
+TWIN = {"target:increases": "flag:off", "target:cuts": "flag:on", "target:both": "flag:both"}
+TWIN.update({flag: target for target, flag in list(TWIN.items())})
+SPEC_PERSIST = (2, 3)                                                # spec section 9 item 6: "2-3 closes"
+
+
+def flag_holdback_cue(ctx, sessions, mode="both"):
+    """Closes on which the filter holds a flag back, one column per flag of strategy.FLAGS."""
+    raw = ctx.pieces.flags[FLAGS].values.astype(float)
+    held = [persistence_filter(raw[:, j], int(round(sessions)), FLAG_MODES[mode]) != raw[:, j]
+            for j in range(raw.shape[1])]
+    return np.column_stack(held)
+
+
+def flag_freeze_outcome(ctx, cue, param=None):
+    """Each flag keeps its previous value on its hold-back closes; the rules then run as usual on the filtered
+    flags. The volatility exit, the recovery flags and the gate are not filtered."""
+    pc = ctx.pieces
+    flags = pc.flags.copy()
+    for j, name in enumerate(FLAGS):
+        flags[name] = freeze(pc.flags[name].values.astype(float), cue[:, j]).astype(pc.flags[name].dtype)
+    f = assemble(ctx.inp, RULES, flags, pc.exit_on, pc.rec, gate_of(pc), pc.low)
+    return from_target(f["target"], {"fires": fires(ctx, f)})
+
+
 # ---- (e) no 2x until the correction is over
 HIGH_WINDOW = 252
 
@@ -812,6 +1162,8 @@ class Item:
     outcome: object          # outcome(ctx, cue, param) -> Outcome
     neighbours: tuple = None # the parameter moved down and up; None = param x 0.8 and x 1.2
     whole: bool = False      # the parameter is a whole number (days, sessions)
+    placebo: object = None   # placebo(ctx, cue, offset) -> cue; None = the whole cue shifted circularly
+    family: str = ""         # whipsaw items: "target:<mode>" or "flag:<mode>", to set one form beside the other
 
     def moved(self):
         """The parameter moved down and up by 20%. A whole-number parameter is rounded; a neighbour that
@@ -832,7 +1184,7 @@ GROUPS = {
     "a": "(a) Liquidity lag: liquidity flag and gate read later",
     "b": "(b) SPY against RSP: equal-weight divergence cue",
     "c": "(c) Intraday emergency cut",
-    "d": "(d) Whipsaw filter: a change of target must persist",
+    "d": "(d) Whipsaw filter: a change must persist (the final target, then each flag)",
     "e": "(e) No 2x until the correction is over",
     "f": "(f) A more direct pivot signal: fed funds cut as a gate leg",
 }
@@ -842,7 +1194,8 @@ def build_items():
     items = []
     for weeks in [1, 2]:
         items.append(Item(f"lag{weeks}", "a", f"liquidity read {weeks} week(s) later", 7 * weeks,
-                          "calendar days", liquidity_cue, liquidity_outcome, whole=True))
+                          "calendar days", liquidity_cue, liquidity_outcome, whole=True,
+                          placebo=changed_days_placebo))
     items.append(Item("rsp7", "b", "RSP/SPY below its 200-day mean as a seventh (slow) flag", 200,
                       "sessions", rsp_cue, seventh_flag_outcome, whole=True))
     items.append(Item("rsprot", "b", "RSP/SPY below its 200-day mean in place of the rotation flag", 200,
@@ -857,7 +1210,14 @@ def build_items():
             low = None if n == 2 else (n - 1)
             items.append(Item(f"persist{n}{mode}", "d", f"{words} {n} closes", n, "closes",
                               functools.partial(holdback_cue, mode=mode), freeze_outcome,
-                              neighbours=(low, n + 1), whole=True))
+                              neighbours=(low, n + 1), whole=True, family=f"target:{mode}"))
+    for mode, words in [("off", "a flag turning off waits"), ("on", "a flag turning on waits"),
+                        ("both", "a flag change either way waits")]:
+        for n in [2, 3, 5]:
+            low = None if n == 2 else (n - 1)
+            items.append(Item(f"flag{n}{mode}", "d", f"flag level: {words} {n} closes", n, "closes",
+                              functools.partial(flag_holdback_cue, mode=mode), flag_freeze_outcome,
+                              neighbours=(low, n + 1), whole=True, family=f"flag:{mode}"))
     for x in [5, 3, 10]:
         items.append(Item(f"high{x}", "e", f"200% only within {x}% of the 252-day high", x,
                           "% below the high", near_high_cue, cap_outcome))
@@ -877,7 +1237,7 @@ ITEMS = build_items()
 def shifted(cue, start, offset):
     """A copy of the cue with the days from `start` on shifted circularly: day t's value moves to t + offset."""
     out = np.asarray(cue).copy()
-    out[start:] = np.roll(out[start:], offset)
+    out[start:] = np.roll(out[start:], offset, axis=0)
     return out
 
 
@@ -896,7 +1256,10 @@ def run_item(ctx, item, param=None, cue=None):
     outcome = item.outcome(ctx, cue, param)
     days = ctx.idx >= ctx.market.index[0]
     base_pos = ctx.frame["held"].values
-    info = {"cue sessions": int((np.asarray(cue) & days).sum()),
+    on = np.asarray(cue)
+    if on.ndim > 1:
+        on = on.any(axis=1)             # a cue with one column per flag: sessions with any column on
+    info = {"cue sessions": int((on & days).sum()),
             "sessions position differs": int(((outcome.pos.values != base_pos) & days).sum())}
     info.update(outcome.info or {})
     return outcome_stats(ctx.market, outcome), info
@@ -913,17 +1276,29 @@ def evaluate(ctx, item, offsets, progress=None):
         else:
             moved[side] = (value,) + run_item(ctx, item, value)
     cue = item.cue(ctx, item.param)
+    out = {"item": item, "real": real, "info": info, "moved": moved,
+           "placebo": placebo_runs(ctx, item, cue, offsets, item.placebo, progress)}
+    if item.placebo is not None:      # also the whole-cue shift, for information (not used for line 3)
+        out["placebo whole cue"] = placebo_runs(ctx, item, cue, offsets, None, progress)
+    return out
+
+
+def placebo_runs(ctx, item, cue, offsets, make=None, progress=None):
+    """Statistics of one placebo run per offset. make(ctx, cue, offset) builds the placebo cue; None shifts
+    the whole cue circularly inside the measured days."""
     size = len(cue) - ctx.start
     placebo = {name: {"Sharpe above cash": np.zeros(len(offsets)), "max drawdown %": np.zeros(len(offsets))}
                for name in ACCOUNTS}
     for k, offset in enumerate(offsets):
-        s, _ = run_item(ctx, item, cue=shifted(cue, ctx.start, int(offset) % size))
+        move = int(offset) % size
+        fake = shifted(cue, ctx.start, move) if make is None else make(ctx, cue, move)
+        s, _ = run_item(ctx, item, cue=fake)
         for name in ACCOUNTS:
             for metric in placebo[name]:
                 placebo[name][metric][k] = s[name][metric]
         if progress is not None:
             progress()
-    return {"item": item, "real": real, "info": info, "moved": moved, "placebo": placebo}
+    return placebo
 
 
 def evaluate_all(ctx, items=None, draws=DRAWS, seed=SEED, verbose=False):
@@ -1066,20 +1441,90 @@ def halves_table(ctx, results, criteria, periods=HALVES):
     return pd.DataFrame(rows)
 
 
+WHOLE_CUE = " [whole cue shifted; for information, not line 3]"
+
+
 def placebo_spread_table(results):
-    """Where the placebo runs landed, so the share beaten can be read against their spread."""
+    """Where the placebo runs landed, so the share beaten can be read against their spread. An item with its
+    own placebo also gets rows for the whole-cue shift, which is not used for line 3."""
     rows = []
     for res in results:
-        for name in ACCOUNTS:
-            sh = res["placebo"][name]["Sharpe above cash"]
-            dd = res["placebo"][name]["max drawdown %"]
-            rows.append({"case": res["item"].label, "account": name,
-                         "real Sharpe": res["real"][name]["Sharpe above cash"],
-                         "placebo Sharpe 10th pct": np.percentile(sh, 10), "placebo Sharpe median": np.median(sh),
-                         "placebo Sharpe 90th pct": np.percentile(sh, 90),
-                         "real drawdown %": res["real"][name]["max drawdown %"],
-                         "placebo drawdown median %": np.median(dd)})
+        kinds = [("", res["placebo"])]
+        if res.get("placebo whole cue") is not None:
+            kinds.append((WHOLE_CUE, res["placebo whole cue"]))
+        for words, placebo in kinds:
+            for name in ACCOUNTS:
+                sh = placebo[name]["Sharpe above cash"]
+                dd = placebo[name]["max drawdown %"]
+                real = res["real"][name]["Sharpe above cash"]
+                rows.append({"case": res["item"].label + words, "account": name, "real Sharpe": real,
+                             "placebo Sharpe 10th pct": np.percentile(sh, 10), "placebo Sharpe median": np.median(sh),
+                             "placebo Sharpe 90th pct": np.percentile(sh, 90),
+                             "placebos beaten on Sharpe %": share_beaten(real, sh),
+                             "real drawdown %": res["real"][name]["max drawdown %"],
+                             "placebo drawdown median %": np.median(dd)})
     return pd.DataFrame(rows)
+
+
+def run_identity(item):
+    """What an item runs apart from its parameter value: its cue function and its way of trading."""
+    def ident(f):
+        if isinstance(f, functools.partial):
+            return (f.func, tuple(sorted(f.keywords.items())))
+        return (f, ())
+    return ident(item.cue) + ident(item.outcome)
+
+
+def run_counts(results):
+    """Runs per account in the variant tables: (variants, variants plus neighbours, distinct runs).
+    Two runs are the same run when cue, way of trading and parameter value are the same, as when
+    'cut 5%' moved down is 'cut 4%'."""
+    seen = set()
+    total = 0
+    for res in results:
+        item = res["item"]
+        values = [item.param] + [res["moved"][side][0] for side in ["down", "up"] if res["moved"][side] is not None]
+        total += len(values)
+        seen.update(run_identity(item) + (float(v),) for v in values)
+    return len(results), total, len(seen)
+
+
+def lines_text(criteria, label):
+    """One sentence per account: the differences of one case and which of the three lines it meets."""
+    bits = []
+    for _, r in criteria[criteria["case"] == label].iterrows():
+        met = [n for n, column in [("1", "1 improves both"), ("2", "2 both moves improve both"),
+                                   ("3", "3 beats 90% of placebos")] if r[column]]
+        bits.append(f"{r['account']} account d Sharpe {r['d Sharpe']:+.3f}, d drawdown {r['d drawdown']:+.2f}, "
+                    f"lines met: {', '.join(met) if met else 'none'}")
+    return "; ".join(bits)
+
+
+def candidate_notes(results, criteria):
+    """For each whipsaw item that meets all three lines on at least one account: where it sits against the
+    wording of spec section 9 item 6 (2 to 3 closes, a flag change), with the same filter at 2 and 3 closes
+    and in its other form (flags / final target)."""
+    candidates = set(criteria[criteria["all three lines"]]["case"])
+    family = {(res["item"].family, res["item"].param): res["item"] for res in results if res["item"].family}
+    notes = []
+    for res in results:
+        item = res["item"]
+        if item.label not in candidates or not item.family:
+            continue
+        level = "the final target" if item.family.startswith("target") else "the six flags"
+        other = "the six flags" if item.family.startswith("target") else "the final target"
+        if item.param not in SPEC_PERSIST:
+            notes.append(f"'{item.label}': spec section 9 item 6 says a flag change should persist "
+                         f"{SPEC_PERSIST[0]} to {SPEC_PERSIST[-1]} closes. This candidate waits {int(item.param)} "
+                         f"closes, outside that range, and filters {level}. Its status rests on both departures.")
+        for n in SPEC_PERSIST:
+            same = family.get((item.family, n))
+            if same is not None and same is not item:
+                notes.append(f"The same filter inside the spec's range, '{same.label}': {lines_text(criteria, same.label)}.")
+        twin = family.get((TWIN[item.family], item.param))
+        if twin is not None:
+            notes.append(f"The same wait on {other}, '{twin.label}': {lines_text(criteria, twin.label)}.")
+    return notes
 
 
 # ------------------------------------------------------------------ section 9 item 1 as written: a measurement
@@ -1127,11 +1572,14 @@ def tail_sections(ctx):
     top, top_day = highest_drifted_leverage(market)
     leverages = [("200% (zero-flag state, at target)", RULES.calm_exposure),
                  (f"{top * 100:.0f}% (highest drifted leverage in the backtest, {top_day.date()})", top)]
-    falls = one_day_falls(market.spy_ret)
+    falls = one_day_falls(market.spy_ret, fund_ret=ctx.fund["Adj Close"].pct_change())
     one_day = one_day_table(falls, leverages)
     start_day = price_rules_first_day(ctx.inp.spy)
     windows = worst_windows(market.spy_ret, WINDOW, WINDOW_COUNT, first=start_day)
     replays = replay_table(ctx, windows)
+    scan = scan_windows(market, price_only_target(ctx.inp.spy), first=start_day)
+    funds = fund_scans(ctx, start_day)
+    fund = ctx.fund
     calm_windows = worst_windows(market.spy_ret, WINDOW, WINDOW_COUNT, first=start_day,
                                  eligible=calm_before(ctx.inp.spy))
     calm_replays = replay_table(ctx, calm_windows)
@@ -1141,8 +1589,10 @@ def tail_sections(ctx):
         f"SPY falls: the five worst close-to-close falls in `data/SPY.csv`, {idx[0].date()} to {idx[-1].date()}, "
         "dividend-adjusted closes.",
         "October 1987: FRED's daily SP500 series covers ten years only (the copy in `data/extra/` starts "
-        "2016-12-12), so it does not reach 1987. The row uses the known close-to-close fall of the S&P 500 on "
-        "19 October 1987, 20.47%. It is a stated figure, not downloaded.",
+        "2016-12-12), so it does not reach 1987. The first row uses the known close-to-close fall of the S&P 500 "
+        "on 19 October 1987, 20.47%. It is a stated figure, not downloaded.",
+        f"The {FUND} row is downloaded: the worst one-day fall of the Vanguard 500 Index fund's NAV before SPY "
+        f"existed (`data/extra/{FUND_FILE}`, Twelve Data, {fund.index[0].date()} on). It confirms the stated figure.",
         "Arithmetic: equity 1, position 2. SPY falls x in one session and nothing is traded. Loss = 2x. "
         "No interest, cost or dividend.",
         "Second start: the realistic account lets positions drift between trades, so leverage can sit above "
@@ -1154,13 +1604,15 @@ def tail_sections(ctx):
         one_day))
     out.append(Section("2. The one-day fall that reaches each maintenance level", bullets(
         "From equity 1 and the leverage shown, with no trade."), breach_table(leverages)))
+    state = window_state_table(ctx, windows)
+    already_on = int((state["trend flag at the close before"] & state["volatility exit at the close before"]).sum())
     out.append(Section("3. The five worst five-session SPY windows", bullets(
         f"Windows that do not overlap, {start_day.date()} to {idx[-1].date()}. The first year of SPY is left "
         "out because the volatility exit needs 262 sessions of history.",
         "The last four columns show the real state at the close before the window. In the backtest the "
         "strategy was not at 200% at the start of any of them where the column shows less than 200. "
         "The backtest starts in 2005, so earlier windows show a dash."),
-        window_state_table(ctx, windows)))
+        state))
     out.append(Section("4. The five windows replayed from a hypothetical 200% zero-flag state", bullets(
         "Start: the account holds 200% at the close before the window and the targets of that close and of "
         "the close before it are taken as 200%. This is hypothetical.",
@@ -1179,28 +1631,35 @@ def tail_sections(ctx):
         "A breach is not followed by a forced sale in this replay."),
         replays))
     out.append(Section("4b. The same replay for the worst windows that began with the price rules off", bullets(
-        "All five windows of section 3 began with the trend flag and the volatility exit already on, so the "
-        "rules cut at the first chance. This table takes the five worst windows whose close before had the trend "
+        f"{already_on} of the {len(windows)} windows of section 3 began with the trend flag and the volatility "
+        "exit already on, so there the rules cut at the first chance. This table takes the five worst windows whose close before had the trend "
         "flag off and the volatility exit off. Here the rules must first notice the fall.",
         f"Same replay and same columns as section 4. {start_day.date()} to {idx[-1].date()}.",
-        "For information. The five-day line of C10 is measured on the windows of section 3."),
+        "For information. The five-day line of C10 is measured on every window, in section 4c."),
         with_spy_fall(calm_replays, calm_windows)))
-    out.append(Section("5. October 1987, five sessions: stated closes, assumed positions", bullets(
-        "S&P 500 closes of 12 to 19 October 1987: 309.39, 314.52, 305.23, 298.08, 282.70, 224.84. "
-        "These are stated figures, not downloaded.",
-        "No price history before the window was available, so the trend flag and the volatility exit cannot be "
-        "worked out for 1987. Each row assumes a position path. Only the first row needs no assumption.",
-        "Not part of the five-day line of C10, which is measured on SPY windows on record in section 4. "
-        "It is shown because C10 names an October 1987 size day.",
-        "No interest, cost or dividend. Positions drift."),
-        stated_1987_table()))
+    out.append(Section("4c. Every five-session SPY window: the worst account losses with the rules on schedule", bullets(
+        f"Sections 3 to 4b pick windows by SPY's own fall. That misses the worst account loss. The first two "
+        f"sessions are always held at 200%, so what counts is the fall of those two sessions, not SPY's five-session total.",
+        f"Here every five-session window is replayed the same way: {len(scan)} windows with a first session from "
+        f"{scan['from'].iloc[0]} to {scan['from'].iloc[-1]}. Start at 200% in the hypothetical zero-flag state, "
+        "price rules only, 2-session lag, rules on schedule.",
+        "The table shows the five largest losses of the realistic account among windows that do not overlap. "
+        f"The largest loss of the spec account over all windows is {scan['loss after 5, spec %'].max():.2f}% "
+        f"(window from {worst_row(scan, 'loss after 5, spec %')['from']}).",
+        "This is the value used for the five-day line of C10 on SPY's record."),
+        worst_of_scan(scan)))
+    out.extend(fund_sections(ctx, funds))
     out.append(Section("6. Criterion C10: measured values next to its lines", bullets(
-        "C10 pass: the one-day loss leaves equity above a 25% maintenance requirement; the five-day loss, with "
-        "the rules acting on schedule, costs under 50% of the account. C10 fail: a one-day fall on record "
-        "forces a sale.",
+        "C10 test: worst one-day and five-day SPY falls on record (including an October 1987 size day) from a "
+        "zero-flag state. C10 pass: the one-day loss leaves equity above a 25% maintenance requirement; the "
+        "five-day loss, with the rules acting on schedule, costs under 50% of the account. C10 fail: a one-day "
+        "fall on record forces a sale.",
         "The start is 200% at target, as the criterion says. The drifted start is in section 1 for information.",
+        "Five-day value: the worst account loss over every five-session window (section 4c), not only over the "
+        "windows with the largest SPY fall.",
+        *fund_reading_notes(ctx, funds),
         "This file gives no verdict on the decision rule."),
-        c10_lines(one_day, replays, calm_replays)))
+        c10_lines(one_day, scan, replays, calm_replays, funds)))
     out.append(Section("7. History: sessions held at 200% on which SPY fell more than 3%", bullets(
         f"Backtest, baseline rules, {first} to {last}.",
         "Leverage before and after: the realistic (drifting) account at the previous close and at that close."),
@@ -1243,7 +1702,12 @@ def items_sections(ctx, results, draws, seed):
             "One cue (liquidity above its level 63 sessions earlier) drives both the liquidity stress flag and "
             "the liquidity leg of the re-entry gate, so both move together.",
             "Parameter moves: 7 days to 6 and 8; 14 days to 11 and 17.",
-            "Placebo: the liquidity cue shifted in time, in the flag and the gate together."),
+            "Placebo for line 3: the baseline's own liquidity cue is kept. Only the days on which the lagged cue "
+            "differs from it are shifted in time. So a placebo changes the same number of days as the lag does, "
+            "at other dates.",
+            "An earlier version shifted the whole liquidity cue. That placebo also destroys the baseline's own "
+            "liquidity signal, so the unlagged baseline already beats nearly all of them, and line 3 could not tell "
+            "a helpful lag from a harmless one. Section 20 shows both placebos."),
         "b": bullets(
             "Spec section 9 item 2. Cue: RSP / SPY (dividend-adjusted closes) below its 200-session mean.",
             "RSP: `data/extra/RSP.csv`, from 2003-05-01, so the mean exists before 2005.",
@@ -1264,19 +1728,26 @@ def items_sections(ctx, results, draws, seed):
             "version. It only removes the next session.",
             "The cut applies at any position above zero, not only at 200%.",
             "Placebo: the trigger days shifted in time. On a shifted day the low has usually not reached the "
-            "level, and the sale is then at that day's close.",
+            "level, and the sale is then at that day's close. For the trigger-level rows this favours the real "
+            "variant, which gets the optimistic fill while the placebo usually does not.",
             "Parameter moves: X to 0.8 X and 1.2 X."),
         "d": bullets(
             "Spec section 9 item 6. The filter works on the final target. A cut is traded once the target has "
             "been below the traded target on N closes in a row; an increase once it has been above on N closes "
             "in a row. Then the usual 2-session lag applies.",
-            "Spec item 6 speaks of a flag change that must persist. The task tests a change of target, which "
-            "also covers the volatility exit and the re-entry override.",
+            "Spec item 6 speaks of a flag change that must persist. The first nine rows test a change of "
+            "target, which also covers the volatility exit and the re-entry override.",
             "N = 1 is no filter (the baseline).",
             "Parameter moves, whole closes: 3 to 2 and 4; 5 to 4 and 6. For N = 2 the lower neighbour is N = 1, "
             "the baseline itself, so only the upper neighbour (3) is run and line 2 rests on it alone.",
             "Placebo: a filter has no cue of its own. The cue used is the set of closes on which the filter "
-            "holds a trade back. Shifted in time, the target is frozen on those closes instead."),
+            "holds a trade back. Shifted in time, the target is frozen on those closes instead.",
+            "Flag level rows: the same filter on each of the six stress flags, which is the wording of spec item 6 "
+            "(a flag change must persist). A flag turning off waits: the flag stays on until it has been off N "
+            "closes in a row. A flag turning on waits: the reverse. The volatility exit, the recovery flags and "
+            "the re-entry gate are not filtered. Placebo: each flag's hold-back closes shifted in time, all six "
+            "by the same number of sessions.",
+            "Spec item 6 names 2 to 3 closes. N = 5 is outside that range and was added by the task."),
         "e": bullets(
             "Spec section 9 item 7. On days when 200% is not allowed, the zero-flag exposure is 100%.",
             "Task wording: 200% allowed only if SPY's close is within X% of its highest close of the last 252 "
@@ -1301,21 +1772,28 @@ def items_sections(ctx, results, draws, seed):
         "placebos beaten: percent of placebo versions with a lower Sharpe above cash (or a deeper drawdown).",
         "Three decimals here, because some differences are smaller than 0.01."),
         criteria, digits=3))
+    spec_notes = candidate_notes(results, criteria)
     out.append(Section(f"{number + 1}. Candidate or not", bullets(
         "Candidate = all three lines hold on both accounts. A candidate is not adopted here. It would need a "
         "later, separately approved change.",
-        f"{len(results)} variants were tested. With that many, one or two can meet the lines by chance."),
+        f"{len(results)} variants were tested. With that many, one or two can meet the lines by chance.",
+        *spec_notes),
         candidate_table(criteria)))
     halves = halves_table(ctx, results, criteria)
     half_notes = bullets(
         "Only items that meet all three lines on at least one account are shown. The lines themselves are "
         "full-period lines; this table is for information.",
-        "2005-17 and 2018-end, the two parts used in the spec's section 6.")
+        "2005-17 and 2018-end, the two parts used in the spec's section 6.",
+        *spec_notes)
     if len(halves) == 0:
         half_notes = bullets("No item meets all three lines on either account, so there is nothing to show.")
     out.append(Section(f"{number + 2}. Items that meet all three lines, in each part of the period", half_notes, halves))
     out.append(Section(f"{number + 3}. Where the placebo versions landed", bullets(
-        f"{draws} placebo versions per item, seed {seed}."), placebo_spread_table(results)))
+        f"{draws} placebo versions per item, seed {seed}.",
+        "The liquidity lag has two sets of rows. The first is the placebo used for line 3 (only the changed days "
+        "are shifted). The rows marked 'whole cue shifted' are the earlier placebo. Its median Sharpe is far "
+        "below the baseline's, which is why it is not used: it tests the liquidity signal, not the lag."),
+        placebo_spread_table(results)))
     out.append(Section(f"{number + 4}. Section 9 item 1 as written: does SPY lag liquidity?", bullets(
         f"A description, not a trading test. {first} to {last}.",
         "Each session is sorted by whether core liquidity was above its level 63 sessions earlier, as known "
@@ -1328,31 +1806,40 @@ def items_sections(ctx, results, draws, seed):
     return out
 
 
-def caveat_section(ctx, number):
+def caveat_section(ctx, number, results=()):
     o = ctx.ohlc
     low = (o["Low"] / o["Close"].shift(1) - 1).dropna()
     worst_low, worst_day = low.min() * 100, low.idxmin().date()
     after = after_fall(RULES.calm_exposure, -low.min())
+    variants, runs, distinct = run_counts(results)
     return Section(f"{number}. Caveats", bullets(
-        "October 1987 is not in the data. SPY starts in 1993 and FRED's SP500 series covers ten years. The "
-        "20.47% fall and the six closes of section 5 are stated figures. The rules could not be run on 1987.",
+        f"October 1987: SPY starts in 1993 and FRED's SP500 series covers ten years. The price rules were run on "
+        f"the {FUND} fund's NAV instead (sections 5 to 5c). A fund NAV is a proxy: one price a day, no intraday "
+        "low, and two capital-gain distributions that the series does not adjust for. Only the trend flag and the "
+        "volatility exit were run for 1987. The 20.47% fall and the six closes of section 5d are stated figures.",
+        "Which price basis the trend flag is read on decides the 1987 result. The dividend-adjusted basis is the "
+        "one the backtest uses.",
         "The one-day arithmetic uses closes. Inside a session the fall can be deeper, and a broker can call "
         f"margin inside the session. The deepest low against the prior close in `data/extra/SPY_ohlc.csv` is "
         f"{worst_low:.2f}% on {worst_day}. From 200% that leaves equity / position at {after['ratio'] * 100:.1f}%.",
         "The 25%, 30% and 50% levels are examples. A broker can raise its requirement in a crisis without notice.",
         "A 2x daily ETF is not modelled. It cannot get a margin call, and it resets its leverage every day.",
-        "The replay of section 4 is hypothetical. The strategy held 0% at the start of all five windows in the "
-        "backtest. The trend flag and the volatility exit were already on, so the replay cuts at the first chance. "
-        "Section 4b and the no-trade rows show what happens without that head start.",
+        "The replays are hypothetical. Section 3 shows what the backtest really held at the start of each of "
+        "the five windows with the largest SPY fall. Where the trend flag and the volatility exit were already on, "
+        "the replay cuts at the first chance. Sections 4b and 4c and the no-trade rows show what happens without "
+        "that head start.",
         "In the replays a maintenance breach is flagged but no forced sale is simulated.",
         "Emergency cut: a sale at the trigger level is optimistic. Daily bars do not show the fill of a stop "
         "order in a fast market. The rows sold at the close are the cautious reading.",
-        "Line 3 needs a placebo, and two choices were made here that the criteria file leaves open: the measure "
-        "(Sharpe above cash) and, for the whipsaw filter, what the cue is (the closes on which a trade is held back).",
+        "Line 3 needs a placebo, and three choices were made here that the criteria file leaves open: the measure "
+        "(Sharpe above cash), for the whipsaw filter what the cue is (the closes on which a trade is held back), "
+        "and for the liquidity lag which days are shifted (only the days the lag changes).",
         "Whipsaw filter with N = 2 has no lower neighbour other than the baseline, so its line 2 rests on N = 3 alone.",
         "The liquidity lag is in whole calendar days, so the 20% moves are 6 and 8 days, and 11 and 17 days.",
-        f"{len(ITEMS)} variants, each with two neighbours, were measured on one history. A variant can meet all "
-        "three lines by chance. Section 19 shows where in the period any such variant made its gain.",
+        f"{variants} variants were measured on one history, each with two neighbours, except the whipsaw rows "
+        f"with N = 2, which have one. That is {runs} runs on each account. Some neighbour runs are the same run "
+        f"as another variant (cut 5% moved down is cut 4%), so {distinct} of them are distinct. A variant can meet "
+        "all three lines by chance. Section 19 shows where in the period any such variant made its gain.",
         "Capital-gains tax, CAD/USD and Canadian income tax are not modelled, as in Phase 4."))
 
 
@@ -1372,7 +1859,7 @@ def sections(ctx, results, draws=DRAWS, seed=SEED):
         "No rule was changed. Every case that was run is in a table.",
         f"Random draws: {draws} per section 9 item, seed {seed}."))
     parts = [head] + tail_sections(ctx) + items_sections(ctx, results, draws, seed)
-    return parts + [caveat_section(ctx, 22)]
+    return parts + [caveat_section(ctx, 22, results)]
 
 
 def render_markdown(parts, title=TITLE):
@@ -1427,7 +1914,13 @@ def main(argv=None):
     ap.add_argument("--extra-dir", default=None, help="folder of RSP.csv and SPY_ohlc.csv (default: <data-dir>/extra)")
     ap.add_argument("--draws", type=int, default=DRAWS, help=f"placebo versions per item (default {DRAWS})")
     ap.add_argument("--seed", type=int, default=SEED, help=f"seed of the placebo shifts (default {SEED})")
+    ap.add_argument("--fetch-fund", action="store_true",
+                    help=f"download {FUND_FILE} (Twelve Data) into the extra folder, write {TAIL_MANIFEST}, and stop")
     a = ap.parse_args(argv)
+    if a.fetch_fund:
+        d = fetch_fund(a.extra_dir or extra_folder(a.data_dir))
+        print(f"{FUND_FILE}: {len(d)} rows, {d.index[0].date()} to {d.index[-1].date()}")
+        return
     began = time.time()
     print(f"seed {a.seed}, {a.draws} placebo draws per item", file=sys.stderr)
     ctx = load_context(a.data_dir, a.extra_dir)

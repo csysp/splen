@@ -1,0 +1,104 @@
+# Phase 5 verdict
+
+Written 14 December 2026. Lines applied as written in `05-CRITERIA.md` (commit 996a2c8, not edited). Source of every number: the five results files `05-params.md`, `05-ablation.md`, `05-bootstrap.md`, `05-history.md`, `05-tail-and-open-items.md`. All five modules ran; none is missing. Unless a row says otherwise, numbers are for 3 January 2005 to 11 December 2026 (5,521 sessions).
+
+## Verdict: REDUCE, by one criterion
+
+- The decision rule gives **reduce**: three of C2, C3, C5, C6, C7, C8 are not passes. Three is the lowest count that triggers it.
+- No criterion fails outright. The stop conditions are not met. C1, C4, C9 and C10 do not trigger reduce.
+- All three "not passes" (C2, C3, C5) come from a choice the criteria file left open. Each is counted as not a pass because it could not be measured as written. If the owner rules any one of them a pass by a dated note, the same rule reads **go**.
+- Nothing was changed in the code. The rules still say 200% when no flag is on. The cap is the owner's decision (card Q-27).
+
+## Criteria table
+
+"Spec" is the section 4.8 account. "Realistic" is the Phase 4 account (5 bp, margin at fed funds + 2.5%, 15% withholding, drifting margin).
+
+| # | Measured | Lines (pass / fail) | Standing |
+| --- | --- | --- | --- |
+| C1 | Share of resamples at or below zero: 3.36% to 4.55% spec, 6.86% to 9.13% realistic, over blocks 10 to 252, 40,000 resamples each | 10% or less / more than 25% | **Pass** at every block on both accounts |
+| C2 | Share with drawdown shallower than SPY's: block 10: 85.0% spec, 84.0% realistic; block 21: 88.5%, 87.0%; block 63: 91.5%, 90.1% (on the line); block 126: 92.7%, 91.4%; block 252: 94.1%, 93.0% | 90% or more / under 75% | **Not measured as written** (no block length named). Between the lines at blocks 10 and 21. Not a pass |
+| C3 | ±20% moves kept: 60 of 60 on both accounts. Largest lead lost by one move: 16.2% spec, 20.5% realistic. Baseline best point: 12 of 33 parameters by Sharpe with ties; by drawdown 5 of 33 strictly (4 realistic), 18 of 33 with ties | 80% kept and no move over half the lead / under 60%, or baseline best on more than half | Pass line met. Fail clause **not measured as written** (no measure of "best", no rule for ties; one reading is over half). Three whole-number thresholds cannot move 20%. Not a pass |
+| C4 | Real rules beat placebos on Sharpe: lowest of 10 families 96.4% (1,000 draws); the same family over every offset 95.07%; pooled 99.1% | 95% or more / under 80% | **Pass**, by 0.07 points in the worst family |
+| C5 | Real re-entry beats random dates (any day, as worded): Sharpe 99.6%, return 99.9%, drawdown 44.0% spec and 46.3% realistic | 90% or more / under 60% | **Not measured as written** (no metric named). Pass on Sharpe and return, under the fail line on drawdown. Not a pass |
+| C6 | 14 February 1994 to 31 December 2004, rules as frozen: return 3.01 points a year above SPY, drawdown −23.82% against −47.52% | Shallower drawdown and no more than 1 point below / deeper, or more than 3 below | **Pass** (realistic account: +2.50, −24.84% against −47.77%) |
+| C7 | RSP, QQQ, EFA with US signals: drawdown cut 60.8%, 40.1%, 38.8%; Sharpe 0.79, 0.82, 0.53 against 0.47, 0.63, 0.28 for buy and hold | 2 of 3 or more / 0 of 3 | **Pass**, 3 of 3 |
+| C8 | Realistic account, one session late: 13.98% a year against 10.01% for SPY after withholding, lead +3.97; drawdown −25.45% | Lead 2 or more and shallower than −30% / lead under 1, or deeper than −35% | **Pass** |
+| C9 | Realistic account, Sharpe at 100% / 130% / 200%: 0.7595 / 0.7613 / 0.7388. 200% is 0.0225 below the best. Drawdown 1.16 points deeper than at 100% | Within 0.03 and at most 5 points / more than 0.05, or more than 10 points | **Pass**, Sharpe margin 0.0075 |
+| C10 | One day: a 20.47% fall leaves equity at 37.1% of the position. Five days on SPY's record (8,261 windows, 1994 to 2026), rules on schedule: worst loss 28.1% realistic, 27.1% spec. Falls that force a sale at 25%: 0 of 7 | Equity above 25% and five-day loss under 50% / a one-day fall forces a sale | **Pass** as worded (SPY's record). See the 1987 note below |
+
+**C10 and October 1987.** SPY starts in 1993. The five sessions to 19 October 1987, replayed on the VFINX fund, cost 57.3% (realistic) and 52.6% (spec) with the price rules on dividend-adjusted NAV, the basis the backtest uses. On NAV as published the loss is 49.3% and 47.1%. If that window counts, the five-day pass line is not met. The fail line is not triggered either way, so the decision rule does not change.
+
+## Decision rule, step by step
+
+| Rule | Check | Result |
+| --- | --- | --- |
+| Stop if C1 and C4 both fail | Both pass | No |
+| Stop if C6 and C7 both fail | Both pass | No |
+| Reduce if C9 or C10 fails | Neither fails | No |
+| Reduce if C1 or C4 is between the lines | Both pass | No |
+| Reduce if three or more of C2, C3, C5, C6, C7, C8 are not passes | C2, C3, C5 are not passes: three | **Yes** |
+| Go otherwise | | Not reached |
+
+## Removal candidates
+
+- Line: removal improves return by 0.5 points a year or more and drawdown by 2 points or more.
+- **None**, on either account, of 16 pieces removed one at a time.
+- Closest: the credit_turn recovery flag (+0.30 points return, +1.20 points drawdown, spec account).
+- Removing the vol stress flag adds 1.37 points of return (spec) but leaves the drawdown as it is (+0.01). Not a candidate.
+- The re-entry would become a removal candidate under C5's fail clause only if drawdown is the C5 metric. Removing it costs 2.22 points of return a year (spec) for a drawdown 2.18 points shallower, so the ablation line does not list it.
+
+## Spec section 9 items
+
+36 variants were run. None is adopted.
+
+| Item | What was run | Candidate |
+| --- | --- | --- |
+| 1 Liquidity lag | Liquidity read 1 and 2 weeks later; SPY return by liquidity state at lags of 0 to 63 sessions (no clear lag) | No |
+| 2 SPY against RSP | RSP/SPY as a seventh flag, and in place of the rotation flag | No |
+| 3 Black-swan response | Intraday cut at 3%, 4%, 5%, 7%, two fill rules: worse on Sharpe in 7 of 8. VIX cap, tail hedge and a 2x ETF were not run | No |
+| 4 Review rules | Carried into `05-CRITERIA.md`, "Live run" | Not a test |
+| 5 Pivot signal | Fed funds cut as a gate leg: drawdown 22.9 points deeper. FOMC wording, dot plot and implied cuts were not run (no data) | No |
+| 6 Whipsaw | 9 filters on the final target, 9 on the flags | **One: "increases wait 5 closes"** |
+| 7 No 2x until the correction is over | 200% only near the 252-day high (3 levels), or after 10 quiet closes | No |
+
+The one candidate adds 0.059 Sharpe and 1.12 drawdown points (spec), 0.083 and 2.14 (realistic). It waits 5 closes where the spec says 2 to 3, and those two fail line 1 on the spec account. It filters the final target; the flag-level form fails line 2. Its gain is all in 2018 to 2026; in 2005 to 2017 it is worse (−0.05 Sharpe, spec). With 36 variants, one can meet the lines by chance.
+
+## Five things that most limit confidence
+
+1. **One history, and the lead is mostly 2008 to 2009.** Without calendar 2008 and 2009 the lead over the same-volatility mix falls from 5.64 to 1.85 points a year (spec) and from 4.46 to 0.83 (realistic). Without the five largest SPY drawdown episodes it is negative (−2.70 and −3.16).
+2. **The point-in-time period shows little.** Before 25 May 2011 the finance flag reads revised NFCI. From that date to 11 December 2026 the realistic account's mean daily lead over SPY is 0.25 points a year (t = 0.1), and it trails the same-exposure mix by 0.66. C1 on that period would be 23.8% (spec, between) and 36.4% (realistic, past the fail line) at block 63.
+3. **The rules were chosen on this history and many variants were tested.** No t-statistic of the lead reaches 2 at the rule-of-thumb lag (largest 1.99, 2005 to 2026). Placebos show the timing of the flags matters; they do not show the thresholds are not fitted.
+4. **The verdict sits on thin margins and open wording.** C9 passes by 0.0075 Sharpe, C4's worst family by 0.07 points, C2 is on the line at block 63, and three criteria turn on choices the file did not make.
+5. **The out-of-sample and tail tests are weaker than they look.**
+   - C6 never tests 200%: exposure could not pass 100% on 84% of the days before 2005. With the step on for the whole span (treatments B and D) the drawdown is deeper than SPY's (−48.90%, −52.09% against −47.52%).
+   - In the one window before 2005 where every input exists (28 March 2003 to 31 December 2004, a rising market) the drawdown is deeper than SPY's (−14.13% against −7.53%, spec account), which taken alone meets C6's fail line. The C6 pass rests on the pre-registered whole-span row.
+   - C7's three assets share the US signals and the same 2005 to 2026 period.
+   - C8's delay raised the whole-period return, but one session late was worse in 2 of 4 sub-periods (2005 to 2009 and 2020 to 2026).
+   - No forced sale is simulated, and a broker can raise its requirement in a crisis.
+
+## What this means for the live allocation
+
+- The run is a $100,000 paper account. At the 11 December 2026 close the target is 100% (four flags on, re-entry active). A cap on calm exposure changes nothing today.
+- The cap matters on the first day with no flag on. The tracker would then print 200%. The verdict says not to go there: hold at most 130% or 100% on calm days.
+- The overlay itself stays. No stop condition is met and no piece is a removal candidate.
+- What the cap costs in the backtest (realistic account, 2005 to 2026):
+
+| Calm exposure | Return per year | Sharpe above cash | Worst drawdown |
+| --- | --- | --- | --- |
+| 200% (the rule now) | 13.66% | 0.74 | −23.33% |
+| 130% | 11.86% | 0.76 | −22.26% |
+| 100% | 11.00% | 0.76 | −22.17% |
+
+- The cap gives up 1.8 to 2.7 points a year for a drawdown about 1 point shallower in this history. What it buys is in the tail the history lacks: a 20.47% day costs 40.9% of the account at 200% and 26.6% at 130% (plain arithmetic, 1.3 × 20.47). The five-day 1987 replay was not run at 130%.
+- The criteria do not say which cap. 130% has the best Sharpe of the three by 0.002.
+
+## What would change the verdict
+
+- **To go:** a dated owner note that fixes any one of: the C2 block length at 63 or more on the spec account (126 or more on the realistic account); the C5 metric as Sharpe or return; a C3 reading in which a drawdown tie is not "best". Such a note would be written after the results were seen, and should say so.
+- **Further toward reduce or stop:** a ruling that the 1987 five-day window counts in C10 still does not fail C10. Stop needs C1 and C4 both failing, or C6 and C7 both failing; neither is close on 2005 to 2026.
+- **Later evidence:** the live-run lines of `05-CRITERIA.md` (review after 3 re-entries or 12 months; revisit if trailing SPY by more than 5 points over 12 months with no crash; pause past a −30% drawdown).
+- **Not available today:** S&P 500 daily data before 1993 with all rule inputs, a second dividend source, and NFCI vintages before 2011.
+
+## Re-run
+
+`python robust_params.py --markdown`, `robust_ablation.py`, `robust_bootstrap.py`, `robust_history.py`, `robust_tail.py` (same flag) each print their results file. Seeds are fixed and printed. Run times are about 135 s, 265 s, 545 s, 4 s and 590 s.

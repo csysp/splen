@@ -1,6 +1,6 @@
 # Open questions and grey areas
 
-Updated 13 December 2026. The master spec (`TRADING_ENGINE_MASTER_SPEC.md`) is followed wherever it gives an answer. Each card below is a point where the spec is silent, contradicts itself, contradicts the code, or contradicts something the owner said on 13 December. Until a card is answered, the **default** listed on it applies.
+Updated 14 December 2026. The master spec (`TRADING_ENGINE_MASTER_SPEC.md`) is followed wherever it gives an answer. Each card below is a point where the spec is silent, contradicts itself, contradicts the code, or contradicts something the owner said on 13 December. Until a card is answered, the **default** listed on it applies.
 
 Measured figures come from the repo code on data downloaded 13 December 2026 (2005 to 11 Dec 2026). Unless a card says otherwise, they were measured before Amendment 1, on the baseline of that time (revised NFCI): 15.83%/yr, worst drawdown −20.68%.
 
@@ -25,6 +25,7 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 - **Owner said (13 Dec):** the signal is acted on daily and the weekly report is a recap.
 - **Gap:** nothing in the repo or the spec runs daily. A Saturday-only check acts up to four sessions late on most changes, and at 200% that delay is the largest unmodelled risk.
 - **Measured 13 Dec 2026:** acting one session late gives 16.11%/yr with a −22.70% drawdown; acting only on the week's last session gives 17.06% and −24.35%; five sessions late 15.67% and −24.95%. Delay deepens drawdowns by 2 to 4 points; it does not reduce the long-run return in this sample.
+- **Measured in Phase 5 (14 Dec 2026, current baseline, `phases/05-params.md` section 3):** one session late gives 15.51%/yr and −24.92% on the spec account. The whole-period gain from delay is not uniform: one session late is worse than on time in 2005 to 2009 (11.08% against 14.32%) and in 2020 to 2026 (19.16% against 21.35%). Do not read it as "waiting helps".
 - **Default:** plan assumes a daily run will be built (Phase 6). Until then the results describe a process that is not being operated.
 
 ### Q-04 Account, instrument and currency
@@ -95,6 +96,52 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 - **Finding:** the Twelve Data price file shows no SPY dividend on 16 December 2005 or in September 2012. The spec's own build used Alpha Vantage dividends.
 - **Effect:** small on results; it slightly understates SPY and the strategy in those two years.
 - **Default:** keep the Twelve Data series. Cross-check against a second dividend source before Phase 5.
+- **Found in Phase 5 (14 Dec 2026, `phases/05-history.md` section 11):**
+  - The gap is confirmed as far as it can be. IVV, another S&P 500 fund from the same vendor, shows four dividends in each year; SPY shows three. IVV's total return is 4.86% against 4.27% in 2005 and 16.04% against 15.36% in 2012. In 2004, 2006, 2011 and 2013 the two agree within 0.1 points.
+  - Size: about 0.40 points in 2005 and 0.54 in 2012. The rules held 100% on both days, so SPY and the rules are understated alike, by about 0.04 points a year over 2005 to 2026. No lead changes.
+  - New: the SPY file has no dividend in 1993 and 1994 and three in 1995. SPY over 1994 to 2004 is understated by about 0.3 points a year, so the C6 lead (+3.01) is overstated by about 0.1.
+  - New: QQQ has no dividend in the file from 2000 to 2011; RSP lacks September 2012. The C7 count (3 of 3) does not move.
+  - No second source could be reached: FRED has no total-return series, and Twelve Data's dividends endpoint answers 403 on this plan. IVV is a second fund, not a second source.
+- **Still open:** see Q-31.
+
+### Q-27 Phase 5 verdict is "reduce": which cap on calm days?
+- **Finding (14 Dec 2026, `phases/05-VERDICT.md`):** the pre-registered rule gives reduce, by one criterion. The criteria say "cap calm exposure at 130% or 100%" and do not say which.
+- **Measured, realistic account, 3 Jan 2005 to 11 Dec 2026:**
+
+| Calm exposure | Return per year | Sharpe above cash | Worst drawdown | A 20.47% day costs |
+| --- | --- | --- | --- | --- |
+| 200% (rule now) | 13.66% | 0.74 | −23.33% | 40.9% |
+| 130% | 11.86% | 0.76 | −22.26% | 26.6% |
+| 100% | 11.00% | 0.76 | −22.17% | 20.5% |
+
+- **Effect today:** none. The target at the 11 December 2026 close is 100%. The cap matters on the first day with no flag on, when the tracker will print 200%.
+- **Default:** code and tracker unchanged (200%), because only the owner changes a rule. The verdict stands as a recommendation until answered.
+- **Recommendation:** 130%, as a dated Amendment 2 to the spec, before the next day with no flag on. It has the best Sharpe of the three and was the rule before D5. Until the amendment, treat any tracker order above 130% as needing the owner's sign-off.
+
+### Q-28 Three wordings the criteria left open (they decide go against reduce)
+- **Finding:** C2, C3 and C5 could not be measured as written, so each was counted as not a pass. A ruling that any one is a pass turns the verdict to go. The criteria file allows a change only by a dated note that says why.
+- **C2, block length:** 84.0% to 94.1% over blocks of 10 to 252 sessions (2005 to 2026). It passes from block 63 on the spec account and from 126 on the realistic account; it is between the lines at 10 and 21.
+- **C5, metric:** the real re-entry beats 99.6% of random dates on Sharpe and 99.9% on return, but 44.0% (spec) and 46.3% (realistic) on drawdown, which is under the fail line.
+- **C3, "best point":** by Sharpe the baseline is best or tied on 12 of 33 parameters. By drawdown it is strictly best on 5 and tied on 13 (spec account; 4 and 14 on the realistic account), which is 18 of 33 and over half. Also open: the account, and three whole-number thresholds that 20% cannot move (one step on "recovery flags needed", 2 to 1, loses 55.3% of the lead on the realistic account).
+- **Default:** no ruling; all three stay "not a pass" and the verdict stays reduce.
+- **Recommendation:** leave them unruled. A ruling made after the results are seen is weaker than the lines it edits, and the weak post-2011 evidence and the 1987 replay point the same way as reduce. Fix all three wordings before the next review.
+
+### Q-29 Does the October 1987 five-day window count in C10?
+- **Finding:** C10 as worded reads SPY's record (from 1993): worst five-session loss 28.1%, pass. Replayed on the VFINX fund, the five sessions to 19 October 1987 cost 57.3% of the realistic account on dividend-adjusted NAV (the backtest's basis) and 49.3% on NAV as published. The rules were still at 200% on the crash day because both price rules first turned on at the close of 16 October.
+- **Effect on the verdict:** none either way. The C10 fail line (a forced sale at 25% maintenance) is not triggered.
+- **Default:** C10 is a pass as worded; the 1987 replay is reported beside it.
+- **Recommendation:** treat it as the main reason to take the cap in Q-27, and do not ask for a rule change from one window.
+
+### Q-30 The one section 9 candidate: "increases wait 5 closes"
+- **Finding:** of 36 variants, one meets all three lines on both accounts: an increase in the target must persist 5 closes before it is traded (+0.059 Sharpe and +1.12 drawdown points on the spec account, 2005 to 2026).
+- **Against it:** the spec says 2 to 3 closes, and those fail line 1 on the spec account. The flag-level form fails line 2. The gain is all in 2018 to 2026; in 2005 to 2017 it is worse. One hit in 36 can be chance.
+- **Default:** not adopted; no further work.
+- **Recommendation:** drop it. Revisit only if the live run shows whipsaw costs.
+
+### Q-31 Dividend data: pay for a second source?
+- **Finding:** see Q-26. Missing dividends are confirmed in SPY (1993 to 1995, December 2005, September 2012), QQQ (2000 to 2011) and RSP (September 2012). The effect on every lead measured is about 0.1 points a year or less, but it is an estimate.
+- **Default:** keep the Twelve Data files; nothing corrected.
+- **Recommendation:** get one independent total-return series for SPY (an Alpha Vantage key, as the spec's own build used, or an allowed host with S&P 500 total return) and re-run `report.py` and `robust_history.py` once.
 
 ## B. Wording gaps: small effect, default chosen
 
@@ -118,7 +165,7 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 - **Q-20 Record keeping.** The spec carries dollar values forward from the doc's weekly log. Nothing stores the daily signal, target and fill. Default: add an append-only ledger in Phase 6; the doc log stays the owner's view.
 - **Q-21 Cboe history.** **Built 13 Dec 2026:** `python fetch_data.py --cboe --cftc` downloads the put/call and positioning files; a full run takes about 17 minutes. It has not been run into this session's `data/` yet, so `paper.py` has only been run on a scratch copy.
 - **Q-22 The scheduled Saturday task** lives outside the repo (a Claude scheduled task). Its prompt is not in version control.
-- **Q-23 Spec section 9 open items** (liquidity lag, SPY against RSP switching, black-swan response, review rules, pivot signal, whipsaw filter, no 2× until correction over): none has a test yet. Planned for Phase 5.
+- **Q-23 Spec section 9 open items** (liquidity lag, SPY against RSP switching, black-swan response, review rules, pivot signal, whipsaw filter, no 2× until correction over): **Tested 14 Dec 2026** (`phases/05-tail-and-open-items.md`): 36 variants, none adopted, one candidate (Q-30). Not run for lack of data or scope: a VIX-based leverage cap, a tail hedge, a 2× ETF, FOMC wording, the dot plot and market-implied cuts.
 
 ## Answered by the spec (no longer open)
 

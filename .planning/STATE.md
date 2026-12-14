@@ -1,9 +1,46 @@
 # State
 
-**Updated:** 13 December 2026
+**Updated:** 14 December 2026
 **Branch:** `claude/fervent-wright-ohfkgj`
 **Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (frozen version 1.0, plus Amendment 1 of 13 December 2026)
-**Current phase:** Phases 1 to 4 built on the defaults; Phase 5 (robustness) started with Amendment 1. Open questions carded in `OPEN-QUESTIONS.md`.
+**Current phase:** Phases 1 to 5 done on the defaults. Phase 5 verdict: **reduce**, waiting for the owner (Q-27 to Q-31). Phase 6 not started. Open questions carded in `OPEN-QUESTIONS.md`.
+
+## Phase 5: robustness and verdict (14 December 2026)
+
+Verdict: `phases/05-VERDICT.md`. Criteria: `phases/05-CRITERIA.md`, committed in 996a2c8 before any test ran and not edited since. All numbers below are for 3 January 2005 to 11 December 2026 unless a row says otherwise.
+
+**Verdict: reduce** (keep the overlay, cap exposure on calm days at 130% or 100%). No rule or default was changed. Nothing from this phase's fixes and verdict is committed yet.
+
+- The decision rule gives reduce because three of C2, C3, C5, C6, C7, C8 are not passes. Three is the lowest count that triggers it.
+- All three (C2, C3, C5) are "not measured as written": the criteria file names no block length, no measure or tie rule for "best point", and no metric for the re-entry placebo. A dated owner ruling on any one of them would make the same rule read go.
+- No criterion fails outright and no stop condition is met.
+
+| # | Measured | Standing |
+| --- | --- | --- |
+| C1 | 3.36% to 4.55% (spec account), 6.86% to 9.13% (realistic), blocks 10 to 252 | Pass |
+| C2 | 84.0% to 94.1% depending on block length; 90.1% at block 63 on the realistic account | Not a pass |
+| C3 | 60 of 60 moves kept; largest lead lost 20.5%; baseline best or tied by drawdown on 18 of 33 parameters, by Sharpe on 12 | Not a pass |
+| C4 | Lowest family 96.4% (95.07% over every offset); pooled 99.1% | Pass |
+| C5 | Sharpe 99.6%, return 99.9%, drawdown 44.0% (spec) and 46.3% (realistic) | Not a pass |
+| C6 | 1994 to 2004: +3.01 points a year over SPY, drawdown −23.82% against −47.52% | Pass |
+| C7 | RSP, QQQ, EFA: 3 of 3 | Pass |
+| C8 | One session late: +3.97 points a year over taxed SPY, drawdown −25.45% | Pass |
+| C9 | Sharpe at 200% is 0.0225 below the best (130%); drawdown 1.16 points deeper than at 100% | Pass, margin 0.0075 |
+| C10 | A 20.47% day leaves equity at 37.1% of the position; worst five sessions on SPY's record 28.1% | Pass as worded |
+
+- **Removal candidates:** none.
+- **Section 9 items:** 36 variants, one candidate ("increases wait 5 closes"), not adopted and weak (outside the spec's 2 to 3 closes; gain only in 2018 to 2026).
+- **October 1987:** the five sessions replayed on the VFINX fund cost 57.3% of the realistic account on the backtest's price basis. C10 as worded reads SPY's record, so this does not change the rule, but it is the worst number of the phase.
+- **Weakest evidence:** the lead is mostly 2008 to 2009, and from 25 May 2011 (the point-in-time period) the realistic account's mean lead over SPY is 0.25 points a year.
+- **Live position:** the tracker target at the 11 December 2026 close is 100%, so a cap changes nothing today. It matters on the first day with no flag on.
+
+**Built:** `robust_params.py`, `robust_ablation.py`, `robust_bootstrap.py`, `robust_history.py`, `robust_tail.py`, each with `tests/test_robust_*.py` and a results file in `phases/`. Each was recomputed by an independent checker and then fixed; the results files are the unedited `--markdown` output of the fixed modules.
+
+**Tests:** 816 pass with the real data present (`python -m pytest -q`, 481 s, run 14 December 2026 after the verdict was written). 480 before Phase 5.
+
+**Data added (git-ignored):** `data/extra/` holds RSP, QQQ, EFA, EWC, IVV, VFINX, an SPY copy and two FRED index files.
+
+**Card Q-26 (SPY dividends):** confirmed against IVV as far as it can be. One SPY dividend is missing in 2005 and one in 2012 (about 0.04 points a year over 2005 to 2026, the same for SPY and the rules). New: the SPY file has no dividend in 1993 and 1994, and QQQ has none from 2000 to 2011. No second source is on an allowed host.
 
 ## Amendment 1 (13 December 2026): NFCI as published at the time
 
@@ -155,4 +192,5 @@ Planning phase: no building beyond what the owner asks for explicitly.
 ## Blockers
 
 - Answers to Q-01 to Q-07, Q-24 and Q-26 in `OPEN-QUESTIONS.md` (Q-25 was answered on 13 December 2026).
+- Phase 5 verdict: Q-27 (which cap), Q-28 (the three open wordings in the criteria), Q-29 (October 1987), Q-30 (the whipsaw candidate), Q-31 (dividend data). Q-27 should be answered before the first day with no flag on.
 - Cboe put/call history is not yet in this session's `data/` (run `python fetch_data.py --cboe --cftc`).

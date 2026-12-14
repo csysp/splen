@@ -485,3 +485,313 @@ def test_real_output_renders_in_both_forms(real_sections):
         assert needle in text and needle in markdown
     assert "—" not in markdown and "–" not in markdown      # no dashes in the results file
     assert "nan" not in markdown.lower().replace("finance", "")
+
+
+# ------------------------------------------------------------------ added after the review of 14 December 2026
+ROTATION_FUNDS = strategy.CYCLICALS + strategy.DEFENSIVES
+LATE_SECTORS = 600        # the made-up sector funds start on this session
+
+
+@pytest.fixture(scope="module")
+def late_sector_inputs(inputs):
+    """The synthetic inputs with no sector fund before session LATE_SECTORS, as before 1998-12-22."""
+    sectors = inputs.sectors.copy()
+    sectors.iloc[:LATE_SECTORS] = np.nan
+    return dataclasses.replace(inputs, sectors=sectors)
+
+
+def test_rotation_flag_is_live_before_its_mean_is_complete(late_sector_inputs):
+    """Finding F3: strategy.run does not hold the rotation flag off while its mean is padded with 1.0."""
+    inp = late_sector_inputs
+    idx = inp.spy.index
+    frame = strategy.run(inp, RULES)
+    known = rh.rotation_known(inp)
+    assert not known.iloc[:LATE_SECTORS + RULES.rotation_window - 1].any()
+    assert known.iloc[LATE_SECTORS + RULES.rotation_window - 1:].all()
+    warm = rh.rotation_warmup(inp, frame)
+    assert warm["first bar"] == idx[LATE_SECTORS] and warm["complete from"] == idx[LATE_SECTORS + RULES.rotation_window - 1]
+    assert not frame["rotation"].iloc[:LATE_SECTORS + 1].any()            # off while there is no fund at all
+    early = frame["rotation"].iloc[:LATE_SECTORS + RULES.rotation_window - 1]
+    assert early.any()                                                    # and on inside the padded stretch
+    assert warm["days on"] == list(early[early].index)
+
+
+def test_rotation_off_switch_acts_only_before_the_mean_is_complete(late_sector_inputs, inputs, synthetic_frame):
+    inp = late_sector_inputs
+    known = rh.rotation_known(inp)
+    as_run = rh.run_variant(inp)
+    off = rh.run_variant(inp, rotation_unknown="off")
+    assert as_run.equals(strategy.run(inp, RULES))
+    assert not off["rotation"][~known].any()
+    assert off["rotation"][known].equals(as_run["rotation"][known])
+    for column in ["credit", "finance", "vol", "trend", "liquidity", "vol_exit", "gate", "spy_ret"]:
+        assert off[column].equals(as_run[column])
+    assert not off["target"].equals(as_run["target"])                     # the padded flag did move the target
+    # where the funds have their whole history the switch does nothing
+    assert rh.rotation_known(inputs).iloc[RULES.rotation_window - 1:].all()
+    late = inputs.spy.index[RULES.rotation_window - 1]
+    assert rh.run_variant(inputs, rotation_unknown="off")["rotation"].loc[late:].equals(synthetic_frame["rotation"].loc[late:])
+    with pytest.raises(ValueError):
+        rh.run_variant(inp, rotation_unknown="masked")
+
+
+def test_rotation_off_switch_does_not_read_a_later_day(late_sector_inputs):
+    inp = late_sector_inputs
+    full = rh.run_variant(inp, rotation_unknown="off")
+    for k in [LATE_SECTORS + 50, LATE_SECTORS + RULES.rotation_window + 5, 1500]:
+        day = inp.spy.index[k]
+        part = rh.run_variant(cut(inp, day), rotation_unknown="off")
+        assert part[SIGNALS].equals(full[SIGNALS].loc[:day])
+        assert rh.rotation_known(cut(inp, day)).equals(rh.rotation_known(inp).loc[:day])
+
+
+# the flag of strategy.run that each input_table row describes
+ROW_FLAGS = {"trend flag": "trend", "rotation flag": "rotation", "breadth recovery flag": "rec_breadth",
+             "vol flag": "vol", "credit flag": "credit"}
+
+
+def flag_off_claims(table, frame):
+    """(row, sessions the flag was on before the row's date) for every row that says 'flag off' before it."""
+    out = []
+    for _, row in table.iterrows():
+        for prefix, column in ROW_FLAGS.items():
+            if row["used by"].startswith(prefix) and row["before that"].startswith("flag off"):
+                out.append((prefix, int(frame[column].loc[:row["first session with a value"]].iloc[:-1].sum())))
+    return out
+
+
+def test_input_table_never_calls_a_flag_off_while_the_backtest_has_it_on(late_sector_inputs, synthetic_dir):
+    """Finding F3: the first version said 'flag off' for the rotation flag until its mean was complete."""
+    inp = late_sector_inputs
+    frame = strategy.run(inp, RULES)
+    table = rh.input_table(inp, synthetic_dir)
+    claims = flag_off_claims(table, frame)
+    assert {name for name, _ in claims} >= {"trend flag", "breadth recovery flag", "vol flag", "credit flag"}
+    assert all(on == 0 for _, on in claims), claims
+    row = table[table["used by"].str.startswith("rotation flag")].iloc[0]
+    assert row["first session with a value"] == str(inp.spy.index[LATE_SECTORS + RULES.rotation_window - 1].date())
+    assert row["before that"].startswith("NOT masked")
+    assert frame["rotation"].loc[:row["first session with a value"]].iloc[:-1].any()
+
+
+def test_rotation_sensitivity_table(late_sector_inputs, synthetic_dir):
+    inp = late_sector_inputs
+    idx = inp.spy.index
+    first = rh.after_lag(idx, rh.price_rules_start(inp))
+    windows = {"whole span before 2005": (first, pd.Timestamp("2024-12-31")),
+               "every input exists": (pd.Timestamp("2023-06-01"), pd.Timestamp("2024-12-31"))}
+    frames = rh.early_frames(inp)
+    masked, table, moved = rh.rotation_sensitivity(inp, frames, windows, synthetic_dir)
+    assert masked.equals(rh.run_variant(inp, rotation_unknown="off"))
+    assert moved == int((masked["target"].loc[first:"2024-12-31"] != frames["A"]["target"].loc[first:"2024-12-31"]).sum())
+    assert moved > 0
+    assert sorted(table["treatment"].unique()) == ["A", rh.ROTATION_OFF] and len(table) == 2 * 2 * 2
+    assert table["primary"].sum() == 1                                    # the sensitivity row is never the primary
+    assert table[table["primary"]]["treatment"].iloc[0] == "A"
+    rf = inp.dff / 100 / strategy.DAYS_PER_YEAR
+    want = report.st(masked["strat_ret"].loc[first:"2024-12-31"], rf)["CAGR_%"] - report.st(
+        masked["spy_ret"].loc[first:"2024-12-31"], rf)["CAGR_%"]
+    row = table[(table["treatment"] == rh.ROTATION_OFF) & (table["account"] == "spec")
+                & (table["window"] == "whole span before 2005")].iloc[0]
+    assert row["return minus SPY, points/yr"] == want
+
+
+# ------------------------------------------------------------------ what the primary C6 row tests (finding F1)
+def reading_of(**changes):
+    base = {"primary meets pass line": True, "primary meets fail line": False, "span days": 1000,
+            "days liquidity unknown": 800, "days above 100% while unknown": 0, "days above 100%": 150,
+            "finance flag days": 300, "bear days": 250, "finance flag days in the bear": 60,
+            "treatments, spec": 4, "treatments at the fail line, spec": ["B", "D"],
+            "every-input window at the fail line, spec": True,
+            "treatments, realistic": 4, "treatments at the fail line, realistic": ["B", "D"],
+            "every-input window at the fail line, realistic": True}
+    base.update(changes)
+    return base
+
+
+def test_c6_status_says_what_the_primary_row_did_not_test():
+    line = rh.c6_status(reading_of())
+    assert line.startswith("Pass on the pre-registered row; not informative for the 200% step")
+    assert "2 of 4 treatments (B, D) meet the fail line" in line and "and so does the one window" in line
+    # a span on which the 200% step could run is not called uninformative
+    assert "not informative" not in rh.c6_status(reading_of(**{"days liquidity unknown": 100}))
+    assert "not informative" not in rh.c6_status(reading_of(**{"days above 100% while unknown": 40}))
+    clean = rh.c6_status(reading_of(**{"days liquidity unknown": 0, "treatments at the fail line, spec": [],
+                                       "every-input window at the fail line, spec": False}))
+    assert clean == ("Pass on the pre-registered row; 0 of 4 treatments meet the fail line on the whole span; "
+                     "the one window where every input exists does not.")
+    assert rh.c6_status(reading_of(**{"primary meets pass line": False, "primary meets fail line": True})
+                        ).startswith("Fail on the pre-registered row")
+    assert rh.c6_status(reading_of(**{"primary meets pass line": False})).startswith("Between the pass and fail lines")
+
+
+def test_c6_reading_counts_the_days_the_200_step_could_not_run(inputs, synthetic_dir):
+    blank = inputs.core_liquidity.copy()
+    blank.iloc[:1500] = np.nan
+    inp = dataclasses.replace(inputs, core_liquidity=blank)
+    idx = inp.spy.index
+    first = rh.after_lag(idx, rh.price_rules_start(inp))
+    last = idx[-1]
+    windows = {"whole span before 2005": (first, last),
+               "every input exists": (rh.after_lag(idx, rh.liquidity_start(inp)), last)}
+    frames = rh.early_frames(inp)
+    c6 = rh.criterion_c6(rh.early_table(inp, frames, windows, synthetic_dir))
+    got = rh.c6_reading(c6, frames["A"], windows, inp)
+    f = frames["A"].loc[first:last]
+    unknown = f["core_liq_13w"].isna()
+    assert got["span days"] == len(f) and got["days liquidity unknown"] == int(unknown.sum()) > 0
+    assert got["days above 100% while unknown"] == 0                      # the flag is on, so 100% is the ceiling
+    assert got["days above 100%"] == int((f["held"] > 1).sum()) > 0
+    assert got["finance flag days"] == int(f["finance"].sum())
+    for account in rh.ACCOUNTS:
+        rows = c6[(c6["window"] == "whole span before 2005") & (c6["account"] == account)]
+        assert got[f"treatments, {account}"] == 4
+        assert got[f"treatments at the fail line, {account}"] == sorted(rows[rows["meets fail line"]]["treatment"])
+        row = c6[(c6["window"] == "every input exists") & (c6["account"] == account) & (c6["treatment"] == "A")].iloc[0]
+        assert got[f"every-input window at the fail line, {account}"] == bool(row["meets fail line"])
+    assert got["primary meets pass line"] == bool(c6.iloc[0]["meets pass line"])
+    # under treatment B the same days are free to go to 200%: the reading is of the frame it is given
+    assert rh.c6_reading(c6, frames["B"], windows, inp)["days above 100% while unknown"] > 0
+
+
+# ------------------------------------------------------------------ the realistic account of the sub-windows (F5)
+def test_realistic_sub_window_rows_come_from_an_account_opened_at_the_span_start(inputs, frames, synthetic_dir):
+    idx = inputs.spy.index
+    first = rh.after_lag(idx, rh.price_rules_start(inputs))
+    windows = {"whole span before 2005": (first, pd.Timestamp("2024-12-31")),
+               "before 2000": (first, pd.Timestamp("2021-12-31")),
+               "2000 to 2002": (pd.Timestamp("2022-01-01"), pd.Timestamp("2022-12-31")),
+               "every input exists": (pd.Timestamp("2023-06-01"), pd.Timestamp("2024-12-31"))}
+    table = rh.early_table(inputs, frames, windows, synthetic_dir)
+    rf = inputs.dff / 100 / strategy.DAYS_PER_YEAR
+    dividend = rh.dividend_series(os.path.join(synthetic_dir, "SPY.csv"), idx)
+
+    def realistic(opened, a, b, key="A"):
+        days = rh.days_between(idx, opened, b)
+        market = rh.market_for(inputs, frames[key], days, frames[key]["spy_ret"], dividend, synthetic_dir)
+        return report.st(honest.case_return(market, honest.REALISTIC).loc[a:b], rf)
+
+    def row(name, key="A"):
+        return table[(table["treatment"] == key) & (table["account"] == "realistic") & (table["window"] == name)].iloc[0]
+
+    different = 0
+    for name in ["2000 to 2002", "before 2000"]:
+        a, b = windows[name]
+        for key in rh.TREATMENTS:
+            want = realistic(first, a, b, key)
+            got = row(name, key)
+            assert got["return %/yr"] == want["CAGR_%"] and got["max drawdown %"] == want["MaxDD_%"]
+            assert got["from"] == str(rh.days_between(idx, a, b)[0].date())
+            different += got["return %/yr"] != realistic(a, a, b, key)["CAGR_%"]
+    assert different > 0             # an account opened at the window start is another account (drifted position)
+    # the every-input window is the one that is opened on its own first day
+    a, b = windows["every input exists"]
+    assert row("every input exists")["return %/yr"] == realistic(a, a, b)["CAGR_%"]
+
+
+# ------------------------------------------------------------------ dividends in the other funds' files (F4)
+def test_dividend_count_table_uses_each_funds_own_count_and_finds_empty_years(tmp_path):
+    idx = pd.bdate_range("2004-01-01", "2010-12-31")
+    close = 100 + np.arange(len(idx)) * 0.01
+    quarterly = {f"{y}-{m:02d}-15": 0.4 for y in range(2008, 2011) for m in (3, 6, 9, 12)}   # nothing to 2007
+    quarterly = {str(idx[idx >= d][0].date()): v for d, v in quarterly.items()}
+    twice = {str(idx[idx >= f"{y}-{m:02d}-15"][0].date()): 0.8 for y in range(2004, 2011) for m in (6, 12)}
+    paths = {"QQQ": str(tmp_path / "QQQ.csv"), "EFA": str(tmp_path / "EFA.csv")}
+    write_prices(paths["QQQ"], idx, close, quarterly)
+    write_prices(paths["EFA"], idx, close, twice)
+    table = rh.dividend_count_table(paths, {"QQQ": 4, "EFA": 2}).set_index("fund")
+    assert table.loc["QQQ", "years with none"] == 3                     # 2005, 2006, 2007 (2004 is the first year)
+    assert table.loc["QQQ", "other years (count)"] == "2005 (0), 2006 (0), 2007 (0)"
+    assert table.loc["QQQ", "years with the expected count"] == 2
+    assert table.loc["EFA", "expected a year"] == 2 and table.loc["EFA", "other years (count)"] == "none"
+    assert rh.dividend_count_table(paths).set_index("fund").loc["EFA", "years with the expected count"] == 0
+    none, typical = rh.dividend_free_years(paths["QQQ"])
+    assert none == [2005, 2006, 2007]
+    events = rh.dividend_events(paths["QQQ"])
+    assert typical == pytest.approx(events["yield %"].loc["2008":"2009"].sum() / 2)
+    assert rh.dividend_free_years(paths["EFA"])[0] == []
+    assert set(rh.DIVIDENDS_A_YEAR) >= set(rh.ASSETS) | {"SPY", "IVV"}
+
+
+def test_price_index_check_names_the_fund(tmp_path):
+    idx = pd.bdate_range("2019-12-02", "2022-03-31")
+    level = pd.Series(3000 * np.exp(np.arange(len(idx)) * 0.0004), idx)
+    path = str(tmp_path / "QQQ.csv")
+    write_prices(path, idx, (level / 10).values)                        # a file with no dividend at all
+    pd.DataFrame({"observation_date": idx.strftime("%Y-%m-%d"), "NASDAQ100": level.values}).to_csv(
+        tmp_path / "fred_NASDAQ100.csv", index=False)
+    table = rh.price_index_check(path, str(tmp_path / "fred_NASDAQ100.csv"), fund="QQQ", index_name="NASDAQ100")
+    assert "QQQ total minus index" in table.columns and "NASDAQ100, price %" in table.columns
+    assert np.allclose(table["QQQ total minus index"], 0, atol=1e-9)   # no dividend: total return is price return
+
+
+# ------------------------------------------------------------------ the real files, after the review
+def section_of(sections, title):
+    return [s for s in sections if s.title.startswith(title)][0]
+
+
+def test_real_c6_section_says_what_the_pass_does_not_cover(real_sections, real_dir):
+    frame = strategy.build(RULES, real_dir)
+    section = section_of(real_sections, "6. ")
+    c6 = section.table
+    assert bool(c6.iloc[0]["primary"]) and bool(c6.iloc[0]["meets pass line"])      # the pre-registered row is kept
+    first = section.notes[0]
+    assert "Pass on the pre-registered row; not informative for the 200% step" in first
+    spec = c6[(c6["account"] == "spec") & (c6["window"] == "whole span before 2005")]
+    failed = sorted(spec[spec["meets fail line"]]["treatment"])
+    assert f"{len(failed)} of 4 treatments ({', '.join(failed)}) meet the fail line" in first
+    every = c6[(c6["account"] == "spec") & (c6["window"] == "every input exists") & (c6["treatment"] == "A")].iloc[0]
+    assert bool(every["meets fail line"]) == ("and so does the one window" in first)
+    # the facts behind the line, from strategy.build itself
+    span = frame.loc[c6_span(real_sections)[0]:"2004-12-31"]
+    unknown = span["core_liq_13w"].isna()
+    assert int((span["held"][unknown] > 1).sum()) == 0 and unknown.mean() > 0.5
+    text = " ".join(section.notes)
+    assert "not a point-in-time result" in text and "revised" in text
+    assert f"on for {int(span['finance'].sum())} of the {len(span)} sessions" in text
+
+
+def c6_span(sections):
+    early = table_of(sections, "3. ")
+    row = early[(early["treatment"] == "A") & (early["window"] == "whole span before 2005")].iloc[0]
+    return row["from"], row["to"]
+
+
+def test_real_rotation_text_matches_the_frame_that_was_measured(real_sections, real_dir):
+    frame = strategy.build(RULES, real_dir)
+    inp = strategy.load_inputs(RULES, real_dir)
+    table = table_of(real_sections, "1. ")
+    assert all(on == 0 for _, on in flag_off_claims(table, frame)), flag_off_claims(table, frame)
+    row = table[table["used by"].str.startswith("rotation flag")].iloc[0]
+    done = row["first session with a value"]
+    early = frame["rotation"].loc[:done].iloc[:-1]
+    assert early.sum() > 0 and row["before that"].startswith("NOT masked")
+    notes = " ".join(section_of(real_sections, "1. ").notes)
+    assert f"the flag was on for {int(early.sum())} sessions" in notes
+    for day in early[early].index:
+        assert str(day.date()) in notes
+    # 2005 on is the baseline whatever the switch
+    masked = rh.run_variant(inp, rotation_unknown="off")
+    assert rh.rotation_known(inp).loc["2000":].all()
+    assert masked.loc["2005":].equals(frame.loc["2005":])
+    sens = table_of(real_sections, "6b. ")
+    a = sens[(sens["treatment"] == "A") & (sens["account"] == "spec") & (sens["window"] == "whole span before 2005")].iloc[0]
+    assert a["return minus SPY, points/yr"] == table_of(real_sections, "6. ").iloc[0]["return minus SPY, points/yr"]
+    assert rh.ROTATION_OFF in set(sens["treatment"])
+
+
+def test_real_other_fund_dividend_counts_are_reported(real_sections, real_dir):
+    section = section_of(real_sections, "11d. ")
+    table = section.table.set_index("fund")
+    assert list(table.index) == rh.ASSETS
+    for ticker in rh.ASSETS:
+        events = rh.dividend_events(os.path.join(real_dir, "extra", f"{ticker}.csv"))
+        counts = events.groupby(events.index.year).size()
+        years = range(int(table.loc[ticker, "years checked"][:4]), int(table.loc[ticker, "years checked"][-4:]) + 1)
+        none = sum(1 for y in years if counts.get(y, 0) == 0)
+        assert table.loc[ticker, "years with none"] == none
+        if none:
+            assert f"{ticker}: the file shows no dividend at all" in " ".join(section.notes)
+    caveats = " ".join(section_of(real_sections, "What could not be done").notes)
+    assert "were not checked against a second source. A missing" not in caveats
+    assert "VIXCLS" in caveats

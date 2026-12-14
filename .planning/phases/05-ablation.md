@@ -94,7 +94,7 @@ Made by `python robust_ablation.py --markdown`. Measured values are set next to 
 - G3: WALCL + ECB assets + Bank of Japan assets, in trillions of USD, gross. ECBASSETSW (millions of EUR) times DEXUSEU. JPNASSETS (100 million yen) divided by DEXJPUS. A fourth row adds the ECB and the Bank of Japan to core liquidity instead of to WALCL.
 - Lags assumed for the G3 inputs, in calendar days after the observation date: ECB 5, Bank of Japan 45 (the series is dated the 1st of the month and holds the month-end level), exchange rates 1. These are assumptions, not measured release dates. Each input is carried forward from its public date and then converted, so the newest exchange rate is applied to an older balance sheet.
 - The G3 series are today's revised FRED histories, not point-in-time. A G3 total in USD also moves when the dollar moves, with no change in any balance sheet. The exchange-rate files end on 2026-12-04 and are carried forward after that.
-- All four series have values on every measured day (first: 2005-01-03).
+- All 4 series have a value on every one of the 5521 measured days (0 missing; first day 2005-01-03).
 - The year columns are calendar-year returns of the spec account.
 
 | case | yield-pivot leg | account | return %/yr | vol % | Sharpe above cash | max drawdown % | d return | d Sharpe | d drawdown | re-entry fires | gate open % of days | 2008 % | 2009 % | 2020 % | 2022 % |
@@ -142,6 +142,8 @@ Made by `python robust_ablation.py --markdown`. Measured values are set next to 
 - Worst drawdown: 100% -22.17%, 130% -22.26%, 200% -23.33%.
 - Measured: the drawdown at 200% is 1.16 points deeper than at 100%. Pass line: no more than 5 points deeper. Fail line: deeper by more than 10 points.
 - Both pass lines met: yes. Either fail line crossed: no.
+- Margin to the Sharpe pass line: +0.0075 (positive is inside the line). Margin to the drawdown pass line: +3.84 points. The Sharpe margin is thin: under a third of the 0.03 line, so the result on Sharpe rests on the third decimal.
+- For comparison only (C9 is defined on the realistic account): on the spec account the Sharpe at 200% is 0.0043 below the best of the three and the drawdown is 1.10 points deeper than at 100%.
 - Period: 2005-01-03 to 2026-12-11.
 
 ## 4. Placebo tests: how they are built
@@ -152,10 +154,15 @@ Made by `python robust_ablation.py --markdown`. Measured values are set next to 
 - After a or b the rules run as written on the placebo flags: ladder, slow-flag rule, volatility exit, re-entry override. The recovery flags, the re-entry gate and the 20-day lows stay real. The override counts the placebo stress flags.
 - The trend flag and the volatility exit are computed from SPY itself. 'Shifted too' moves them like any other flag (the exit is moved as its own on/off series). 'Kept real' leaves both at their real dates and moves only the other five flags. A kept-real placebo still holds two real SPY-timed signals, so it is a harder test to beat and it tests only the other five flags.
 - c. Exposure path: the real final target (after exit and re-entry) is shifted as one series. Nothing can be kept real in that version. The second row c shifts the six flags together, then applies the real volatility exit and the real re-entry rule. The trend flag cannot be kept apart there.
-- d. Re-entry: the 26 real fires on measured days are replaced by 26 fires on random days among the 1972 measured days with base exposure below 100%. Same 40-day length, same 20-day-low cancel, same flags and exit. A day is used only if the override really fires there (not inside another override), so every draw has the same number of fires as the real rules. 26 of the 26 real fires were on such days.
+- d. Re-entry: the 26 real fires on measured days are replaced by 26 fires on random days. Same 40-day length, same 20-day-low cancel, same flags and exit. A day is used only if the override really fires there (not inside another override), so every draw has the same number of fires as the real rules.
+- d, any measured day: the random days come from all 5521 measured days. This is C5 as 05-CRITERIA.md words it ('random re-entry dates at the same frequency'). On a day with base exposure at 100% or more a fire changes nothing that day; it only holds the floor if a cut comes within its 40 days. 1972 of the 5521 measured days (36%) are cut days, so most of these fires do little.
+- d, cut days only: the random days come only from the 1972 measured days with base exposure below 100%. The criteria file does not say this. It is a narrower placebo, in which every fire adds exposure. 26 of the 26 real fires were on such days.
 - Extra rows (not part of C4): the flag ladder alone, with no volatility exit and no re-entry, against the same ladder with shifted or shuffled flags. The 'real' column there is the real ladder alone.
 - 'Real beats %' is the share of draws with a strictly lower value than the real rules. For the drawdown, lower means deeper.
-- For scale: SPY buy and hold has a Sharpe above cash of 0.51, a return of 10.30% a year and a worst drawdown of -55.20% (0.50, 10.01% and -55.39% after 15% dividend withholding). A placebo pays the same margin interest and trading costs as the rules but its timing is random, so the typical placebo is below SPY. Beating placebos shows that the timing of the flags matters. It does not show that the rules beat SPY.
+- For scale: SPY buy and hold has a Sharpe above cash of 0.51, a return of 10.30% a year and a worst drawdown of -55.20% (0.50, 10.01% and -55.39% after 15% dividend withholding). A placebo pays the same margin interest and trading costs as the rules but its timing is random.
+- Typical placebo against SPY, spec 4.8 account: Placebos with the trend flag moved have a median Sharpe above cash of 0.39 to 0.50, below SPY's 0.51. Placebos that keep the real trend flag and volatility exit have a median Sharpe above cash of 0.58 to 0.63, above SPY's 0.51.
+- Typical placebo against SPY, realistic account: Placebos with the trend flag moved have a median Sharpe above cash of 0.34 to 0.44, below SPY's 0.50. Placebos that keep the real trend flag and volatility exit have a median Sharpe above cash of 0.52 to 0.56, above SPY's 0.50.
+- Beating placebos shows that the timing of the flags matters. It does not show that the rules beat SPY.
 - Period: 2005-01-03 to 2026-12-11. 1000 draws per family. Seed 20261213.
 
 ## 4a. Placebo: Sharpe above cash
@@ -182,8 +189,10 @@ Made by `python robust_ablation.py --markdown`. Measured values are set next to 
 | c. final exposure path shifted (flags, exit and re-entry all move) | realistic | 1000 | 0.74 | 0.35 | 0.15 | 0.25 | 0.34 | 0.44 | 0.57 | 0.00 | 0.74 | 100.00 |
 | c. flag-ladder path shifted; real exit and re-entry rules on top | spec | 1000 | 0.81 | 0.51 | 0.28 | 0.40 | 0.50 | 0.61 | 0.74 | 0.16 | 0.86 | 99.00 |
 | c. flag-ladder path shifted; real exit and re-entry rules on top | realistic | 1000 | 0.74 | 0.44 | 0.22 | 0.33 | 0.44 | 0.54 | 0.67 | 0.10 | 0.79 | 98.60 |
-| d. re-entry on random cut days, same number of fires | spec | 1000 | 0.81 | 0.69 | 0.59 | 0.65 | 0.69 | 0.72 | 0.78 | 0.50 | 0.85 | 99.70 |
-| d. re-entry on random cut days, same number of fires | realistic | 1000 | 0.74 | 0.61 | 0.52 | 0.58 | 0.62 | 0.65 | 0.70 | 0.42 | 0.78 | 99.70 |
+| d. re-entry on random days, any measured day (C5 as worded), same number of fires | spec | 1000 | 0.81 | 0.71 | 0.66 | 0.69 | 0.71 | 0.74 | 0.77 | 0.57 | 0.84 | 99.60 |
+| d. re-entry on random days, any measured day (C5 as worded), same number of fires | realistic | 1000 | 0.74 | 0.64 | 0.58 | 0.62 | 0.64 | 0.66 | 0.70 | 0.49 | 0.77 | 99.60 |
+| d. re-entry on random cut days only (narrower than C5 as worded), same number of fires | spec | 1000 | 0.81 | 0.69 | 0.59 | 0.65 | 0.69 | 0.72 | 0.78 | 0.50 | 0.85 | 99.70 |
+| d. re-entry on random cut days only (narrower than C5 as worded), same number of fires | realistic | 1000 | 0.74 | 0.61 | 0.52 | 0.58 | 0.62 | 0.65 | 0.70 | 0.42 | 0.78 | 99.70 |
 | extra: flag ladder only, each flag its own offset | spec | 1000 | 0.67 | 0.41 | 0.22 | 0.33 | 0.40 | 0.49 | 0.60 | 0.08 | 0.74 | 98.90 |
 | extra: flag ladder only, each flag its own offset | realistic | 1000 | 0.60 | 0.35 | 0.18 | 0.28 | 0.35 | 0.43 | 0.54 | 0.06 | 0.68 | 98.10 |
 | extra: flag ladder only, each flag its own block order | spec | 1000 | 0.67 | 0.42 | 0.27 | 0.35 | 0.42 | 0.49 | 0.59 | 0.11 | 0.79 | 98.90 |
@@ -213,8 +222,10 @@ Made by `python robust_ablation.py --markdown`. Measured values are set next to 
 | c. final exposure path shifted (flags, exit and re-entry all move) | realistic | 1000 | 13.66 | 7.57 | 1.76 | 5.11 | 7.75 | 10.03 | 12.85 | -3.58 | 16.51 | 97.20 |
 | c. flag-ladder path shifted; real exit and re-entry rules on top | spec | 1000 | 15.25 | 10.18 | 5.58 | 8.06 | 10.21 | 12.20 | 14.60 | 3.04 | 17.09 | 96.90 |
 | c. flag-ladder path shifted; real exit and re-entry rules on top | realistic | 1000 | 13.66 | 8.88 | 4.33 | 6.79 | 8.92 | 10.87 | 13.20 | 1.88 | 15.72 | 96.40 |
-| d. re-entry on random cut days, same number of fires | spec | 1000 | 15.25 | 12.65 | 11.01 | 11.98 | 12.67 | 13.32 | 14.26 | 9.44 | 15.81 | 99.90 |
-| d. re-entry on random cut days, same number of fires | realistic | 1000 | 13.66 | 11.07 | 9.47 | 10.41 | 11.10 | 11.74 | 12.67 | 7.89 | 14.19 | 99.90 |
+| d. re-entry on random days, any measured day (C5 as worded), same number of fires | spec | 1000 | 15.25 | 12.89 | 11.93 | 12.50 | 12.87 | 13.25 | 13.99 | 10.43 | 15.51 | 99.90 |
+| d. re-entry on random days, any measured day (C5 as worded), same number of fires | realistic | 1000 | 13.66 | 11.34 | 10.38 | 10.95 | 11.31 | 11.69 | 12.42 | 8.91 | 13.93 | 99.90 |
+| d. re-entry on random cut days only (narrower than C5 as worded), same number of fires | spec | 1000 | 15.25 | 12.65 | 11.01 | 11.98 | 12.67 | 13.32 | 14.26 | 9.44 | 15.81 | 99.90 |
+| d. re-entry on random cut days only (narrower than C5 as worded), same number of fires | realistic | 1000 | 13.66 | 11.07 | 9.47 | 10.41 | 11.10 | 11.74 | 12.67 | 7.89 | 14.19 | 99.90 |
 | extra: flag ladder only, each flag its own offset | spec | 1000 | 12.13 | 8.04 | 4.35 | 6.63 | 8.04 | 9.63 | 11.48 | 0.85 | 14.09 | 97.20 |
 | extra: flag ladder only, each flag its own offset | realistic | 1000 | 10.57 | 7.02 | 3.29 | 5.66 | 7.05 | 8.65 | 10.45 | -0.47 | 13.06 | 95.30 |
 | extra: flag ladder only, each flag its own block order | spec | 1000 | 12.13 | 8.40 | 5.34 | 7.13 | 8.30 | 9.71 | 11.47 | 1.80 | 14.87 | 97.50 |
@@ -244,8 +255,10 @@ Made by `python robust_ablation.py --markdown`. Measured values are set next to 
 | c. final exposure path shifted (flags, exit and re-entry all move) | realistic | 1000 | -23.33 | -65.48 | -86.35 | -76.27 | -65.63 | -55.43 | -42.82 | -96.21 | -31.58 | 100.00 |
 | c. flag-ladder path shifted; real exit and re-entry rules on top | spec | 1000 | -22.87 | -49.96 | -64.45 | -56.65 | -50.09 | -43.55 | -35.19 | -72.32 | -25.32 | 100.00 |
 | c. flag-ladder path shifted; real exit and re-entry rules on top | realistic | 1000 | -23.33 | -51.50 | -67.16 | -58.44 | -51.21 | -44.65 | -36.15 | -74.47 | -25.95 | 100.00 |
-| d. re-entry on random cut days, same number of fires | spec | 1000 | -22.87 | -27.93 | -40.34 | -30.97 | -26.23 | -23.89 | -21.15 | -49.07 | -17.79 | 84.00 |
-| d. re-entry on random cut days, same number of fires | realistic | 1000 | -23.33 | -28.49 | -40.62 | -31.43 | -26.91 | -24.47 | -21.87 | -49.43 | -19.01 | 85.80 |
+| d. re-entry on random days, any measured day (C5 as worded), same number of fires | spec | 1000 | -22.87 | -23.33 | -29.98 | -24.81 | -22.40 | -20.69 | -20.30 | -46.00 | -18.67 | 44.00 |
+| d. re-entry on random days, any measured day (C5 as worded), same number of fires | realistic | 1000 | -23.33 | -24.07 | -30.42 | -25.74 | -23.03 | -21.57 | -21.32 | -46.34 | -19.01 | 46.30 |
+| d. re-entry on random cut days only (narrower than C5 as worded), same number of fires | spec | 1000 | -22.87 | -27.93 | -40.34 | -30.97 | -26.23 | -23.89 | -21.15 | -49.07 | -17.79 | 84.00 |
+| d. re-entry on random cut days only (narrower than C5 as worded), same number of fires | realistic | 1000 | -23.33 | -28.49 | -40.62 | -31.43 | -26.91 | -24.47 | -21.87 | -49.43 | -19.01 | 85.80 |
 | extra: flag ladder only, each flag its own offset | spec | 1000 | -26.61 | -54.29 | -72.58 | -62.00 | -54.19 | -46.57 | -36.36 | -81.17 | -23.74 | 99.90 |
 | extra: flag ladder only, each flag its own offset | realistic | 1000 | -26.11 | -55.53 | -74.72 | -63.44 | -55.15 | -47.51 | -37.57 | -92.62 | -23.67 | 99.90 |
 | extra: flag ladder only, each flag its own block order | spec | 1000 | -26.61 | -53.04 | -67.86 | -59.22 | -53.12 | -46.60 | -37.35 | -76.84 | -26.18 | 99.90 |
@@ -255,6 +268,8 @@ Made by `python robust_ablation.py --markdown`. Measured values are set next to 
 
 - C4 as written: the real rules beat 95% or more of placebos on Sharpe above cash to pass; under 80% fails.
 - The criteria file does not say which placebo family or which account. Every family and both accounts are listed, then all families pooled. No overall verdict is given here.
+- Lowest single family: 'a. shift, one offset for all; trend and exit kept real' on the spec account, 96.4% of 1000 draws. That is 1.4 points above the 95% pass line.
+- Four of the families can be run on every possible offset instead of random draws. Section 5b gives those exact shares, with and without the minimum shift.
 - Period: 2005-01-03 to 2026-12-11.
 
 | case | account | draws | real beats % | pass line | fail line | where it stands |
@@ -282,19 +297,52 @@ Made by `python robust_ablation.py --markdown`. Measured values are set next to 
 | all the families above pooled | spec | 10000 | 99.11 | >= 95 | < 80 | at or above the pass line |
 | all the families above pooled | realistic | 10000 | 99.06 | >= 95 | < 80 | at or above the pass line |
 
+## 5b. C4 without random draws: every offset of the one-offset families
+
+- Four of the C4 families move everything by one offset. For those, every possible offset can be run, so the share needs no random draw.
+- N is 5521 sessions. The random draws above use offsets 60 to N-60 (5402 values). 'All offsets' is 1 to N-1 (5520 values), with no minimum shift.
+- The minimum shift of 60 sessions is a choice of this module. It is not in 05-CRITERIA.md. The table gives the share with it and without it.
+- An offset of k moves a series k sessions later. An offset of N-k moves it k sessions earlier, which gives the placebo k sessions of foresight.
+- The last two columns count the small shifts that the random draws leave out. A small shift earlier is foresight. Where many small later shifts also match or beat the real rules, the exact day of the moved flags matters little.
+- Measure: Sharpe above cash. Pass line 95% or more, fail line under 80%.
+- Period: 2005-01-03 to 2026-12-11.
+
+| case | account | offsets 60 to N-60 | real beats % (those offsets) | all offsets 1 to N-1 | real beats % (all offsets) | 1 to 59 later: placebo matches or beats real | 1 to 59 earlier: placebo matches or beats real | where all offsets stand |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| a. shift, one offset for all; trend and exit shifted too | spec | 5402 | 99.57 | 5520 | 98.42 | 5 of 59 | 59 of 59 | at or above the pass line |
+| a. shift, one offset for all; trend and exit shifted too | realistic | 5402 | 99.44 | 5520 | 98.26 | 7 of 59 | 59 of 59 | at or above the pass line |
+| a. shift, one offset for all; trend and exit kept real | spec | 5402 | 96.41 | 5520 | 95.07 | 19 of 59 | 59 of 59 | at or above the pass line |
+| a. shift, one offset for all; trend and exit kept real | realistic | 5402 | 96.43 | 5520 | 95.07 | 20 of 59 | 59 of 59 | at or above the pass line |
+| c. final exposure path shifted (flags, exit and re-entry all move) | spec | 5402 | 99.94 | 5520 | 98.82 | 7 of 59 | 55 of 59 | at or above the pass line |
+| c. final exposure path shifted (flags, exit and re-entry all move) | realistic | 5402 | 99.93 | 5520 | 98.80 | 7 of 59 | 55 of 59 | at or above the pass line |
+| c. flag-ladder path shifted; real exit and re-entry rules on top | spec | 5402 | 98.72 | 5520 | 97.26 | 23 of 59 | 59 of 59 | at or above the pass line |
+| c. flag-ladder path shifted; real exit and re-entry rules on top | realistic | 5402 | 98.46 | 5520 | 96.97 | 25 of 59 | 59 of 59 | at or above the pass line |
+
 ## 6. Criterion C5 (random re-entry dates at the same frequency)
 
 - C5 as written: the real re-entry beats 90% or more of placebos to pass; under 60% makes the re-entry a removal candidate. The file names no metric, so all three are given on both accounts.
-- Period: 2005-01-03 to 2026-12-11.
+- The file says 'random re-entry dates at the same frequency'. It does not limit the dates to cut days. The any-day rows are therefore C5 as worded. The cut-day rows are a narrower placebo and are shown beside them. The two give different answers on drawdown.
+- Return per year, share of placebos the real re-entry beats. any measured day: spec 99.9% (at or above the pass line), realistic 99.9% (at or above the pass line); cut days only: spec 99.9% (at or above the pass line), realistic 99.9% (at or above the pass line).
+- Sharpe above cash, share of placebos the real re-entry beats. any measured day: spec 99.6% (at or above the pass line), realistic 99.6% (at or above the pass line); cut days only: spec 99.7% (at or above the pass line), realistic 99.7% (at or above the pass line).
+- Worst drawdown, share of placebos the real re-entry beats. any measured day: spec 44.0% (below the fail line), realistic 46.3% (below the fail line); cut days only: spec 84.0% (between the lines), realistic 85.8% (between the lines).
+- Why the drawdown answer differs: the re-entry adds exposure during sell-offs, so it deepens the worst drawdown. Without any re-entry the worst drawdown is -20.69% (spec) and -21.57% (realistic), against -22.87% and -23.33% with it (section 1). Most any-day fires fall on days with no cut and do little, so that placebo sits near the no-re-entry drawdown. A cut-day fire always adds exposure in a sell-off, at a random point of it.
+- Whoever applies the decision rule has to name the C5 metric. This file does not choose.
+- Period: 2005-01-03 to 2026-12-11. 1000 draws per row. Seed 20261213.
 
-| account | metric | draws | real | placebo median | real beats % | pass line | fail line | where it stands |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| spec | return %/yr | 1000 | 15.25 | 12.67 | 99.90 | >= 90 | < 60 | at or above the pass line |
-| spec | Sharpe above cash | 1000 | 0.81 | 0.69 | 99.70 | >= 90 | < 60 | at or above the pass line |
-| spec | max drawdown % | 1000 | -22.87 | -26.23 | 84.00 | >= 90 | < 60 | between the lines |
-| realistic | return %/yr | 1000 | 13.66 | 11.10 | 99.90 | >= 90 | < 60 | at or above the pass line |
-| realistic | Sharpe above cash | 1000 | 0.74 | 0.62 | 99.70 | >= 90 | < 60 | at or above the pass line |
-| realistic | max drawdown % | 1000 | -23.33 | -26.91 | 85.80 | >= 90 | < 60 | between the lines |
+| random fire days | account | metric | draws | real | placebo median | real beats % | pass line | fail line | where it stands |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| any measured day (C5 as worded) | spec | return %/yr | 1000 | 15.25 | 12.87 | 99.90 | >= 90 | < 60 | at or above the pass line |
+| any measured day (C5 as worded) | spec | Sharpe above cash | 1000 | 0.81 | 0.71 | 99.60 | >= 90 | < 60 | at or above the pass line |
+| any measured day (C5 as worded) | spec | max drawdown % | 1000 | -22.87 | -22.40 | 44.00 | >= 90 | < 60 | below the fail line |
+| any measured day (C5 as worded) | realistic | return %/yr | 1000 | 13.66 | 11.31 | 99.90 | >= 90 | < 60 | at or above the pass line |
+| any measured day (C5 as worded) | realistic | Sharpe above cash | 1000 | 0.74 | 0.64 | 99.60 | >= 90 | < 60 | at or above the pass line |
+| any measured day (C5 as worded) | realistic | max drawdown % | 1000 | -23.33 | -23.03 | 46.30 | >= 90 | < 60 | below the fail line |
+| cut days only (narrower) | spec | return %/yr | 1000 | 15.25 | 12.67 | 99.90 | >= 90 | < 60 | at or above the pass line |
+| cut days only (narrower) | spec | Sharpe above cash | 1000 | 0.81 | 0.69 | 99.70 | >= 90 | < 60 | at or above the pass line |
+| cut days only (narrower) | spec | max drawdown % | 1000 | -22.87 | -26.23 | 84.00 | >= 90 | < 60 | between the lines |
+| cut days only (narrower) | realistic | return %/yr | 1000 | 13.66 | 11.10 | 99.90 | >= 90 | < 60 | at or above the pass line |
+| cut days only (narrower) | realistic | Sharpe above cash | 1000 | 0.74 | 0.62 | 99.70 | >= 90 | < 60 | at or above the pass line |
+| cut days only (narrower) | realistic | max drawdown % | 1000 | -23.33 | -26.91 | 85.80 | >= 90 | < 60 | between the lines |
 
 ## 7. Limits of these tests
 
@@ -302,6 +350,6 @@ Made by `python robust_ablation.py --markdown`. Measured values are set next to 
 - Before 2011-05-25 the finance flag uses today's revised NFCI and is not point-in-time. The Fed, ECB and Bank of Japan balance-sheet series are today's revised histories on every day.
 - A circular shift joins the end of the period to its start. A block shuffle breaks each flag's history at the block edges. Both keep each flag's share of days on, and the block shuffle keeps runs of up to 63 sessions.
 - In the flag placebos the re-entry override still reads the real recovery flags, the real gate and the real 20-day lows. Only the stress-flag count it needs comes from the placebo flags.
-- The random re-entry draws are spread over all cut days. The real fires come in clusters after sell-offs. The draws keep the number of fires, not the clustering.
+- The random re-entry draws are spread evenly over the eligible days (all measured days, or all cut days). The real fires come in clusters after sell-offs. The draws keep the number of fires, not the clustering.
 - The ablation removes one piece at a time. It does not test removing two pieces together.
-- Besides the baseline, 16 ablation cases, 7 gate cases, 5 calm-exposure cells and 13 placebo families were run. All are in the tables above.
+- Besides the baseline, 16 ablation cases, 7 gate cases, 5 calm-exposure cells and 14 placebo families were run. All are in the tables above. The 4 one-offset families were also run on every offset (section 5b).

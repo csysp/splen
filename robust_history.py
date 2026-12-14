@@ -23,10 +23,14 @@ Parts of this file:
   input_table        how far back each input goes and what stands in before
   early_frames       the four treatments of the unknown liquidity input
   early_table, criterion_c6
+  c6_reading, c6_status   what the primary C6 row does and does not test (the 200% step, revised NFCI)
+  rotation_known, rotation_warmup, rotation_sensitivity
+                     the rotation flag before its 200-day mean is complete (it is NOT off there in strategy.run)
   asset_frame        the rules on another traded asset, signals unchanged ("us") or with the trend flag, the
                      volatility exit and the 20-day-low cancel on the asset's own prices ("own")
   asset_table, criterion_c7
-  dividend_events    the dividends a price file implies (Adj Close against Close), for card Q-26
+  dividend_events    the dividends a price file implies (Adj Close against Close), for card Q-26 and for
+                     the files of the other funds (dividend_count_table, dividend_free_years)
 """
 import argparse
 import dataclasses
@@ -77,11 +81,27 @@ C7_PASS_COUNT, C7_FAIL_COUNT = 2, 0
 DIVIDEND_MIN = 0.0004                      # a day whose total return beats its price return by 4 bp is a dividend
 Q26_YEARS = [2004, 2005, 2006, 2011, 2012, 2013]
 Q26_DAYS = ["2005-12-16", "2012-09-21"]    # SPY ex-dividend days named by card Q-26
+# payments a year each fund's file should show. EFA and EWC pay twice a year (EFA's file shows one a year to 2007)
+DIVIDENDS_A_YEAR = {"SPY": 4, "IVV": 4, "RSP": 4, "QQQ": 4, "EFA": 2, "EWC": 2}
 
 
 # ------------------------------------------------------------------ the rules, with the unknown-liquidity switches
-def run_variant(inp, p=RULES, liquidity_unknown="on", gate_unknown="closed"):
-    """strategy.run with two switches that act only on days the 63-day change of core liquidity is unknown.
+def rotation_known(inp, p=RULES):
+    """True from the first session on which the rotation flag's 200-day mean is made only of days on which
+    all seven rotation funds have a price. strategy.rotation_ratio pads the days before the funds exist with
+    a ratio of 1.0, so strategy.run has a mean, and a flag, earlier than that. Uses nothing after day t."""
+    funds = strategy.CYCLICALS + strategy.DEFENSIVES
+    real = inp.sectors[funds].notna().all(axis=1)
+    mean = strategy.rotation_ratio(inp.sectors).where(real).rolling(p.rotation_window).mean()
+    return mean.notna().cummax()
+
+
+def run_variant(inp, p=RULES, liquidity_unknown="on", gate_unknown="closed", rotation_unknown="as run"):
+    """strategy.run with two switches that act only on days the 63-day change of core liquidity is unknown,
+    and one that acts only on days the rotation flag's mean is not yet complete (rotation_known).
+
+    rotation_unknown   "as run": the rotation flag is strategy.run's own, padded mean included (the rule as
+                       coded); "off": the flag is off until its mean is complete
 
     liquidity_unknown  "on": the liquidity stress flag is on (spec 4.2, the rule); "off": it is off
     gate_unknown       "closed": the liquidity leg of the re-entry gate is not met (the rule: it needs a known
@@ -89,12 +109,16 @@ def run_variant(inp, p=RULES, liquidity_unknown="on", gate_unknown="closed"):
     With the defaults every line below is strategy.run's own line, and the frame is the same."""
     if liquidity_unknown not in ("on", "off") or gate_unknown not in ("closed", "open"):
         raise ValueError("liquidity_unknown is 'on' or 'off'; gate_unknown is 'closed' or 'open'")
+    if rotation_unknown not in ("as run", "off"):
+        raise ValueError("rotation_unknown is 'as run' or 'off'")
     spy_ret = inp.spy.pct_change()
     change = strategy.liquidity_change(inp.core_liquidity, p)
     unknown = change.isna()
     flags = strategy.stress_flags(inp, p)
     if liquidity_unknown == "off":
         flags["liquidity"] = flags["liquidity"] & ~unknown
+    if rotation_unknown == "off":
+        flags["rotation"] = flags["rotation"] & rotation_known(inp, p)
     n = flags[strategy.FLAGS].sum(axis=1)
     nfast = flags[strategy.FAST_FLAGS].sum(axis=1)
     base = strategy.base_exposure(n, nfast, p)
@@ -131,6 +155,33 @@ def early_frames(inp, p=RULES):
     """One frame per treatment of the unknown liquidity input. Treatment A is strategy.run."""
     return {key: run_variant(inp, p, liquidity_unknown=flag, gate_unknown=gate)
             for key, (flag, gate) in TREATMENTS.items()}
+
+
+ROTATION_OFF = "A-rot"       # treatment A with the rotation flag off until its mean is complete (sensitivity)
+
+
+def rotation_warmup(inp, frame, p=RULES):
+    """What the rotation flag of `frame` did before its 200-day mean was complete.
+    first bar: the first session all seven rotation funds have a price. complete from: the first session the
+    mean holds real ratios only. days on: the sessions before that on which the flag was on."""
+    funds = strategy.CYCLICALS + strategy.DEFENSIVES
+    real = inp.sectors[funds].notna().all(axis=1)
+    known = rotation_known(inp, p)
+    on = frame["rotation"] & ~known
+    return {"first bar": real.idxmax() if real.any() else None,
+            "complete from": known.idxmax() if known.any() else None,
+            "days on": list(on[on].index)}
+
+
+def rotation_sensitivity(inp, frames, windows, data_dir=strategy.DATA_DIR, p=RULES):
+    """Treatment A as run next to treatment A with the rotation flag off until its mean is complete.
+    Returns the masked frame, the C6 table of both, and the number of days the target differs in the span."""
+    masked = run_variant(inp, p, rotation_unknown="off")
+    pair = {PRIMARY_TREATMENT: frames[PRIMARY_TREATMENT], ROTATION_OFF: masked}
+    table = criterion_c6(early_table(inp, pair, windows, data_dir))
+    first, last = windows["whole span before 2005"]
+    moved = int((masked["target"].loc[first:last] != frames[PRIMARY_TREATMENT]["target"].loc[first:last]).sum())
+    return masked, table, moved
 
 
 # ------------------------------------------------------------------ how far back each input goes
@@ -180,12 +231,12 @@ def early_windows(inp, p=RULES):
 
 def input_table(inp, data_dir=strategy.DATA_DIR, p=RULES):
     """One row per input: where its file starts, the first session its rule has a value, and what the
-    frozen rules do before that."""
+    frozen rules do before that. For the rotation flag the session is the first with a complete mean
+    (rotation_known); the last column says what strategy.run does before it."""
     sectors = inp.sectors
-    ratio = strategy.rotation_ratio(sectors)
     originals = [c for c in sectors.columns if sectors[c].first_valid_index() == sectors.apply(
         pd.Series.first_valid_index).min()]
-    ratio = ratio.where(sectors[originals[0]].notna())
+    known = rotation_known(inp, p)
     share = strategy.breadth_share(sectors, p)
     spy_ret = inp.spy.pct_change()
     level = strategy.volatility_exit_level(strategy.realized_volatility(spy_ret, p), p)
@@ -199,8 +250,8 @@ def input_table(inp, data_dir=strategy.DATA_DIR, p=RULES):
         ("SPY", "", "volatility exit (10-day volatility, 252-day median)", first_day(level),
          "no exit"),
         ("sector ETFs (9 of 11)", first_file_date(os.path.join(data_dir, f"{originals[0]}.csv")),
-         "rotation flag (200-day mean of the ratio)", first_day(ratio.rolling(p.rotation_window).mean()),
-         "flag off; the spec has no rule for an unknown ratio"),
+         "rotation flag (200-day mean of the ratio)", first_day(known.where(known)),
+         "NOT masked: off until the funds start, then live on a mean padded with 1.0 (section 6b)"),
         ("sector ETFs (9 of 11)", "", "breadth recovery flag", first_day(share.rolling(p.breadth_window).min()),
          "flag off"),
         ("VIXCLS", fred("VIXCLS"), "vol flag (252-day median), vol_crush", first_day(
@@ -350,6 +401,59 @@ def criterion_c6(table):
                      "meets pass line": passes, "meets fail line": fails})
     out = pd.DataFrame(rows)
     return out.sort_values("primary", ascending=False, kind="stable").reset_index(drop=True)
+
+
+def c6_reading(c6, frame, windows, inp, p=RULES):
+    """The facts that say what the primary C6 row does and does not test. `frame` is the primary frame.
+    Counts are on the spec account unless the key says otherwise."""
+    first, last = windows["whole span before 2005"]
+    f = frame.loc[first:last]
+    unknown = f["core_liq_13w"].isna()
+    bear = f.loc[BEAR[0]:BEAR[1]]
+    whole = c6[c6["window"] == "whole span before 2005"]
+    every = c6[(c6["window"] == "every input exists") & (c6["treatment"] == PRIMARY_TREATMENT)]
+    primary = c6[c6["primary"]].iloc[0]
+    out = {"primary meets pass line": bool(primary["meets pass line"]),
+           "primary meets fail line": bool(primary["meets fail line"]),
+           "span days": len(f),
+           "days liquidity unknown": int(unknown.sum()),
+           "days above 100% while unknown": int((f["held"][unknown] > 1).sum()),
+           "days above 100%": int((f["held"] > 1).sum()),
+           "finance flag days": int(f["finance"].sum()),
+           "bear days": len(bear), "finance flag days in the bear": int(bear["finance"].sum())}
+    for account in ACCOUNTS:
+        w = whole[whole["account"] == account]
+        e = every[every["account"] == account]
+        out[f"treatments, {account}"] = len(w)
+        out[f"treatments at the fail line, {account}"] = sorted(w[w["meets fail line"]]["treatment"])
+        out[f"every-input window at the fail line, {account}"] = bool(e["meets fail line"].iloc[0])
+    return out
+
+
+def c6_status(reading):
+    """One line: how C6 is to be carried into the verdict. The pass or fail of the pre-registered row is not
+    changed here. The line adds whether that row tested the 200% step, and what the other rows did."""
+    if reading["primary meets pass line"]:
+        head = "Pass on the pre-registered row"
+    elif reading["primary meets fail line"]:
+        head = "Fail on the pre-registered row"
+    else:
+        head = "Between the pass and fail lines on the pre-registered row"
+    parts = [head]
+    share = reading["days liquidity unknown"] / max(reading["span days"], 1)
+    if reading["days above 100% while unknown"] == 0 and share > 0.5:
+        parts.append(f"not informative for the 200% step (exposure could not pass 100% on {share:.0%} of the days)")
+    failed = reading["treatments at the fail line, spec"]
+    tail = f"{len(failed)} of {reading['treatments, spec']} treatments"
+    if failed:
+        tail += f" ({', '.join(failed)})"
+    tail += " meet the fail line on the whole span"
+    if reading["every-input window at the fail line, spec"]:
+        tail += ", and so does the one window where every input exists"
+    else:
+        tail += "; the one window where every input exists does not"
+    parts.append(tail)
+    return "; ".join(parts) + "."
 
 
 # ------------------------------------------------------------------ 2. other assets
@@ -503,19 +607,39 @@ def dividend_year_table(paths, years=Q26_YEARS):
     return pd.DataFrame(rows)
 
 
-def dividend_count_table(paths):
-    """Years in which a fund's file does not show four dividends (first and last year left out)."""
+def dividend_count_table(paths, expected=None):
+    """Years in which a fund's file does not show the expected number of dividends (first and last year of
+    the file left out). expected: fund -> payments a year; four where not given."""
+    expected = expected or {}
     rows = []
     for name, path in paths.items():
+        want = expected.get(name, 4)
         events = dividend_events(path)
         d = pd.read_csv(path, usecols=[0], parse_dates=[0]).iloc[:, 0]
         years = range(d.min().year + 1, d.max().year)
         counts = events.groupby(events.index.year).size().reindex(years, fill_value=0)
-        odd = counts[counts != 4]
-        rows.append({"fund": name, "years checked": f"{years[0]} to {years[-1]}",
-                     "years with four dividends": int((counts == 4).sum()),
+        odd = counts[counts != want]
+        rows.append({"fund": name, "years checked": f"{years[0]} to {years[-1]}", "expected a year": want,
+                     "years with the expected count": int((counts == want).sum()),
+                     "years with none": int((counts == 0).sum()),
                      "other years (count)": ", ".join(f"{y} ({c})" for y, c in odd.items()) or "none"})
     return pd.DataFrame(rows)
+
+
+def dividend_free_years(path):
+    """The full years of a file in which it shows no dividend at all, and the mean yearly sum of yields (%)
+    of the first three full years that show the fund's usual number of payments after them."""
+    events = dividend_events(path)
+    d = pd.read_csv(path, usecols=[0], parse_dates=[0]).iloc[:, 0]
+    years = range(d.min().year + 1, d.max().year)
+    counts = events.groupby(events.index.year).size().reindex(years, fill_value=0)
+    none = [y for y in years if counts[y] == 0]
+    if not none:
+        return [], np.nan
+    usual = counts[counts > 0].mode().iloc[0] if (counts > 0).any() else 0
+    later = [y for y in years if y > none[-1] and counts[y] >= usual][:3]
+    yields = events["yield %"].groupby(events.index.year).sum()
+    return none, float(yields.reindex(later).mean()) if later else np.nan
 
 
 def dividends_by_year(path, first_year, last_year):
@@ -532,9 +656,11 @@ def dividends_by_year(path, first_year, last_year):
     return pd.DataFrame(rows)
 
 
-def price_index_check(spy_path, index_path):
-    """SPY's price return (Close) next to FRED's SP500 index, a price index, for each full year both cover.
-    This checks the price side of the file only. It cannot say anything about dividends."""
+def price_index_check(spy_path, index_path, fund="SPY", index_name="SP500 index (FRED)"):
+    """A fund's price return (Close) and total return (Adj Close) next to a FRED price index, for each full
+    year both cover. The price columns check the price side of the file. Total return minus the index is
+    roughly the dividend yield of the year less the fund's fee: near zero or below means the file holds no
+    dividend for that year."""
     spy = pd.read_csv(spy_path, parse_dates=[0], index_col=0).sort_index()
     index = pd.read_csv(index_path, parse_dates=[0], index_col=0).iloc[:, 0]
     index = pd.to_numeric(index, errors="coerce").dropna()
@@ -544,9 +670,9 @@ def price_index_check(spy_path, index_path):
         before = both.loc[:str(year - 1)].iloc[-1]
         last = both.loc[str(year)].iloc[-1]
         r = (last / before - 1) * 100
-        rows.append({"year": str(year), "SP500 index (FRED), price %": r["index"], "SPY price return %": r["spy"],
-                     "SPY price minus index": r["spy"] - r["index"], "SPY total return %": r["total"],
-                     "SPY total minus index": r["total"] - r["index"]})
+        rows.append({"year": str(year), f"{index_name}, price %": r["index"], f"{fund} price return %": r["spy"],
+                     f"{fund} price minus index": r["spy"] - r["index"], f"{fund} total return %": r["total"],
+                     f"{fund} total minus index": r["total"] - r["index"]})
     return pd.DataFrame(rows)
 
 
@@ -632,6 +758,13 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
         every_note = "The `every input exists` rows differ between treatments through a re-entry that was already running."
     prim = early[(early["treatment"] == PRIMARY_TREATMENT) & (early["account"] == "spec")].set_index("window")
     whole = early[(early["window"] == "whole span before 2005") & (early["account"] == "spec")].set_index("treatment")
+    c6 = criterion_c6(early)
+    reading = c6_reading(c6, frames[PRIMARY_TREATMENT], windows, inp)
+    warm = rotation_warmup(inp, frames[PRIMARY_TREATMENT])
+    _, rot_table, rot_moved = rotation_sensitivity(inp, frames, windows, data_dir)
+    rot_days = ", ".join(str(d.date()) for d in warm["days on"]) or "none"
+    rot_rows = rot_table[(rot_table["window"] == "whole span before 2005") & (rot_table["account"] == "spec")]
+    rot_gap = rot_rows.set_index("treatment")["return minus SPY, points/yr"]
     out = []
 
     out.append(Section("How to read this", [
@@ -656,8 +789,9 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
         "with no substitute logic.",
         "- C7 primary row: RSP, QQQ and EFA, signals unchanged (all from the US inputs), spec account, "
         "2005 to the end of the data. EFA was named as the one non-US index before any number was read. EWC is extra.",
-        "- Every other row (treatments B to D, the realistic account, the own-price version, EWC) is shown "
-        "for comparison and has its criterion value next to it."]))
+        "- Every other row (treatments B to D, the rotation sensitivity of section 6b, the realistic account, "
+        "the own-price version, EWC) is shown for comparison and has its criterion value next to it.",
+        "- The primary C6 row is kept as pre-registered. Section 6 says what it does not test."]))
 
     out.append(Section("1. How far back each input goes", bullets(
         f"`data/SPY.csv` is not cut short: it starts on {idx[0].date()}, SPY's first day. The nine original "
@@ -669,10 +803,17 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
         "for most of the span.",
         "The finance flag before 25 May 2011 can only use today's revised NFCI. No vintage exists. So no "
         "number before 2005 in this file is point-in-time for the finance flag.",
-        "Before 1998-12-22 the rotation flag and the breadth recovery flag are off, because there are no "
-        "sector funds. A re-entry then needs two of the three other recovery flags.",
+        f"Before {warm['first bar'].date()} the rotation flag and the breadth recovery flag are off, because there "
+        "are no sector funds. A re-entry then needs two of the three other recovery flags.",
+        f"The rotation flag is live from the day after the funds start, not from {warm['complete from'].date()}. "
+        "`strategy.rotation_ratio` fills the days before the funds exist with a ratio of 1.0, so the 200-day "
+        f"mean exists from 1993 and is made partly of padded values until {warm['complete from'].date()}. "
+        f"In that stretch the flag was on for {len(warm['days on'])} sessions ({rot_days}). The rules were run "
+        "this way, as coded. Section 6b gives the result with the flag held off until its mean is complete.",
+        "The breadth recovery flag has no such padding: it counts only funds that have a 10-day mean.",
         "The `first session with a value` column counts the rule's own window on SPY's sessions, as the "
-        "backtest does.")
+        "backtest does. For the rotation flag it is the first session with a complete mean, which is later "
+        "than the first session the backtest's flag can be on.")
         , input_table(inp, data_dir)))
 
     out.append(Section("2. Before 2005: windows and treatments", bullets(
@@ -710,7 +851,10 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
         f"{span[0].year} starts on {span[0].date()}. All figures are percent for the year."),
         early_years_table(frames, windows), digits=1))
 
+    unknown_share = reading["days liquidity unknown"] / reading["span days"]
     out.append(Section("6. Criterion C6", bullets(
+        "**How to carry C6 into the verdict: " + c6_status(reading) + "** C6 is not evidence for or against "
+        "the 200% level when no flag is on.",
         "Pass line: drawdown shallower than SPY's and return no more than 1 point a year below SPY.",
         "Fail line: deeper drawdown than SPY, or more than 3 points a year below.",
         "The first row is the primary row named at the top. The others are for comparison.",
@@ -722,6 +866,27 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
         "its input is unknown. So the primary row tests the cuts, the volatility exit and the re-entry on 1994 to "
         "early 2003, but not the 200% step. The 200% step is in the primary row only from "
         f"{liq.date()} to {EARLY_END.date()}.",
+        f"In numbers, primary row: core liquidity is unknown on {reading['days liquidity unknown']} of the "
+        f"{reading['span days']} sessions ({unknown_share:.0%}). The rules held more than 100% on "
+        f"{reading['days above 100% while unknown']} of those sessions, and on {reading['days above 100%']} "
+        "sessions of the whole span. With the liquidity flag always on, one fast flag is enough to cut to 50%.",
+        f"Treatments that meet the fail line on the whole span: {len(reading['treatments at the fail line, spec'])} "
+        f"of {reading['treatments, spec']} on the spec account "
+        f"({', '.join(reading['treatments at the fail line, spec']) or 'none'}) and "
+        f"{len(reading['treatments at the fail line, realistic'])} of {reading['treatments, realistic']} on the "
+        f"realistic account ({', '.join(reading['treatments at the fail line, realistic']) or 'none'}). "
+        "The window where every input exists " + ("meets" if reading["every-input window at the fail line, spec"]
+                                                  else "does not meet") + " the fail line on the spec account and "
+        + ("meets" if reading["every-input window at the fail line, realistic"] else "does not meet")
+        + " it on the realistic account.",
+        "The pass is not a point-in-time result. The finance flag before 25 May 2011 uses the NFCI as revised "
+        "today; the index was first published in 2011, so no value before that existed at the time. "
+        f"The finance flag is on for {reading['finance flag days']} of the {reading['span days']} sessions of "
+        f"the span, and for {reading['finance flag days in the bear']} of the {reading['bear days']} sessions of "
+        "2000 to 2002. No run with the finance flag off before 2005 was made.",
+        f"The rotation flag ran on a partly padded mean from {warm['first bar'].date()} to the day before "
+        f"{warm['complete from'].date()} (section 1). With it held off there, the primary row's return minus SPY "
+        f"is {rot_gap[ROTATION_OFF]:+.2f} points a year instead of {rot_gap[PRIMARY_TREATMENT]:+.2f} (section 6b).",
         "Treatments B and D switch the 200% step on for the whole span. Worst drawdown, spec account: "
         f"B {whole.loc['B', 'max drawdown %']:.2f}%, D {whole.loc['D', 'max drawdown %']:.2f}%, "
         f"SPY {whole.loc['B', 'hold drawdown %']:.2f}%. They are not the rules as written: they assume the "
@@ -730,7 +895,18 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
         f"{prim.loc['every input exists', 'return %/yr']:.2f}% a year against {prim.loc['every input exists', 'hold return %/yr']:.2f}% "
         f"for SPY, with a worst drawdown of {prim.loc['every input exists', 'max drawdown %']:.2f}% against "
         f"{prim.loc['every input exists', 'hold drawdown %']:.2f}%. It is a short window in a rising market."),
-        criterion_c6(early)))
+        c6))
+
+    out.append(Section("6b. Sensitivity: rotation flag off until its mean is complete", bullets(
+        f"`{ROTATION_OFF}` is treatment A with the rotation flag forced off before {warm['complete from'].date()}, "
+        "the first session on which its 200-day mean holds real sector prices only. `A` is the rule as coded "
+        "and stays the primary row. Nothing after 2005 changes: the mean is complete from 1999.",
+        f"The target exposure differs on {rot_moved} of the {reading['span days']} sessions of the whole span.",
+        "The every-input window starts in 2003. On the spec account it is the same in both rows. On the "
+        "realistic account it is also opened fresh in 2003, so it is the same there too.",
+        "This row was added after a review found that the first version of this file called the flag off until "
+        "October 1999. It is a sensitivity line, not a criterion row."),
+        rot_table.drop(columns=["primary"])))
 
     main = assets[assets["asset"] != "SPY"]
     check = assets[(assets["asset"] == "SPY")]
@@ -791,7 +967,7 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
             "A quarterly fund should show four. The first and last year of each file are left out.",
             "A day counts as a dividend when its total return is above its price return by more than 4 bp.",
             "Five in a year can be real (a special payment); it is listed but not treated as an error."),
-            dividend_count_table(paths)))
+            dividend_count_table(paths, DIVIDENDS_A_YEAR)))
         held_a = frames[PRIMARY_TREATMENT]["held"].loc[span[0]:span[1]]
         early_div = dividends_by_year(paths["SPY"], idx[0].year, EARLY_END.year)
         gap = early_div[early_div["dividends found"] < 4]
@@ -824,13 +1000,59 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
     else:
         out.append(Section("11. SPY dividend check (card Q-26)", notes + ["- `data/extra/IVV.csv` is missing, so no table."]))
 
+    fund_paths = {t: os.path.join(extra_dir, f"{t}.csv") for t in ASSETS}
+    fund_counts = dividend_count_table(fund_paths, DIVIDENDS_A_YEAR)
+    qqq_none, qqq_yield = dividend_free_years(fund_paths["QQQ"])
+    modern_years = [y for y in qqq_none if y >= MODERN_START.year]
+    span_years = idx[-1].year - MODERN_START.year + 1
+    qqq_notes = bullets(
+        "The same count as in 11b, on the files of the traded funds. RSP and QQQ pay four times a year, EFA and "
+        "EWC twice. The first and last year of each file are left out.",
+        "This reads the files only. No second source for any fund's dividend record is on an allowed host.")
+    if qqq_none:
+        qqq_notes += bullets(
+            f"QQQ: the file shows no dividend at all from {qqq_none[0]} to {qqq_none[-1]}, and too few in the year after. "
+            "QQQ paid dividends in 2005 to 2011 (general knowledge, not a source on an allowed host). So QQQ's "
+            f"total return in this file is a price return for {len(modern_years)} of the {span_years} years "
+            "measured in sections 8 to 10.",
+            f"Size, as an upper estimate: the file's first three full years with dividends show {qqq_yield:.2f}% a "
+            f"year. At that yield the gap would be about {qqq_yield * len(modern_years) / span_years:.2f} points a "
+            "year over 2005 to the end of the data. The fund's yield was lower in 2005 to 2011 than in those "
+            "later years (reviewer's estimate: about 0.2 points a year). Neither figure comes from a second source.",
+            "Effect on C7: the gap lowers the rules and buy and hold of QQQ alike. The rules hold a little over "
+            "100% on average, so they lose slightly more. The drawdown cut and the Sharpe comparison of QQQ "
+            "are far from their lines (section 10), so the count does not change. Nothing was corrected.")
+    qqq_notes += bullets(
+        "RSP: the years listed are short of four. 2012 has the same September gap as SPY.",
+        "EFA: one payment a year to 2007 and two from 2008. Whether the fund paid once a year then was not "
+        "checked. EWC: two a year throughout.")
+    out.append(Section("11d. Dividends in the files of the other funds", qqq_notes, fund_counts))
+    ndx_path = os.path.join(extra_dir, "fred_NASDAQ100.csv")
+    if os.path.exists(ndx_path):
+        out.append(Section("11e. QQQ against FRED's NASDAQ100 index", bullets(
+            "FRED's NASDAQ100 is a price index with no dividends. QQQ's total return minus the index should be "
+            "about the year's dividend yield less the fund's fee of 0.2%.",
+            "In the years the file shows no dividend, total return and price return are the same number, so the "
+            "last column equals the price column. This confirms the gap is in the dividends, not in the prices.",
+            "It does not give the size of the missing dividends.",
+            "2003 and 2004 are off by about 1.4 points in opposite directions. That points to one odd price at "
+            "the end of 2003 in one of the two files. It is before the measured period and was not examined."),
+            price_index_check(fund_paths["QQQ"], ndx_path, fund="QQQ", index_name="NASDAQ100 index (FRED)")))
+
     out.append(Section("What could not be done, and other caveats", bullets(
         "Core liquidity has no history before 18 December 2002 (WSHOSHO, WTREGEN and WALCL all start there on FRED). "
         "No proxy was built, because a proxy would be a new rule input. Treatments A to D bracket it instead.",
-        "The rotation flag and the breadth recovery flag have no input before the sector funds start (22 December "
-        "1998; first rotation value 7 October 1999). They are off there. No treatment with them on was run.",
+        "The rotation flag and the breadth recovery flag have no input before the sector funds start "
+        f"({warm['first bar'].date()}). They are off there. No treatment with them on before that day was run.",
+        f"From {warm['first bar'].date()} to the day before {warm['complete from'].date()} the rotation flag ran on "
+        f"a 200-day mean made partly of padded 1.0 values. It was on for {len(warm['days on'])} sessions. "
+        "Section 6b shows the result with the flag held off there. `strategy.py` was not changed; 2005 on is not affected.",
         "The finance flag before 2005 is from revised NFCI. The Chicago Fed built the index in 2011, so every "
-        "value before that was estimated after the fact with weights nobody had at the time.",
+        "value before that was estimated after the fact with weights nobody had at the time. The C6 pass rests "
+        "partly on this flag (section 6).",
+        "FRED's VIXCLS before 22 September 2003 is the VIX of the 2003 method, calculated back to 1990. It is not "
+        "the index that was published at the time (that one is now called VXO). The vol flag and the vol_crush "
+        "recovery flag before that date therefore use a number nobody saw then. No run with VXO was made.",
         "SAHMREALTIME before 2005 is FRED's series as it stands. Whether its early values are true real-time "
         "values was not checked.",
         "SPY's first year, 1993, is warm-up for the 200-day and 252-day windows. The span starts on "
@@ -843,12 +1065,13 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
         "2005 to 2026 years on which the rules were built.",
         "EWC could not be measured from 2005: Twelve Data starts it in 2008. Its rows are shorter and are not "
         "part of C7.",
-        "Dividend records of RSP, QQQ, EFA and EWC were not checked against a second source. A missing dividend "
-        "would lower the rules and buy and hold of that fund alike.",
+        "Dividend records of RSP, QQQ, EFA and EWC were counted from their files (section 11d) but not checked "
+        "against a second source. The QQQ file has no dividend before 2012 and RSP is one short in 2012. A missing "
+        "dividend lowers the rules and buy and hold of that fund alike.",
         "A 200% position in QQQ, EFA or EWC is financed at the US rate of the spec. A real account may face other "
         "margin requirements for these funds.",
-        "Two versions, two accounts and four treatments were run. One good cell is not evidence. Only the primary "
-        "rows named at the top are the criterion values.")))
+        "Two versions, two accounts, four treatments and one rotation sensitivity were run. One good cell is not "
+        "evidence. Only the primary rows named at the top are the criterion values.")))
     out.append(Section("Run", [f"- Built in {time.time() - started:.0f} seconds. Data to {idx[-1].date()}."]))
     return out
 

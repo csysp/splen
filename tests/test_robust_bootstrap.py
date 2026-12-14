@@ -332,7 +332,7 @@ def test_criteria_lines():
     assert rb.line_words(89.99, rb.C2_PASS, rb.C2_FAIL, False) == "between the lines"
     assert rb.line_words(75.0, rb.C2_PASS, rb.C2_FAIL, False) == "between the lines"
     assert rb.line_words(74.99, rb.C2_PASS, rb.C2_FAIL, False) == "fail line crossed"
-    assert (rb.C1_PASS, rb.C1_FAIL, rb.C2_PASS, rb.C2_FAIL, rb.CRITERIA_BLOCK) == (10.0, 25.0, 90.0, 75.0, 63)
+    assert (rb.C1_PASS, rb.C1_FAIL, rb.C2_PASS, rb.C2_FAIL) == (10.0, 25.0, 90.0, 75.0)
     assert rb.draw_error(10.0, 10000) == pytest.approx(0.3)
     assert rb.near_lines(90.09, 0.30, (rb.C2_PASS, rb.C2_FAIL)) == [90.0]
     assert rb.near_lines(91.31, 0.28, (rb.C2_PASS, rb.C2_FAIL)) == []
@@ -354,6 +354,202 @@ def test_criteria_table_reads_the_resamples(joints):
     row = intervals[intervals["measure"] == "minus same-volatility mix: return %/yr"].iloc[0]
     c1 = table[(table["period"] == rb.PERIODS[0][0]) & (table["account"] == "spec")].iloc[0]["C1 measured %"]
     assert row["share at or below 0 %"] == pytest.approx(c1)
+
+
+def test_a_share_within_two_draw_errors_of_a_line_is_on_the_line_not_a_pass():
+    """Verifier finding B2: 90.09% with a draw error of 0.30 was labelled 'pass line met'."""
+    error = rb.draw_error(90.09, 10000)
+    assert rb.line_words(90.09, rb.C2_PASS, rb.C2_FAIL, False, error) == "on the 90% line"
+    assert rb.line_words(89.96, rb.C2_PASS, rb.C2_FAIL, False, error) == "on the 90% line"
+    assert rb.line_words(91.31, rb.C2_PASS, rb.C2_FAIL, False, rb.draw_error(91.31, 10000)) == "pass line met"
+    assert rb.line_words(88.49, rb.C2_PASS, rb.C2_FAIL, False, rb.draw_error(88.49, 10000)) == "between the lines"
+    assert rb.line_words(75.3, rb.C2_PASS, rb.C2_FAIL, False, 0.43) == "on the 75% line"
+    assert rb.line_words(9.8, rb.C1_PASS, rb.C1_FAIL, True, 0.3) == "on the 10% line"
+    assert rb.line_words(25.5, rb.C1_PASS, rb.C1_FAIL, True, 0.43) == "on the 25% line"
+    assert rb.line_words(3.78, rb.C1_PASS, rb.C1_FAIL, True, 0.19) == "pass line met"
+    assert rb.line_words(36.35, rb.C1_PASS, rb.C1_FAIL, True, 0.48) == "fail line crossed"
+
+
+def hand_stats(strategy_dd, spy_dd, mix_dd, strategy_ret, mix_ret, fixed_ret=None):
+    """Resample statistics written by hand, in the layout bootstrap returns."""
+    zero = np.zeros(len(strategy_dd))
+    def one(ret, dd):
+        return {"return %/yr": np.array(ret, float), "Sharpe above cash": zero, "max drawdown %": np.array(dd, float)}
+    out = {"strategy": one(strategy_ret, strategy_dd), "SPY": one(zero, spy_dd),
+           "same-volatility mix": one(mix_ret, mix_dd), "same-exposure mix": one(zero, zero),
+           "weights": {"same-volatility mix": zero + 1, "same-exposure mix": zero + 1}}
+    if fixed_ret is not None:
+        out[rb.FIXED] = {"return %/yr": np.array(fixed_ret, float)}
+    return out
+
+
+def test_criteria_table_measures_c2_against_spy_and_c1_against_the_same_volatility_mix():
+    """Hand-made resamples in which SPY's drawdown and the same-volatility mix's drawdown disagree (verifier
+    finding B3: C2 measured against the mix passed every earlier test)."""
+    spec = hand_stats(strategy_dd=[-20, -20, -20, -20], spy_dd=[-30, -30, -30, -10], mix_dd=[-10, -10, -10, -30],
+                      strategy_ret=[5, 5, 5, 5], mix_ret=[4, 6, 5, 4], fixed_ret=[4, 4, 4, 6])
+    real = hand_stats(strategy_dd=[-25, -25, -25, -25], spy_dd=[-30, -24, -30, -10], mix_dd=[-40, -40, -40, -40],
+                      strategy_ret=[5, 5, 5, 5], mix_ret=[6, 6, 6, 4])
+    table = rb.criteria_table({("p", "spec"): {7: spec}, ("p", "realistic"): {7: real}})
+    s, r = table.iloc[0], table.iloc[1]
+    assert s["C2 measured %"] == 75.0                    # against SPY; against the mix it would be 25
+    assert s["C1 measured %"] == 50.0                    # 6 and 5 are at or above the strategy's 5
+    assert s["C1 with the mix weight fixed %"] == 25.0
+    assert s["C2 against SPY with no tax %"] == 75.0
+    assert r["C2 measured %"] == 50.0                    # the account's own SPY
+    assert r["C2 against SPY with no tax %"] == 75.0     # the realistic strategy against the spec account's SPY
+    assert r["C1 measured %"] == 75.0
+    assert np.isnan(r["C1 with the mix weight fixed %"])
+    assert s["resamples"] == 4 and s["mean block"] == 7
+    assert s["C2 stands"] == "on the 75% line"           # 4 resamples: a draw error of 22 points
+    assert rb.line_words(80.0, rb.C2_PASS, rb.C2_FAIL, False, 5.0) == "on the 75% line"   # the nearer line
+    alone = rb.criteria_table({("p", "realistic"): {7: real}})
+    assert np.isnan(alone.iloc[0]["C2 against SPY with no tax %"])
+
+
+def test_the_untaxed_spy_column_on_resamples(joints):
+    results = rb.run_bootstrap(joints, 40, 3, blocks=[21], pooled=[1, 1])
+    table = rb.criteria_table(results)
+    period = rb.PERIODS[0][0]
+    row = table[(table["period"] == period) & (table["account"] == "realistic")].iloc[0]
+    strat = results[period, "realistic"][21]["strategy"]["max drawdown %"]
+    untaxed = results[period, "spec"][21]["SPY"]["max drawdown %"]
+    assert row["C2 against SPY with no tax %"] == pytest.approx((strat > untaxed).mean() * 100)
+    spec_row = table[(table["period"] == period) & (table["account"] == "spec")].iloc[0]
+    assert spec_row["C2 against SPY with no tax %"] == spec_row["C2 measured %"]
+
+
+def test_drawdown_counts_the_first_days_of_a_path():
+    """The worst drawdown sits on days 2 and 3 of 400 (verifier finding B3: a drawdown that skipped the first
+    1% of each path passed every earlier test)."""
+    r = np.full((2, 400), 0.001)
+    r[0, 1], r[0, 2] = -0.20, -0.10
+    r[1, 0] = -0.50                                      # a first-day loss sets the first high: report.st's rule
+    stats = rb.path_stats(r, np.zeros_like(r))
+    assert stats["max drawdown %"][0] == pytest.approx((0.8 * 0.9 - 1) * 100)
+    assert stats["max drawdown %"][1] == pytest.approx(0.0)
+    want = report.st(pd.Series(r[0]), pd.Series(np.zeros(400)))
+    assert stats["max drawdown %"][0] == pytest.approx(want["MaxDD_%"])
+    assert stats["return %/yr"][0] == pytest.approx(want["CAGR_%"])
+    late = np.full((1, 400), 0.001)
+    late[0, -1] = -0.30                                  # and the last day
+    assert rb.path_stats(late, np.zeros_like(late))["max drawdown %"][0] == pytest.approx(-30.0)
+
+
+def test_seed_table_is_each_seed_alone_at_every_block_length(joints):
+    """Verifier finding B3: a seed check run at another block length than its label passed every earlier test."""
+    period = rb.PERIODS[0][0]
+    blocks = [10, 63]
+    results = rb.run_bootstrap(joints, 30, 5, blocks=blocks, pooled=[3, 1])
+    table = rb.seed_table(results, 30, 5)
+    group = {a: joints[period, a] for a in rb.ACCOUNTS}
+    assert len(table) == len(rb.ACCOUNTS) * len(blocks)
+    assert sorted(table["mean block"].unique()) == blocks
+    assert set(table["period"]) == {period}
+    for _, row in table.iterrows():
+        block, account = row["mean block"], row["account"]
+        shares = {"C1": [], "C2": []}
+        for k in range(3):
+            direct = rb.bootstrap(group, block, 30, rb.period_rng(5 + k, 0, block))[account]
+            c1 = (direct["strategy"]["return %/yr"] - direct["same-volatility mix"]["return %/yr"] <= 0).mean() * 100
+            c2 = (direct["strategy"]["max drawdown %"] > direct["SPY"]["max drawdown %"]).mean() * 100
+            assert row[f"C1 % seed {5 + k}"] == pytest.approx(c1)
+            assert row[f"C2 % seed {5 + k}"] == pytest.approx(c2)
+            shares["C1"].append(c1)
+            shares["C2"].append(c2)
+        assert row["C1 % pooled"] == pytest.approx(np.mean(shares["C1"]))
+        assert row["C2 % pooled"] == pytest.approx(np.mean(shares["C2"]))
+        stats = results[period, account][block]
+        assert len(stats["strategy"]["return %/yr"]) == 90
+        crit = rb.criteria_table({(period, account): {block: stats}}).iloc[0]
+        assert crit["C2 measured %"] == pytest.approx(row["C2 % pooled"]) and crit["resamples"] == 90
+    assert "C1 % seed 8" not in table.columns
+    # the period that is not pooled has one run only
+    assert len(results[rb.PERIODS[1][0], "spec"][10]["strategy"]["return %/yr"]) == 30
+
+
+def test_pooled_run_starts_with_the_single_seed_run(joints):
+    one = rb.run_bootstrap(joints, 25, 9, blocks=[21], pooled=[1, 1])
+    four = rb.run_bootstrap(joints, 25, 9, blocks=[21], pooled=[4, 1])
+    key = (rb.PERIODS[0][0], "realistic")
+    for series in rb.SERIES:
+        for metric in rb.METRICS:
+            assert np.array_equal(four[key][21][series][metric][:25], one[key][21][series][metric])
+            assert len(four[key][21][series][metric]) == 100
+    assert not np.array_equal(four[key][21]["strategy"]["return %/yr"][25:50], one[key][21]["strategy"]["return %/yr"])
+
+
+def test_no_block_length_is_attributed_to_the_criteria():
+    """Verifier finding B1: the module said 05-CRITERIA.md fixes block length 63. It names none."""
+    import os
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".planning", "phases", "05-CRITERIA.md")
+    if os.path.exists(path):
+        text = open(path, encoding="utf-8").read()
+        rows = [line for line in text.splitlines() if line.startswith("| C1 ") or line.startswith("| C2 ")]
+        assert len(rows) == 2
+        for line in rows:
+            assert "Block bootstrap" in line
+            test = line.split("|")[2].replace("(ROB-03)", "")
+            assert not any(ch.isdigit() for ch in test), "the criteria now name a number: read it"
+    assert not hasattr(rb, "CRITERIA_BLOCK")
+    assert rb.BLOCKS == [10, 21, 63, 126, 252]
+    assert "names NO block length" in rb.__doc__ and "05-CRITERIA.md uses" not in rb.__doc__
+    assert rb.POOLED_SEEDS == [4, 1] and rb.RESAMPLES == 10000
+
+
+def test_standing_across_block_lengths():
+    def frame(c1, c2):
+        return pd.DataFrame({"period": "p", "account": "spec", "mean block": [10, 63],
+                             "C1 measured %": [3.0, 4.0], "C1 stands": c1,
+                             "C2 measured %": [85.0, 91.0], "C2 stands": c2})
+    notes = rb.standing_notes(frame(["pass line met"] * 2, ["between the lines", "pass line met"]), "p")
+    assert len(notes) == 2
+    assert "block 10: 3.00% (pass line met); block 63: 4.00% (pass line met)" in notes[0]
+    assert notes[0].endswith("The pass line is met at every block length run.")
+    assert "block 10: 85.00% (between the lines)" in notes[1] and "not a clear pass" in notes[1]
+    notes = rb.standing_notes(frame(["fail line crossed"] * 2, ["between the lines", "on the 90% line"]), "p")
+    assert notes[0].endswith("The fail line is crossed at every block length run.")
+    assert notes[1].endswith("The pass line is not clearly met at any block length run.")
+    assert rb.standing_notes(frame(["pass line met"] * 2, ["pass line met"] * 2), "other period") == []
+
+
+def test_fixed_weight_mix_keeps_the_weight_of_the_real_history(joints):
+    j = joints[rb.PERIODS[0][0], "realistic"]
+    out = rb.bootstrap({"realistic": j}, 21, 12, rb.period_rng(3, 0, 21))["realistic"]
+    idx = rb.stationary_indices(len(j.index), 12, 21, rb.period_rng(3, 0, 21))
+    weight = j.strat.std(ddof=1) / j.spy.std(ddof=1)
+    for k in [0, 11]:
+        days = idx[k]
+        mix = rb.mix_return(weight, j.spy[days], j.lend[days], j.borrow[days])
+        want = report.st(pd.Series(mix), pd.Series(j.rf[days]))["CAGR_%"]
+        assert out[rb.FIXED]["return %/yr"][k] == pytest.approx(want, abs=1e-9)
+    assert not np.allclose(out[rb.FIXED]["return %/yr"], out["same-volatility mix"]["return %/yr"])
+    assert rb.FIXED not in rb.SERIES and rb.FIXED not in rb.point_stats(j)
+
+
+def test_automatic_block_length():
+    rng = np.random.default_rng(5)
+    assert rb.automatic_block(rng.normal(size=5000)) < 5
+    n, phi = 5000, 0.5
+    found = []
+    for _ in range(8):
+        x = np.zeros(n)
+        noise = rng.normal(size=n)
+        for k in range(1, n):
+            x[k] = phi * x[k - 1] + noise[k]
+        found.append(rb.automatic_block(x))
+    # the rule's target for AR(1): (2 phi / (1 - phi^2)) ^ (2/3) x n ^ (1/3) = 20.7
+    assert np.mean(found) == pytest.approx((2 * phi / (1 - phi ** 2)) ** (2 / 3) * n ** (1 / 3), rel=0.3)
+    assert rb.automatic_block(np.ones(50)) == 1.0
+    assert 1.0 <= rb.automatic_block(rng.normal(size=30).cumsum()) <= 10.0      # capped at n / 3
+
+
+def test_automatic_block_table(joints):
+    table = rb.automatic_block_table(joints)
+    assert len(table) == 4 * len(rb.ACCOUNTS) and set(table["period"]) == {rb.PERIODS[0][0]}
+    j = joints[rb.PERIODS[0][0], "spec"]
+    row = table[(table["account"] == "spec") & (table["daily series"] == "strategy minus SPY")].iloc[0]
+    assert row["automatic mean block, sessions"] == pytest.approx(rb.automatic_block(j.strat - j.spy))
 
 
 # ------------------------------------------------------------------ t-statistics
@@ -469,7 +665,8 @@ def test_take_keeps_rows_together(joints):
 
 # ------------------------------------------------------------------ the script
 def test_script_prints_tables_and_markdown(synthetic_dir, capsys, monkeypatch):
-    monkeypatch.setattr(rb, "SEED_CHECKS", 1)
+    monkeypatch.setattr(rb, "POOLED_SEEDS", [2, 1])
+    monkeypatch.setattr(rb, "BLOCKS", [10, 63])
     rb.main(["--data-dir", synthetic_dir, "--resamples", "30", "--seed", "4"])
     text = capsys.readouterr()
     assert "seed 4, 30 resamples" in text.out and "seed 4" in text.err
@@ -477,8 +674,17 @@ def test_script_prints_tables_and_markdown(synthetic_dir, capsys, monkeypatch):
     rb.main(["--data-dir", synthetic_dir, "--resamples", "30", "--seed", "4", "--markdown"])
     md = capsys.readouterr().out
     assert md.startswith("# Phase 5: block bootstrap (ROB-03)")
-    assert "—" not in md and "–" not in md               # no em or en dashes in the results file
-    assert "seed 4" in md and "| C1 measured % |" in md
+    assert "\u2014" not in md and "\u2013" not in md     # no em or en dashes in the results file
+    assert "seeds 4 to 5" in md and "| C1 measured % |" in md
+    assert "| C1 % seed 4 | C1 % seed 5 | C1 % pooled |" in md
+    assert "60 for 2005-end (2 x 30, seeds 4 to 5, pooled); 30 for 2011-05-25-end (seed 4)" in md
+    # nothing says the criteria fix a block length (verifier finding B1)
+    assert "05-CRITERIA.md uses" not in md and "and block length 63" not in md
+    assert "names no block length" in md and "chosen by the analyst after the criteria were written" in md
+    # section numbers are unique and in order (verifier finding B7)
+    titles = [line[3:].split(" ")[0] for line in md.splitlines() if line.startswith("## ") and line[3].isdigit()]
+    assert titles == ["1.", "2.", "2a.", "2b.", "2c.", "3a.", "3b.", "3c.", "3d.", "4.", "5.", "6a.", "6b.",
+                      "7a.", "7b.", "8a.", "8b.", "9."]
     rb.main(["--data-dir", synthetic_dir, "--resamples", "30", "--seed", "4", "--markdown"])
     again = capsys.readouterr().out
     assert again == md

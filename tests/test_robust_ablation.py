@@ -4,6 +4,7 @@ The main promise tested here: with every variant switched off, the module gives 
 exactly, so each number it prints differs from the baseline only by the one piece it names."""
 import dataclasses
 import os
+import re
 import shutil
 
 import numpy as np
@@ -233,6 +234,76 @@ def test_gate_measure_changes_only_the_gate_and_what_follows(market, measures):
     assert not f["gate"].equals(base["gate"])
 
 
+@pytest.mark.parametrize("name", ["total", "g3", "g3_core"])
+def test_other_gate_without_the_pivot_leg_is_the_liquidity_leg_alone(market, measures, name):
+    off = dataclasses.replace(RULES, gate_yield_leg_on=False)
+    liquidity = strategy.liquidity_change(measures[name], RULES) > 0
+    pivot = strategy.yield_pivot(market.inputs, RULES)
+    assert (pivot & ~liquidity).any()                            # the pivot leg matters in this market
+    gate = ra.variant_gate(market.inputs, ra.Variant(params=off, gate_measure=name), measures)
+    assert gate.equals(liquidity)
+    with_leg = ra.variant_gate(market.inputs, ra.Variant(gate_measure=name), measures)
+    assert with_leg.equals(liquidity | pivot) and not with_leg.equals(gate)
+    frame = ra.run_variant(market.inputs, ra.Variant(params=off, gate_measure=name), measures)
+    assert frame["gate"].equals(liquidity)
+    # and the gate table has the no-pivot rows from that gate
+    rows = {(label, pivot): v for label, pivot, v in ra.gate_variants()}
+    v = rows[(ra.MEASURE_LABELS[name], "no")]
+    assert v.gate_measure == name and v.params.gate_yield_leg_on is False
+    assert rows[(ra.MEASURE_LABELS[name], "yes")].params.gate_yield_leg_on is True
+
+
+def test_measure_coverage_counts_missing_days(market, measures):
+    idx = market.index
+    full = ra.measure_coverage(measures, idx)
+    assert int(measures.loc[idx].isna().sum().sum()) == 0
+    assert full.startswith("All 4 series have a value on every one of") and "0 missing" in full
+    holed = measures.copy()
+    holed.loc[idx[-3:], "g3"] = np.nan                           # a gap late in the period, not at the start
+    holed.loc[idx[10], "total"] = np.nan
+    text = ra.measure_coverage(holed, idx)
+    assert text.startswith("Missing values") and "g3 3" in text and "total 1" in text and "core" not in text
+    before = measures.copy()
+    before.loc[before.index < idx[0], "g3"] = np.nan             # gaps before the measured days do not count
+    assert ra.measure_coverage(before, idx) == full
+
+
+def test_fires_counts_measured_days_only(market):
+    frame = market.frame.copy()
+    start = frame.index.get_loc(market.index[0])
+    assert start > 0
+    measured = int(frame["reentry_fired"].loc[market.index].sum())
+    frame["reentry_fired"] = frame["reentry_fired"].values.copy()
+    frame.iloc[start - 1, frame.columns.get_loc("reentry_fired")] = True      # a fire one day too early
+    assert int(frame["reentry_fired"].sum()) > measured
+    assert ra.fires(market, frame) == measured
+    frame.iloc[start, frame.columns.get_loc("reentry_fired")] = not frame["reentry_fired"].iloc[start]
+    assert abs(ra.fires(market, frame) - measured) == 1
+
+
+def test_period_table_is_the_spec_account_on_each_half(market, measures):
+    t = ra.ablation_period_table(market, measures).set_index("case")
+    assert len(t) == len(ra.ablation_variants())
+    spec = market.frame["strat_ret"].loc[market.index]            # strategy.run's own return: the spec account
+    realistic = honest.case_return(market, honest.REALISTIC, market.frame["target"])
+    seen = 0
+    for name, period in ra.SUB_PERIODS:
+        if f"return %/yr {name}" not in t.columns:
+            continue
+        seen += 1
+        want = report.st(spec.loc[period], market.rf)
+        row = t.loc["baseline: the rules as they are"]
+        assert row[f"return %/yr {name}"] == pytest.approx(want["CAGR_%"], abs=1e-9)
+        assert row[f"Sharpe {name}"] == pytest.approx(want["Sharpe_excess"], abs=1e-9)
+        assert row[f"max drawdown % {name}"] == pytest.approx(want["MaxDD_%"], abs=1e-9)
+        other = report.st(realistic.loc[period], market.rf)
+        assert abs(row[f"return %/yr {name}"] - other["CAGR_%"]) > 1e-3       # not the realistic account
+        frame = strategy.run(market.inputs, dataclasses.replace(RULES, vol_exit_on=False))
+        want = report.st(frame["strat_ret"].loc[market.index].loc[period], market.rf)
+        assert t.loc["without the volatility exit", f"return %/yr {name}"] == pytest.approx(want["CAGR_%"], abs=1e-9)
+    assert seen >= 1
+
+
 def test_g3_gate_does_not_look_ahead(market, measures, folder, tmp_path):
     """Cut every file at a date: the gate up to that date does not change."""
     cutoff = pd.Timestamp("2024-06-28")
@@ -329,6 +400,29 @@ def test_criterion_c9_lines():
     assert c["Sharpe gap"] == 0 and not c["pass"] and not c["fail"]     # 7 points deeper
     c = ra.criterion_c9(cells({100: 0.70, 130: 0.70, 200: 0.74}, {100: -20.0, 130: -21.0, 200: -31.0}))
     assert c["fail"]
+
+
+def test_criterion_c9_is_the_realistic_account_unless_asked():
+    one = cells({100: 0.70, 130: 0.72, 200: 0.71}, {100: -20, 130: -21, 200: -24})
+    two = cells({100: 0.80, 130: 0.80, 200: 0.60}, {100: -20, 130: -21, 200: -40})
+    both = pd.concat([one[one["account"] == "realistic"], two[two["account"] == "realistic"].assign(account="spec")])
+    assert ra.criterion_c9(both)["pass"] and ra.criterion_c9(both)["Sharpe gap"] == pytest.approx(0.01)
+    spec = ra.criterion_c9(both, account="spec")
+    assert spec["fail"] and spec["Sharpe gap"] == pytest.approx(0.20)
+
+
+def test_placebo_scale_notes_say_which_side_of_spy():
+    """Families that keep the real trend flag can stand above SPY while the others stand below."""
+    medians = {"a1": 0.43, "a3": 0.42, "c2": 0.50, "a2": 0.62, "a4": 0.58, "d": 0.69, "s1": 0.40}
+    summary = pd.DataFrame([{"family": k, "account": a, "metric": m, "median": v + (0.3 if m != "Sharpe above cash" else 0)}
+                            for k, v in medians.items() for a in ra.ACCOUNTS for m in ra.METRICS])
+    spec, realistic = ra.placebo_scale_notes(summary, {"spec": 0.51, "realistic": 0.45})
+    assert "spec 4.8 account" in spec and "realistic account" in realistic
+    assert "trend flag moved have a median Sharpe above cash of 0.42 to 0.50, below SPY's 0.51" in spec
+    assert "keep the real trend flag and volatility exit have a median Sharpe above cash of 0.58 to 0.62, above SPY's 0.51" in spec
+    assert "0.42 to 0.50, on both sides of SPY's 0.45" in realistic
+    assert "0.69" not in spec and "0.40" not in spec             # only the C4 families
+    assert ra.side_of(0.4, 0.5, 0.5) == "on both sides of"
 
 
 def test_calm_table_reads_the_right_cells(market):
@@ -432,8 +526,15 @@ def test_placebo_flags_keep_shares_and_kept_series(real, key):
 
 def test_family_definitions():
     keys = [f.key for f in ra.FAMILIES]
-    assert keys == ["a1", "a2", "a3", "a4", "b1", "b2", "b3", "b4", "c1", "c2", "d", "s1", "s2"]
+    assert keys == ["a1", "a2", "a3", "a4", "b1", "b2", "b3", "b4", "c1", "c2", "d2", "d", "s1", "s2"]
     assert [f.key for f in ra.FAMILIES if f.in_c4] == keys[:10]
+    assert [f.key for f in ra.FAMILIES if f.in_c5] == ["d2", "d"]
+    assert ra.FAMILY["d2"].any_day and not ra.FAMILY["d"].any_day
+    assert not ra.FAMILY["d2"].in_c4 and not ra.FAMILY["d"].in_c4
+    # every family has its own random stream, and the streams of the first 13 never move
+    assert sorted(ra.SEED_STREAMS) == sorted(keys)
+    assert ra.SEED_STREAMS[:13] == ["a1", "a2", "a3", "a4", "b1", "b2", "b3", "b4", "c1", "c2", "d", "s1", "s2"]
+    assert ra.ENUMERABLE == ["a3", "a4", "c1", "c2"]
     assert ra.moved_series(ra.FAMILY["a1"]) == strategy.FLAGS + ["vol_exit"]
     assert ra.moved_series(ra.FAMILY["a2"]) == ["credit", "finance", "vol", "rotation", "liquidity"]
     assert ra.moved_series(ra.FAMILY["c2"]) == strategy.FLAGS
@@ -521,6 +622,152 @@ def test_random_reentry_draws(market, real):
     assert len(seen) == 15
 
 
+def test_any_day_reentry_draws_use_every_measured_day(market, real):
+    """C5 as worded: 'random re-entry dates at the same frequency', not only cut days."""
+    cut = ra.reentry_setup(real)
+    anyday = ra.reentry_setup(real, any_day=True)
+    assert list(anyday["eligible"]) == list(range(real.start, len(real.index)))
+    assert len(anyday["eligible"]) == len(market.index) > len(cut["eligible"])
+    assert anyday["count"] == cut["count"] and anyday["free"] == cut["free"]
+    base = market.frame["base"].values
+    family = ra.FAMILY["d2"]
+    rng = ra.family_seed(family, 11)
+    off_cut = 0
+    for _ in range(10):
+        days = ra.random_fire_days(rng, anyday["eligible"], anyday["count"], anyday["next_low"],
+                                   len(real.index), anyday["free"])
+        assert len(days) == anyday["count"]
+        out = ra.target_with_fires(real, days)
+        assert list(np.flatnonzero(out["reentry_fired"].values[real.start:]) + real.start) == days
+        off_cut += int((base[days] >= 1).sum())
+    assert off_cut > 0                                           # fires do land on days with no cut
+    # draw_target reads the family's own eligible days
+    days_d2 = ra.draw_target(ra.family_seed(family, 11), family, real)
+    rng = ra.family_seed(family, 11)
+    days = ra.random_fire_days(rng, anyday["eligible"], anyday["count"], anyday["next_low"], len(real.index),
+                               anyday["free"])
+    assert days_d2.equals(ra.target_with_fires(real, days)["target"])
+    rng = ra.family_seed(ra.FAMILY["d"], 11)
+    days = ra.random_fire_days(rng, cut["eligible"], cut["count"], cut["next_low"], len(real.index), cut["free"])
+    assert ra.draw_target(ra.family_seed(ra.FAMILY["d"], 11), ra.FAMILY["d"], real).equals(
+        ra.target_with_fires(real, days)["target"])
+    assert (base[days] < 1).all()
+
+
+# ------------------------------------------------------------------ pass lines are the criteria file's
+def criteria_row(name):
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".planning", "phases",
+                        "05-CRITERIA.md")
+    rows = [line for line in open(path).read().split("\n") if line.startswith(f"| {name} |")]
+    assert len(rows) == 1
+    return [c.strip() for c in rows[0].strip("|").split("|")]
+
+
+def test_pass_lines_are_the_ones_in_the_criteria_file():
+    _, test, passed, failed = criteria_row("C4")
+    assert "Sharpe above cash" in passed
+    assert float(re.search(r"beat (\d+)% or more", passed).group(1)) == ra.C4_PASS == 95
+    assert float(re.search(r"Under (\d+)%", failed).group(1)) == ra.C4_FAIL == 80
+    _, test, passed, failed = criteria_row("C5")
+    assert "random re-entry dates at the same frequency" in test and "cut" not in test
+    assert float(re.search(r"beats (\d+)% or more", passed).group(1)) == ra.C5_PASS == 90
+    assert float(re.search(r"Under (\d+)%", failed).group(1)) == ra.C5_FAIL == 60
+    _, test, passed, failed = criteria_row("C9")
+    assert "realistic account" in test
+    assert float(re.search(r"within ([\d.]+) of the best", passed).group(1)) == ra.C9_SHARPE_PASS
+    assert float(re.search(r"no more than (\d+) points deeper than at 100%", passed).group(1)) == ra.C9_DRAWDOWN_PASS
+    assert float(re.search(r"lower by more than ([\d.]+)", failed).group(1)) == ra.C9_SHARPE_FAIL
+    assert float(re.search(r"deeper by more than (\d+) points", failed).group(1)) == ra.C9_DRAWDOWN_FAIL
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".planning", "phases",
+                        "05-CRITERIA.md")
+    rule = [line for line in open(path).read().split("\n") if line.startswith("A component whose removal")][0]
+    assert f"by {ra.REMOVAL_RETURN} points a year or more" in rule
+    assert f"by {ra.REMOVAL_DRAWDOWN:.0f} points or more" in rule
+
+
+def test_lines_are_applied_at_their_own_numbers():
+    assert ra.against_lines(ra.C4_PASS, ra.C4_PASS, ra.C4_FAIL) == "at or above the pass line"
+    assert ra.against_lines(94.99, ra.C4_PASS, ra.C4_FAIL) == "between the lines"
+    assert ra.against_lines(80.0, ra.C4_PASS, ra.C4_FAIL) == "between the lines"
+    assert ra.against_lines(79.99, ra.C4_PASS, ra.C4_FAIL) == "below the fail line"
+    summary = pd.DataFrame([{"family": key, "case": ra.FAMILY[key].label, "account": account, "metric": metric,
+                             "draws": 10, "real": 1.0, "median": 0.5, "real beats %": value}
+                            for key, value in [("a1", 94.9), ("a2", 95.0), ("d2", 59.9), ("d", 89.9)]
+                            for account in ra.ACCOUNTS for metric in ra.METRICS])
+    c5 = ra.criterion_c5(summary)
+    assert list(c5["random fire days"].unique()) == [ra.C5_DAYS[True], ra.C5_DAYS[False]]
+    stand = c5.groupby("random fire days")["where it stands"].unique()
+    assert list(stand[ra.C5_DAYS[True]]) == ["below the fail line"]
+    assert list(stand[ra.C5_DAYS[False]]) == ["between the lines"]
+    assert (c5["pass line"] == ">= 90").all() and (c5["fail line"] == "< 60").all()
+    notes = ra.c5_notes(c5)
+    assert len(notes) == 3
+    assert "any measured day: spec 59.9% (below the fail line)" in notes[2]
+    assert "cut days only: spec 89.9% (between the lines)" in notes[2]
+
+
+# ------------------------------------------------------------------ placebo: every offset, no draw
+class FixedOffset:
+    """Stands in for the random generator: every offset drawn is the given one."""
+    def __init__(self, offset):
+        self.offset = offset
+
+    def integers(self, low, high):
+        assert low <= self.offset < high
+        return self.offset
+
+
+@pytest.mark.parametrize("key", ["a3", "a4", "c1", "c2"])
+def test_one_offset_target_is_the_draw_with_that_offset(real, key):
+    family = ra.FAMILY[key]
+    for offset in [ra.MIN_SHIFT, 97, real.size - ra.MIN_SHIFT]:
+        assert ra.one_offset_target(family, real, offset).equals(ra.draw_target(FixedOffset(offset), family, real))
+    with pytest.raises(ValueError):
+        ra.one_offset_target(ra.FAMILY["a1"], real, 70)
+
+
+def test_exact_enumeration(market, real):
+    size = len(market.index)
+    offsets = list(range(1, 4)) + list(range(ra.MIN_SHIFT - 1, ra.MIN_SHIFT + 2)) \
+        + list(range(size - ra.MIN_SHIFT - 1, size - ra.MIN_SHIFT + 2)) + [size - 2, size - 1]
+    exact = ra.run_exact(market, jobs=1, families=["a4", "c1"], offsets=offsets)
+    again = ra.run_exact(market, jobs=2, families=["a4", "c1"], offsets=offsets)
+    key = ["family", "account", "offset"]
+    pd.testing.assert_frame_equal(exact.sort_values(key).reset_index(drop=True),
+                                  again.sort_values(key).reset_index(drop=True))
+    assert len(exact) == 2 * 2 * len(offsets)
+    # one row against the slow way
+    want = ra.target_stats(market, ra.one_offset_target(ra.FAMILY["c1"], real, 3))["realistic"]
+    got = exact[(exact["family"] == "c1") & (exact["account"] == "realistic") & (exact["offset"] == 3)].iloc[0]
+    assert got["Sharpe above cash"] == want["Sharpe above cash"]
+    table = ra.exact_table(market, exact)
+    assert len(table) == 4
+    row = table[(table["case"] == ra.FAMILY["a4"].label) & (table["account"] == "spec")].iloc[0]
+    d = exact[(exact["family"] == "a4") & (exact["account"] == "spec")].set_index("offset")["Sharpe above cash"]
+    base = report.st(honest.baseline_return(market), market.rf)["Sharpe_excess"]
+    inside = d[(d.index >= ra.MIN_SHIFT) & (d.index <= size - ra.MIN_SHIFT)]
+    assert row[f"offsets {ra.MIN_SHIFT} to N-{ra.MIN_SHIFT}"] == len(inside) == 4
+    assert row["real beats % (those offsets)"] == pytest.approx((inside < base).mean() * 100)
+    assert row["all offsets 1 to N-1"] == len(offsets)
+    assert row["real beats % (all offsets)"] == pytest.approx((d < base).mean() * 100)
+    later = d[d.index < ra.MIN_SHIFT]
+    earlier = d[d.index > size - ra.MIN_SHIFT]
+    assert len(later) == 4 and len(earlier) == 3
+    assert row[f"1 to {ra.MIN_SHIFT - 1} later: placebo matches or beats real"] == f"{(later >= base).sum()} of 4"
+    assert row[f"1 to {ra.MIN_SHIFT - 1} earlier: placebo matches or beats real"] == f"{(earlier >= base).sum()} of 3"
+    # a tie is not a win: an offset that gives exactly the real Sharpe is not counted as beaten
+    tied = pd.DataFrame([{"family": "a4", "account": account, "offset": k, "Sharpe above cash": value}
+                         for account in ra.ACCOUNTS
+                         for k, value in [(100, ra.target_stats(market, market.frame["target"])[account]["Sharpe above cash"]),
+                                          (101, -9.0)]])
+    t = ra.exact_table(market, tied)
+    assert list(t["real beats % (all offsets)"]) == [50.0, 50.0]
+    assert list(t["real beats % (those offsets)"]) == [50.0, 50.0]
+    # the default is every offset from 1 to N - 1
+    assert list(ra.all_offsets(size)) == list(range(1, size))
+    assert list(ra.all_offsets(10, 4)) == [1, 5, 9]
+
+
 # ------------------------------------------------------------------ placebo: the run
 @pytest.fixture(scope="module")
 def draws(market):
@@ -573,21 +820,37 @@ def test_summary_and_criteria(market, draws):
     assert pooled.loc["spec", "draws"] == 60
     assert pooled.loc["spec", "real beats %"] == pytest.approx(
         (in_c4["Sharpe above cash"] < base["Sharpe_excess"]).mean() * 100)
+    low = ra.lowest_c4_note(c4)
+    singles = c4[~c4["case"].str.contains("pooled")]
+    assert f"{singles['real beats %'].min():.1f}% of 6 draws" in low
+    assert ("above" in low) == (singles["real beats %"].min() >= ra.C4_PASS)
     c5 = ra.criterion_c5(summary)
-    assert len(c5) == 6 and set(c5["metric"]) == set(ra.METRICS)
+    assert len(c5) == 12 and set(c5["metric"]) == set(ra.METRICS)
+    assert list(c5["random fire days"][:6]) == [ra.C5_DAYS[True]] * 6            # C5 as worded comes first
+    assert list(c5["random fire days"][6:]) == [ra.C5_DAYS[False]] * 6
+    for key, any_day in [("d2", True), ("d", False)]:
+        want = summary[(summary["family"] == key) & (summary["account"] == "realistic")
+                       & (summary["metric"] == "max drawdown %")].iloc[0]
+        got = c5[(c5["random fire days"] == ra.C5_DAYS[any_day]) & (c5["account"] == "realistic")
+                 & (c5["metric"] == "max drawdown %")].iloc[0]
+        assert got["real beats %"] == want["real beats %"] and got["placebo median"] == want["median"]
     assert set(c4["where it stands"]) | set(c5["where it stands"]) <= {
         "at or above the pass line", "between the lines", "below the fail line"}
 
 
 # ------------------------------------------------------------------ output
 def test_main_prints_text_and_markdown(folder, capsys):
-    ra.main(["--data-dir", folder, "--draws", "3", "--jobs", "1"])
+    ra.main(["--data-dir", folder, "--draws", "3", "--jobs", "1", "--exact-every", "400"])
     text = capsys.readouterr()
     assert f"seed {ra.SEED}" in text.out and f"seed {ra.SEED}" in text.err
     for title in ["1. Ablation", "1b. Removal candidates", "2. Re-entry gate", "3b. Criterion C9", "4a. Placebo",
-                  "5. Criterion C4", "6. Criterion C5"]:
+                  "5. Criterion C4", "5b. C4 without random draws", "6. Criterion C5"]:
         assert title in text.out
-    ra.main(["--data-dir", folder, "--draws", "3", "--jobs", "1", "--markdown"])
+    assert "any measured day (C5 as worded)" in text.out and "cut days only (narrower)" in text.out
+    assert "typical placebo is below SPY" not in text.out
+    assert "Margin to the Sharpe pass line" in text.out
+    assert "THIS RUN IS NOT THE FULL LIST" in text.out            # a thinned list is never passed off as exact
+    ra.main(["--data-dir", folder, "--draws", "3", "--jobs", "1", "--markdown", "--exact-every", "400"])
     md = capsys.readouterr().out
     assert md.startswith("# Phase 5: ablation and placebo tests")
     assert "—" not in md and "–" not in md               # no em or en dashes
@@ -613,3 +876,17 @@ def test_results_file_matches_the_code_on_real_data(real_dir):
     c9 = ra.criterion_c9(ra.calm_table(market))
     assert f"200% {c9['Sharpe 200%']:.4f}" in text
     assert f"Seed {ra.SEED}" in text
+    assert f"Margin to the Sharpe pass line: {ra.C9_SHARPE_PASS - c9['Sharpe gap']:+.4f}" in text
+    # C5 is given with any-day fires (the wording) and with cut-day fires, on all three metrics, both accounts
+    for which in ra.C5_DAYS.values():
+        assert sum(line.startswith(f"| {which} |") for line in text.split("\n")) == 6
+    assert "## 5b. C4 without random draws" in text and "NOT THE FULL LIST" not in text
+    assert "typical placebo is below SPY" not in text
+    size = len(market.index)
+    assert f"'All offsets' is 1 to N-1 ({size - 1} values)" in text
+    for line in text.split("\n"):
+        if line.startswith("| a. shift, one offset for all; trend and exit kept real | spec | " + str(size - 119)):
+            assert f"| {size - 1} |" in line                      # the committed table ran every offset
+            break
+    else:
+        raise AssertionError("no exact row for the a4 family in the results file")

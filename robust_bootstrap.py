@@ -16,7 +16,10 @@ and the exposure of that same day.
 How days are picked: the stationary bootstrap of Politis and Romano (1994). The first day is drawn at random.
 After each day, with probability 1 / L a new block starts at a random day, otherwise the next calendar
 session follows (the last session is followed by the first). Block lengths are therefore random with mean L
-sessions. L = 21, 63 and 126 are all reported; 05-CRITERIA.md uses 63.
+sessions. 05-CRITERIA.md says "block bootstrap" and names NO block length. L = 10, 21, 63, 126 and 252 were
+chosen by the analyst after the criteria were written; all are reported and none is preferred. C2 depends on
+L, so it is read across all of them. On the criteria period every block length is run with 4 seeds and the
+40,000 resamples are pooled.
 
 Two accounts (the same two as robust_ablation.py):
   spec account       spec section 4.8. SPY with no tax. Constant mix as in report.py: w x SPY + (1 - w) x fed
@@ -56,9 +59,8 @@ import strategy
 DAYS = strategy.DAYS_PER_YEAR
 SEED = 20261213
 RESAMPLES = 10000
-SEED_CHECKS = 3                   # other seeds the criteria rows are run again with
-BLOCKS = [21, 63, 126]
-CRITERIA_BLOCK = 63
+BLOCKS = [10, 21, 63, 126, 252]   # the analyst's choice; 05-CRITERIA.md names no block length
+POOLED_SEEDS = [4, 1]             # per period of PERIODS: seeds SEED, SEED + 1, ... run and pooled
 CHUNK = 250                       # resamples worked on at once (memory)
 QUANTILES = [5, 25, 50, 75, 95]
 FIRST_VINTAGE = "2011-05-25"      # from here on the finance flag is truly point-in-time
@@ -73,6 +75,7 @@ C1_PASS, C1_FAIL = 10.0, 25.0     # share of resamples at or below zero: pass 10
 C2_PASS, C2_FAIL = 90.0, 75.0     # share with a shallower drawdown than SPY: pass 90% or more, fail under 75%
 
 SERIES = ["strategy", "SPY", "same-volatility mix", "same-exposure mix"]
+FIXED = "fixed-weight mix"        # same-volatility weight of the real history, not re-formed in a resample
 COMPARATORS = SERIES[1:]
 METRICS = ["return %/yr", "Sharpe above cash", "max drawdown %"]
 
@@ -86,7 +89,7 @@ class Joint:
     strat: np.ndarray        # strategy daily return under the account
     spy: np.ndarray          # SPY daily return (after the account's dividend withholding)
     rf: np.ndarray           # fed funds per session: the cash yardstick of the Sharpe ratio
-    exposure: np.ndarray     # the held position (the leverage of the day when positions drift)
+    exposure: np.ndarray     # the held position; when positions drift, the leverage at that day's close
     lend: np.ndarray         # what 100% of the account earns in cash on that day, under the account
     borrow: np.ndarray       # what a loan of 100% of the account costs on that day, under the account
 
@@ -105,7 +108,9 @@ def joint_table(market, account_name, start=None):
     spec: the strategy is strat_ret of strategy.run; the mix is report.py's (fed funds both ways).
     realistic: the strategy is honest.account_frame under honest.REALISTIC; the cash and loan terms are read
     off honest.constant_mix itself (the mix at 0% is the cash term, twice SPY minus the mix at 200% is the
-    loan term), so the benchmark is honest's by construction."""
+    loan term), so the benchmark is honest's by construction. The exposure of the realistic account is
+    honest's leverage column: assets / equity AFTER the day's return (honest.combined_cases forms its
+    same-exposure benchmark from the mean of that column, and this module follows it)."""
     idx = market.index
     rf = market.rf.loc[idx]
     if account_name == "spec":
@@ -155,15 +160,20 @@ def same_volatility_weight(strat, spy):
     return strat.std(axis=-1, ddof=1, keepdims=True) / spy.std(axis=-1, ddof=1, keepdims=True)
 
 
-def all_stats(strat, spy, rf, exposure, lend, borrow):
+def all_stats(strat, spy, rf, exposure, lend, borrow, fixed_weight=None):
     """Statistics of the strategy, SPY and the two mixes on each path, the mixes formed on that path.
-    Every argument has shape (paths, days). Returns {series: {metric: array}} plus the two weights."""
+    Every argument has shape (paths, days). Returns {series: {metric: array}} plus the two weights.
+    With fixed_weight (one number), also the annual return of a mix held at that weight on every path,
+    under "fixed-weight mix": a side figure, not a criterion."""
     w_vol = same_volatility_weight(strat, spy)
     w_exp = exposure.mean(axis=-1, keepdims=True)
     out = {"strategy": path_stats(strat, rf), "SPY": path_stats(spy, rf),
            "same-volatility mix": path_stats(mix_return(w_vol, spy, lend, borrow), rf),
            "same-exposure mix": path_stats(mix_return(w_exp, spy, lend, borrow), rf)}
     out["weights"] = {"same-volatility mix": w_vol[..., 0], "same-exposure mix": w_exp[..., 0]}
+    if fixed_weight is not None:
+        growth = np.prod(1 + mix_return(fixed_weight, spy, lend, borrow), axis=-1)
+        out[FIXED] = {"return %/yr": (growth ** (DAYS / strat.shape[-1]) - 1) * 100}
     return out
 
 
@@ -200,7 +210,8 @@ def period_rng(seed, period_number, mean_block):
 def bootstrap(joints, mean_block, resamples=RESAMPLES, rng=None, chunk=CHUNK):
     """Resample the joint tables of one period. joints: {account: Joint}, all on the same days; the same day
     numbers are used for every account. Returns {account: {series: {metric: array of length resamples}}}
-    with the benchmark weights under "weights"."""
+    with the benchmark weights under "weights", and under "fixed-weight mix" the return of a mix held at
+    the same-volatility weight of the days as they happened."""
     if rng is None:
         rng = np.random.default_rng(SEED)
     lengths = {len(j.index) for j in joints.values()}
@@ -208,6 +219,7 @@ def bootstrap(joints, mean_block, resamples=RESAMPLES, rng=None, chunk=CHUNK):
         raise ValueError("the accounts must cover the same days")
     days = lengths.pop()
     tables = {name: j.columns() for name, j in joints.items()}
+    fixed = {name: point_stats(j)["weights"]["same-volatility mix"] for name, j in joints.items()}
     parts = {name: [] for name in joints}
     done = 0
     while done < resamples:
@@ -215,13 +227,19 @@ def bootstrap(joints, mean_block, resamples=RESAMPLES, rng=None, chunk=CHUNK):
         idx = stationary_indices(days, size, mean_block, rng)
         for name, table in tables.items():
             drawn = table[idx]                               # (size, days, columns): whole rows, so paired
-            parts[name].append(all_stats(*[drawn[:, :, k] for k in range(drawn.shape[2])]))
+            parts[name].append(all_stats(*[drawn[:, :, k] for k in range(drawn.shape[2])],
+                                         fixed_weight=fixed[name]))
         done += size
     out = {}
     for name, chunks in parts.items():
-        out[name] = {series: {metric: np.concatenate([c[series][metric] for c in chunks])
-                              for metric in chunks[0][series]} for series in chunks[0]}
+        out[name] = join_stats(chunks)
     return out
+
+
+def join_stats(parts):
+    """Several sets of resample statistics of one account, one after the other."""
+    return {series: {metric: np.concatenate([p[series][metric] for p in parts])
+                     for metric in parts[0][series]} for series in parts[0]}
 
 
 def difference(stats, metric, comparator):
@@ -274,8 +292,12 @@ def weight_table(all_results, all_points):
     return pd.DataFrame(rows)
 
 
-def line_words(value, pass_line, fail_line, low_is_good):
-    """Where a measured share stands against a criterion's two lines."""
+def line_words(value, pass_line, fail_line, low_is_good, error=0.0):
+    """Where a measured share stands against a criterion's two lines. A share within two draw errors of a
+    line is "on the line": the random draws alone could put it on either side."""
+    near = near_lines(value, error, (pass_line, fail_line)) if error > 0 else []
+    if near:
+        return f"on the {min(near, key=lambda line: abs(value - line)):.0f}% line"
     if low_is_good:
         passed, failed = value <= pass_line, value > fail_line
     else:
@@ -297,40 +319,140 @@ def near_lines(share, error, lines):
     return [line for line in lines if abs(share - line) <= 2 * error]
 
 
-def seed_check_table(joints, resamples=RESAMPLES, seed=SEED, checks=SEED_CHECKS, block=CRITERIA_BLOCK):
-    """C1 and C2 of the criteria period and block length again, with the seeds seed + 1 ... seed + checks.
-    Every seed that is run is a row."""
-    period = PERIODS[0][0]
-    group = {account: joints[period, account] for account in ACCOUNTS if (period, account) in joints}
-    rows = []
-    for other in range(seed + 1, seed + 1 + checks):
-        stats = bootstrap(group, block, resamples, period_rng(other, 0, block))
-        table = criteria_table({(period, account): {block: stats[account]} for account in group})
-        table.insert(0, "seed", other)
-        rows.append(table[["seed", "period", "account", "mean block", "C1 measured %", "C1 stands",
-                           "C2 measured %", "C2 stands"]])
-    return pd.concat(rows, ignore_index=True) if rows else pd.DataFrame()
+def c1_share(stats, part=slice(None)):
+    """C1: percent of resamples in which annual return minus the same-volatility mix is at or below zero."""
+    return share_at_or_below_zero(difference(stats, "return %/yr", "same-volatility mix")[part])
+
+
+def c2_share(stats, spy_stats=None, part=slice(None)):
+    """C2: percent of resamples in which the strategy's worst drawdown is shallower than SPY's.
+    spy_stats: the statistics that hold the SPY to compare with (default: the account's own SPY)."""
+    spy_stats = stats if spy_stats is None else spy_stats
+    return share_shallower(stats["strategy"]["max drawdown %"][part], spy_stats["SPY"]["max drawdown %"][part])
 
 
 def criteria_table(all_results):
-    """C1 and C2 exactly as 05-CRITERIA.md words them, for every period, account and block length.
+    """C1 and C2 as 05-CRITERIA.md words them, for every period, account and block length.
     C1: percent of resamples in which annual return minus the same-volatility mix is at or below zero.
-    C2: percent of resamples in which the strategy's worst drawdown is shallower than SPY's."""
+    C2: percent of resamples in which the strategy's worst drawdown is shallower than SPY's. SPY is the
+    account's own (after the 15% withholding in the realistic account). 'C2 against SPY with no tax' compares
+    the same strategy paths with the spec account's SPY on the same day numbers.
+    'C1 with the mix weight fixed' is a side figure: the mix keeps the weight of the real history."""
     rows = []
     for (period, account), results in all_results.items():
         for block, stats in results.items():
-            c1 = share_at_or_below_zero(difference(stats, "return %/yr", "same-volatility mix"))
-            c2 = share_shallower(stats["strategy"]["max drawdown %"], stats["SPY"]["max drawdown %"])
+            c1 = c1_share(stats)
+            c2 = c2_share(stats)
             count = len(stats["strategy"]["max drawdown %"])
-            rows.append({"period": period, "account": account, "mean block": block,
+            untaxed = all_results.get((period, "spec"), {}).get(block)
+            same_days = untaxed is not None and len(untaxed["SPY"]["max drawdown %"]) == count
+            fixed = (share_at_or_below_zero(stats["strategy"]["return %/yr"] - stats[FIXED]["return %/yr"])
+                     if FIXED in stats else np.nan)
+            rows.append({"period": period, "account": account, "mean block": block, "resamples": count,
                          "C1 measured %": c1, "C1 draw error": draw_error(c1, count),
                          "C1 pass line": f"{C1_PASS:.0f} or less",
                          "C1 fail line": f"more than {C1_FAIL:.0f}",
-                         "C1 stands": line_words(c1, C1_PASS, C1_FAIL, True),
+                         "C1 stands": line_words(c1, C1_PASS, C1_FAIL, True, draw_error(c1, count)),
                          "C2 measured %": c2, "C2 draw error": draw_error(c2, count),
                          "C2 pass line": f"{C2_PASS:.0f} or more",
                          "C2 fail line": f"under {C2_FAIL:.0f}",
-                         "C2 stands": line_words(c2, C2_PASS, C2_FAIL, False)})
+                         "C2 stands": line_words(c2, C2_PASS, C2_FAIL, False, draw_error(c2, count)),
+                         "C2 against SPY with no tax %": c2_share(stats, untaxed) if same_days else np.nan,
+                         "C1 with the mix weight fixed %": fixed})
+    return pd.DataFrame(rows)
+
+
+def seed_table(all_results, resamples, seed, period_number=0):
+    """C1 and C2 of one period seed by seed: the pooled resamples of run_bootstrap cut back into the runs of
+    seed, seed + 1, ... Every seed that was run is a column, for every block length."""
+    period = PERIODS[period_number][0]
+    rows = []
+    for (name, account), results in all_results.items():
+        if name != period:
+            continue
+        for block, stats in results.items():
+            count = len(stats["strategy"]["return %/yr"])
+            row = {"period": period, "account": account, "mean block": block}
+            for label, share in [("C1", c1_share), ("C2", c2_share)]:
+                for k in range(count // resamples):
+                    part = slice(k * resamples, (k + 1) * resamples)
+                    row[f"{label} % seed {seed + k}"] = share(stats, part=part)
+                row[f"{label} % pooled"] = share(stats)
+            rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def standing_notes(criteria, period):
+    """One sentence per account and criterion: how the measured share stands at each block length run."""
+    notes = []
+    rows = criteria[criteria["period"] == period]
+    for account in rows["account"].unique():
+        part = rows[rows["account"] == account]
+        for name in ["C1", "C2"]:
+            cells = [f"block {r['mean block']}: {r[f'{name} measured %']:.2f}% ({r[f'{name} stands']})"
+                     for _, r in part.iterrows()]
+            stands = set(part[f"{name} stands"])
+            if stands == {"pass line met"}:
+                verdict = "The pass line is met at every block length run."
+            elif stands == {"fail line crossed"}:
+                verdict = "The fail line is crossed at every block length run."
+            elif "pass line met" in stands:
+                verdict = ("The standing depends on the block length, and the criteria name none. "
+                           "This is not a clear pass.")
+            else:
+                verdict = "The pass line is not clearly met at any block length run."
+            notes.append(f"{ACCOUNT_WORDS[account].capitalize()}, {name}, {period}: " + "; ".join(cells)
+                         + ". " + verdict)
+    return notes
+
+
+def automatic_block(x):
+    """The automatic mean block length of Politis and White (2004, corrected by Patton, Politis and White
+    2009) for the stationary bootstrap of the MEAN of the series x. It is a rule for means, not for worst
+    drawdowns."""
+    x = np.asarray(x, float)
+    n = len(x)
+    e = x - x.mean()
+    keep = max(5, int(np.ceil(np.sqrt(np.log10(n)))))
+    longest = int(np.ceil(np.sqrt(n))) + keep
+    cov = np.array([e[k:] @ e[:n - k] / n for k in range(longest + 1)])
+    if cov[0] <= 0:
+        return 1.0
+    rho = cov / cov[0]
+    small = np.abs(rho) < 2 * np.sqrt(np.log10(n) / n)
+    m = None
+    for k in range(1, longest - keep + 2):                   # first lag after which `keep` lags are all small
+        if small[k:k + keep].all():
+            m = k - 1
+            break
+    if m is None:
+        big = np.flatnonzero(~small[1:])
+        m = int(big[-1]) + 1 if len(big) else 1
+    width = min(2 * max(m, 1), longest)
+    lags = np.arange(-width, width + 1)
+    t = np.abs(lags / width)
+    window = np.where(t <= 0.5, 1.0, np.where(t <= 1.0, 2 * (1 - t), 0.0))
+    g = (window * np.abs(lags) * cov[np.abs(lags)]).sum()
+    spectrum = (window * cov[np.abs(lags)]).sum()
+    if spectrum <= 0:
+        return 1.0
+    block = (2 * g ** 2 / (2 * spectrum ** 2)) ** (1 / 3) * n ** (1 / 3)
+    return float(min(max(block, 1.0), np.ceil(min(3 * np.sqrt(n), n / 3))))
+
+
+def automatic_block_table(joints, period_number=0):
+    """automatic_block of the daily series behind C1, for each account of one period."""
+    period = PERIODS[period_number][0]
+    rows = []
+    for (name, account), joint in joints.items():
+        if name != period:
+            continue
+        d = daily_differences(joint)
+        for label, series in [("strategy return", joint.strat), ("SPY return", joint.spy),
+                              ("strategy minus SPY", d["SPY"]),
+                              ("strategy minus same-volatility mix", d["same-volatility mix"])]:
+            rows.append({"period": period, "account": account, "daily series": label,
+                         "automatic mean block, sessions": automatic_block(series)})
     return pd.DataFrame(rows)
 
 
@@ -523,17 +645,22 @@ def all_joints(market):
     return out
 
 
-def run_bootstrap(joints, resamples=RESAMPLES, seed=SEED, blocks=BLOCKS):
-    """{(period, account): {block: stats}}. Both accounts of a period share their day numbers."""
+def run_bootstrap(joints, resamples=RESAMPLES, seed=SEED, blocks=None, pooled=None):
+    """{(period, account): {block: stats}}. Both accounts of a period share their day numbers.
+    Period number k is run pooled[k] times, with the seeds seed, seed + 1, ..., `resamples` each, and the
+    runs are put one after the other (so the first `resamples` values are those of `seed` alone)."""
+    blocks = BLOCKS if blocks is None else blocks
+    pooled = POOLED_SEEDS if pooled is None else pooled
     out = {key: {} for key in joints}
     for number, (period, _) in enumerate(PERIODS):
         group = {account: joints[period, account] for account in ACCOUNTS if (period, account) in joints}
         if not group:
             continue
         for block in blocks:
-            stats = bootstrap(group, block, resamples, period_rng(seed, number, block))
+            runs = [bootstrap(group, block, resamples, period_rng(seed + k, number, block))
+                    for k in range(pooled[number])]
             for account in group:
-                out[period, account][block] = stats[account]
+                out[period, account][block] = join_stats([run[account] for run in runs])
     return out
 
 
@@ -548,12 +675,18 @@ def sections(market, joints, results, resamples, seed):
     S = honest.Section
     points = {key: point_stats(joint) for key, joint in joints.items()}
     spans = {period: span(joints[period, "spec"].index) for period, _ in PERIODS if (period, "spec") in joints}
+    first_period = PERIODS[0][0]
+    blocks = sorted({block for result in results.values() for block in result})
+    block_words = ", ".join(str(b) for b in blocks)
+    counts = {period: resamples * POOLED_SEEDS[k] for k, (period, _) in enumerate(PERIODS)}
     out = []
 
     out.append(S("How to read this", [
         "Periods: " + "; ".join(f"'{p}' is {s}" for p, s in spans.items()) + ".",
         f"From {FIRST_VINTAGE} the finance flag is truly point-in-time (NFCI as published). Before that date "
         "it uses today's revised history, so the first period is not fully point-in-time.",
+        f"The positions of the first two sessions of the period from {FIRST_VINTAGE} were decided before "
+        "that date (execution lag). This is 2 sessions of the period.",
         "Baseline: spec section 4 rules with the finance flag from the NFCI as published (Amendment 1), 200% "
         "when no flag is on, volatility exit on. The rules were run once on the real history. No rule was "
         "changed and no parameter was tuned.",
@@ -564,24 +697,36 @@ def sections(market, joints, results, resamples, seed):
         "mixes pay the same 15% withholding; the mixes pay the same cash and margin rates and no trading cost.",
         "Sharpe above cash: mean daily return above fed funds, over the volatility of the daily return, per "
         "year. Worst drawdown: lowest value of the path against its own earlier high.",
-        f"Method: stationary block bootstrap (Politis and Romano 1994), {resamples} resamples per period and "
-        f"block length, seed {seed}. Whole days are resampled, so the strategy return, the SPY return, the "
-        "cash rate and the exposure of a day always stay together. Both accounts use the same resampled days.",
+        "Method: stationary block bootstrap (Politis and Romano 1994). Whole days are resampled, so the "
+        "strategy return, the SPY return, the cash rate and the exposure of a day always stay together. Both "
+        "accounts use the same resampled days.",
+        "Resamples per block length: " + "; ".join(
+            f"{counts[p]} for {p} ({POOLED_SEEDS[k]} x {resamples}, seeds {seed} to {seed + POOLED_SEEDS[k] - 1}, "
+            "pooled)" if POOLED_SEEDS[k] > 1 else f"{counts[p]} for {p} (seed {seed})"
+            for k, (p, _) in enumerate(PERIODS) if p in spans) + ".",
         "A block starts at a random day. After each day a new block starts with probability 1 / L; otherwise "
         "the next session follows, and the last session is followed by the first. L is the mean block "
-        f"length: {', '.join(str(b) for b in BLOCKS)} sessions. 05-CRITERIA.md uses {CRITERIA_BLOCK}.",
+        f"length: {block_words} sessions.",
+        "05-CRITERIA.md says 'block bootstrap' and names no block length. These block lengths were chosen by "
+        "the analyst after the criteria were written. None of them is preferred here. A criterion that "
+        "stands differently at different block lengths is reported as depending on the block length.",
         "Benchmarks are formed again inside every resample. Same-volatility mix: SPY weight = standard "
         "deviation of the resampled strategy returns / standard deviation of the resampled SPY returns. "
         "Same-exposure mix: SPY weight = mean of the resampled exposure. The mix return of a resampled day is "
         "weight x SPY + max(1 - weight, 0) x that day's cash return - max(weight - 1, 0) x that day's loan cost.",
         "The same-volatility rule is report.py's. It ignores the small volatility of the cash rate, so the "
         "mix's own volatility is within a few hundredths of a point of the strategy's, not exactly equal.",
+        "Exposure of a day: in the spec account, the position held that day. In the realistic account, the "
+        "leverage at that day's close, after the day's return, as in honest.py's same-exposure benchmark. "
+        "It is not the leverage that earned the day's return. It only sets the same-exposure weight; it "
+        "does not enter C1 or C2. " + "; ".join(
+            f"{p}: mean leverage at the close {joints[p, 'realistic'].exposure.mean() * 100:.2f}%, at the "
+            f"previous close {joints[p, 'realistic'].exposure[:-1].mean() * 100:.2f}%"
+            for p in spans if (p, "realistic") in joints) + ".",
         "Each statistic is worked out on the resampled path of the same length as the period: annual return "
         "is the compound growth rate of the path, drawdown is the worst drawdown of the path.",
         "Columns 5% to 95% are points of the spread of the resamples (percentile intervals). 5% to 95% is a "
         "90% interval. 'As it happened' is the value on the real order of days.",
-        "With this many resamples a measured share near 10% is known to within about "
-        f"{1.96 * np.sqrt(0.1 * 0.9 / resamples) * 100:.1f} points either way from the random draws alone.",
         "This file states measured values next to the pass and fail lines. It gives no overall verdict."]))
 
     out.append(S("1. The series as they happened", [
@@ -589,37 +734,43 @@ def sections(market, joints, results, resamples, seed):
         point_table(points)))
 
     criteria = criteria_table(results)
-    main_rows = criteria[(criteria["period"] == PERIODS[0][0]) & (criteria["mean block"] == CRITERIA_BLOCK)]
     notes = [
         "C1 as written: share of resamples in which annual return minus the same-volatility constant mix is "
         f"at or below zero. Pass: {C1_PASS:.0f}% or less. Fail: more than {C1_FAIL:.0f}%.",
         "C2 as written: share of resamples in which the strategy's worst drawdown is shallower than SPY's. "
         f"Pass: {C2_PASS:.0f}% or more. Fail: under {C2_FAIL:.0f}%.",
-        f"The criteria name the period 2005 to the latest data and block length {CRITERIA_BLOCK}. They do "
-        "not name the account, so both accounts are shown. The other rows are for information.",
+        f"The criteria name the period 2005 to the latest data: the rows '{first_period}'. They name neither "
+        "the block length nor the account, so every block length and both accounts are shown. The rows of "
+        "the other period are for information.",
         "'Draw error' is one standard error of the measured share from the random draws alone, in points. "
-        "It says nothing about the data; it only says how far another seed could move the share."]
-    for _, row in main_rows.iterrows():
-        notes.append(f"{ACCOUNT_WORDS[row['account']].capitalize()}, {row['period']}, block {CRITERIA_BLOCK}: "
-                     f"C1 measured {row['C1 measured %']:.2f}% ({row['C1 stands']}); "
-                     f"C2 measured {row['C2 measured %']:.2f}% ({row['C2 stands']}).")
-        for name, lines in [("C1", (C1_PASS, C1_FAIL)), ("C2", (C2_PASS, C2_FAIL))]:
-            for line in near_lines(row[f"{name} measured %"], row[f"{name} draw error"], lines):
-                notes.append(f"{ACCOUNT_WORDS[row['account']].capitalize()}, {name}: the measured "
-                             f"{row[f'{name} measured %']:.2f}% is within two draw errors "
-                             f"({2 * row[f'{name} draw error']:.2f} points) of the {line:.0f}% line. Another "
-                             "seed can put it on either side of that line; see section 2b.")
+        "It says nothing about the data; it only says how far another seed could move the share.",
+        "'Stands': a share within two draw errors of a line is 'on the line'. It is not counted as met.",
+        "C2 in the realistic account compares with SPY after the 15% withholding (the account's own SPY). "
+        "'C2 against SPY with no tax' compares the same strategy paths with untaxed SPY on the same days. "
+        "The criterion says only 'SPY'.",
+        "'C1 with the mix weight fixed' is for information: the mix keeps the same-volatility weight of the "
+        "real history in every resample instead of being re-formed. C1 as measured uses the re-formed mix."]
     out.append(S("2. Criteria C1 and C2", notes, criteria))
-    if SEED_CHECKS > 0:
-        out.append(S("2b. The criteria rows again with other seeds", [
-            f"Period {PERIODS[0][0]}, block length {CRITERIA_BLOCK}, {resamples} resamples each. Seeds "
-            f"{seed + 1} to {seed + SEED_CHECKS}. These rows are a check on the random draws. The rows of "
-            f"section 2 (seed {seed}) are the measured values."],
-            seed_check_table(joints, resamples, seed)))
+    out.append(S("2a. How C1 and C2 stand across the block lengths", [
+        f"Period {first_period}, the period the criteria name. {counts[first_period]} resamples per row."]
+        + standing_notes(criteria, first_period)))
+    if POOLED_SEEDS[0] > 1:
+        out.append(S("2b. The criteria rows seed by seed", [
+            f"Period {first_period}, {resamples} resamples per seed. 'Pooled' is all seeds together: the "
+            "measured value of section 2. Every seed that was run is shown."],
+            seed_table(results, resamples, seed)))
+    out.append(S("2c. A block length from the data (for information)", [
+        f"Period {first_period}. The automatic rule of Politis and White (2004, corrected 2009) for the "
+        "stationary bootstrap of a MEAN, applied to the daily series behind C1.",
+        "The rule is made for means of daily series. There is no such rule for a worst drawdown, which "
+        "depends on runs of days far longer than these lengths.",
+        "It is shown so the reader can see which of the block lengths run is nearest to a rule that does "
+        "not depend on the analyst. It was not used to pick a block length."],
+        automatic_block_table(joints), digits=1))
 
-    for (period, account), result in results.items():
-        out.append(S(f"3. Intervals: {ACCOUNT_WORDS[account]}, {period}", [
-            f"Period: {spans[period]}.",
+    for letter, ((period, account), result) in zip("abcdefgh", results.items()):
+        out.append(S(f"3{letter}. Intervals: {ACCOUNT_WORDS[account]}, {period}", [
+            f"Period: {spans[period]}. {counts[period]} resamples per block length.",
             "Rows 'minus ...' are the strategy's value minus the comparator's in the same resample. Return "
             "differences are points a year. A positive drawdown difference means the strategy's worst "
             "drawdown is shallower.",
@@ -629,10 +780,18 @@ def sections(market, joints, results, resamples, seed):
             interval_table(result, points[period, account])))
 
     out.append(S("4. Benchmark weights across the resamples", [
-        "The SPY weight of each constant mix, re-formed in every resample, in percent."],
+        "The SPY weight of each constant mix, re-formed in every resample, in percent. Periods: "
+        + "; ".join(f"'{p}' is {s}" for p, s in spans.items()) + "."],
         weight_table(results, points), digits=1))
 
+    t_table = t_statistics(joints)
+    t_columns = [c for c in t_table.columns if c.startswith("Newey-West t")]
+    t_notes = []
+    for column in ["plain t"] + t_columns:
+        reached = int((t_table[column].abs() >= 2).sum())
+        t_notes.append(f"{column}: {reached} of {len(t_table)} rows reach 2 (largest {t_table[column].max():.2f}).")
     out.append(S("5. t-statistics of the mean daily return difference", [
+        "Periods: " + "; ".join(f"'{p}' is {s}" for p, s in spans.items()) + ".",
         "Difference of the day = strategy return minus comparator return. The mixes use the weights of "
         "section 1 for the period.",
         "Plain t = mean / (standard deviation / square root of the number of days). It assumes the days are "
@@ -640,15 +799,13 @@ def sections(market, joints, results, resamples, seed):
         "Newey-West t allows for serial correlation with Bartlett weights. Rule lag = floor(4 x (days / 100) "
         f"^ (2/9)). Lags {' and '.join(str(k) for k in NW_LAGS)} are shown as well.",
         "The mean daily difference is an arithmetic mean. It is not the same number as the difference of "
-        "compound annual returns in section 3."],
-        t_statistics(joints)))
+        "compound annual returns in section 3."] + t_notes,
+        t_table))
 
-    first_period = PERIODS[0][0]
-    for account in ACCOUNTS:
-        if (first_period, account) not in joints:
-            continue
+    accounts = [account for account in ACCOUNTS if (first_period, account) in joints]
+    for letter, account in zip("ab", accounts):
         joint = joints[first_period, account]
-        out.append(S(f"6. The lead by calendar year: {ACCOUNT_WORDS[account]}", [
+        out.append(S(f"6{letter}. The lead by calendar year: {ACCOUNT_WORDS[account]}", [
             f"Period: {spans[first_period]}.",
             "Lead in log points = 100 x sum over the year's days of log(1 + strategy return) - log(1 + "
             "comparator return). The years add up to the whole-period figure exactly.",
@@ -660,11 +817,8 @@ def sections(market, joints, results, resamples, seed):
     spec = joints.get((first_period, "spec"))
     if spec is not None:
         episodes = spy_episodes(spec.index, spec.spy)
-        for account in ACCOUNTS:
-            if (first_period, account) not in joints:
-                continue
-            joint = joints[first_period, account]
-            out.append(S(f"7. The five largest SPY drawdown episodes: {ACCOUNT_WORDS[account]}", [
+        for letter, account in zip("ab", accounts):
+            out.append(S(f"7{letter}. The five largest SPY drawdown episodes: {ACCOUNT_WORDS[account]}", [
                 f"Period: {spans[first_period]}.",
                 "An episode runs from a SPY closing high (total return, no tax) to the first close back at or "
                 "above it. Fall = the sessions after the high up to the low. Recovery = the sessions after the "
@@ -673,8 +827,9 @@ def sections(market, joints, results, resamples, seed):
                 "The 2011 fall is inside the first episode: SPY had not yet regained its 2007 high.",
                 "SPY depth is SPY's with no tax on both accounts. The other columns use the account's own "
                 "SPY and mixes."],
-                episode_table(joint, episodes)))
-            out.append(S(f"8. Leave one episode out: {ACCOUNT_WORDS[account]}", [
+                episode_table(joints[first_period, account], episodes)))
+        for letter, account in zip("ab", accounts):
+            out.append(S(f"8{letter}. Leave one episode out: {ACCOUNT_WORDS[account]}", [
                 f"Period: {spans[first_period]}.",
                 "The named days are removed and the remaining days are joined up. Return per year and the "
                 "leads are then worked out on what is left. The mixes are re-formed on the remaining days.",
@@ -682,7 +837,7 @@ def sections(market, joints, results, resamples, seed):
                 "whole calendar years.",
                 "Leads are points a year. Drawdowns are not shown: a path with days cut out has no meaningful "
                 "drawdown."],
-                leave_out_table(joint, episodes)))
+                leave_out_table(joints[first_period, account], episodes)))
 
     out.append(S("9. Limits of this test", [
         "The bootstrap reorders days of ONE history. It cannot show what the rules would do in a crash of a "
@@ -692,9 +847,9 @@ def sections(market, joints, results, resamples, seed):
         "real history. Joining blocks from different dates therefore puts, for example, a 200% day right "
         "after a crash day, which the rules would not do.",
         "Worst drawdown depends on long runs of days. The longest SPY drawdown in the data lasts years; "
-        "blocks of 21 to 126 sessions cut it into pieces and reassemble them at random. Resampled drawdowns "
-        "of SPY are for that reason not centred on the real one. Read C2 with this in mind and compare the "
-        "three block lengths.",
+        f"blocks of {blocks[0]} to {blocks[-1]} sessions cut it into pieces and reassemble them at random. "
+        "Resampled drawdowns of SPY are for that reason not centred on the real one. C2 rises with the block "
+        "length, and the criteria do not say which block length to use.",
         "In the realistic account, leverage drifts between trades, so a day's return depends on the days "
         "before it. The bootstrap resamples the daily returns that the drifting account actually had.",
         f"Days before {FIRST_VINTAGE} use revised NFCI. Only the second period is truly point-in-time, and "
@@ -741,7 +896,7 @@ def main(argv=None):
         print(render_markdown(parts))
     else:
         print(honest.render_text(parts))
-        print(f"\nseed {a.seed}, {a.resamples} resamples per period and block length")
+        print(f"\nseed {a.seed}, {a.resamples} resamples per seed, period and block length")
     print(f"seed {a.seed}; run time {time.time() - began:.0f} s", file=sys.stderr)
 
 

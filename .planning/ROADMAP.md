@@ -73,5 +73,5 @@ If the numbers do not reproduce, stop and find out why before Phase 4.
 | 2 One rule set, safe tracker | Built 13 Dec 2026 on the defaults; Q-01, Q-02, Q-06 answers still to be written into the spec |
 | 3 Reproduce the record | Section 6 and paper value reproduced; look-ahead test passing; re-entry breakdown by type remains |
 | 4 Honest numbers | Done 13 Dec 2026 for a USD margin account (`phases/04-RESULTS.md`); capital-gains tax, CAD/USD and the 2× ETF route not modelled |
-| 5 Robustness and go / no-go | Not started (200% and the volatility exit were adopted by the spec without these tests) |
+| 5 Robustness and go / no-go | Done 14 Dec 2026: criteria committed first, five modules run and checked, verdict in `phases/05-VERDICT.md`: **reduce** (cap calm exposure at 130% or 100%), by one criterion. Not yet committed. No rule changed; the cap waits for the owner (Q-27 to Q-31) |
 | 6 Live operations | Not started |

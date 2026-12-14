@@ -21,9 +21,15 @@ def ctx(synthetic_dir):
     return R.load_context(synthetic_dir, start=None)
 
 
+# The pair run in the tests uses six parameters (60 corners) to keep the file quick. The real run pairs all of
+# R.PAIR_KNOBS; test_pairs_cover_every_movable_threshold_and_window and test_results_pairs_all_of_pair_knobs_by_default
+# hold that.
+TEST_PAIR_NAMES = ["credit_margin", "nfci_mean_weeks", "liquidity_window", "cut_max", "vol_exit_mult", "crush_ratio"]
+
+
 @pytest.fixture(scope="module")
 def res(ctx):
-    return R.results(ctx)
+    return R.results(ctx, pair_names=TEST_PAIR_NAMES)
 
 
 # ------------------------------------------------------------------ the variant switched off
@@ -153,6 +159,8 @@ def test_row_differences_and_lead_are_what_they_say(ctx, res):
         np.testing.assert_allclose(t["d sharpe"], t["sharpe"] - b["sharpe"], atol=1e-12)
         np.testing.assert_allclose(t["lead"], t["return"] - t["benchmark"], atol=1e-12)
         np.testing.assert_allclose(t["lead lost"], (b["lead"] - t["lead"]) / b["lead"], atol=1e-12)
+        np.testing.assert_allclose(t["real lead"], t["real return"] - t["real benchmark"], atol=1e-12)
+        np.testing.assert_allclose(t["real lead lost"], (b["real lead"] - t["real lead"]) / b["real lead"], atol=1e-12)
         assert (t["keeps"] == ((t["lead"] > 0) & (t["drawdown"] > R.DRAWDOWN_LINE))).all()
         assert (t["real keeps"] == ((t["real lead"] > 0) & (t["real drawdown"] > R.DRAWDOWN_LINE))).all()
 
@@ -184,6 +192,11 @@ def made_up_surface():
                      "no-op": value == 10, "same days": value == 10, "sharpe": sharpe, "lead": lead,
                      "drawdown": drawdown, "lead lost": (4.0 - lead) / 4.0,
                      "keeps": lead > 0 and drawdown > R.DRAWDOWN_LINE})
+        # the realistic-account columns are made different on purpose: every Sharpe is 0.2 lower, so the
+        # baseline (0.80) is strictly best everywhere, and every lead is 3 points lower against a lead of 2
+        rows[-1].update({"real sharpe": sharpe - 0.2, "real lead": lead - 3.0, "real drawdown": drawdown - 2.0,
+                         "real lead lost": (2.0 - (lead - 3.0)) / 2.0,
+                         "real keeps": lead - 3.0 > 0 and drawdown - 2.0 > R.DRAWDOWN_LINE})
     # a: the baseline (Sharpe 0.80) is the best of its five points
     add("a", -0.2, 8, 0.70, 3.0, -20.0); add("a", -0.1, 9, 0.75, 3.5, -20.0)
     add("a", 0.1, 11, 0.79, 3.9, -20.0); add("a", 0.2, 12, 0.60, 1.0, -31.0)       # +20%: drawdown past the line
@@ -208,16 +221,250 @@ def test_c3_quantities_on_a_made_up_surface():
     assert q["moves losing over half"] == 2                     # a +20% (75%) and b -20% (112.5%)
     assert q["deepest drawdown %"] == -31.0
     assert q["parameters"] == 4 and q["parameters that move"] == 3
-    assert q["baseline strictly best"] == 1 and q["baseline tied for best"] == 1
-    assert math.isclose(q["best share of all %"], 25.0)
+    # neighbourhood = -20%, baseline, +20% only: a and b are strictly best (b's better point is at -10%), d is tied
+    assert q["baseline strictly best"] == 2 and q["baseline tied for best"] == 1
+    assert q["baseline best or tied"] == 3
+    assert math.isclose(q["best share of all %"], 50.0)
+    assert math.isclose(q["best or tied share of all %"], 75.0)
+    assert math.isclose(q["best or tied share of movable %"], 100.0)
     every = R.c3_quantities(made_up_surface(), {"sharpe": 0.80, "lead": 4.0}, moves=R.MOVES)
     assert every["moves"] == 10 and every["kept"] == 8
-    assert every["baseline strictly best"] == 1                 # the neighbourhood does not depend on `moves`
+    # with all four moves b's -10% point (0.85) beats the baseline, so the count is lower
+    assert every["baseline strictly best"] == 1 and every["baseline tied for best"] == 1
+
+
+def test_the_neighbourhood_holds_only_the_moves_that_the_reading_counts():
+    """A better point at +/-10% must not take 'best' away from the baseline in the +/-20% reading (finding P3)."""
+    t = made_up_surface()
+    b = t[(t["name"] == "b")]
+    assert b.loc[b["move"].abs().round(2) == 0.1, "sharpe"].max() > 0.80 > b.loc[b["move"].abs().round(2) == 0.2, "sharpe"].max()
+    only_b = R.c3_quantities(b, {"sharpe": 0.80, "lead": 4.0})
+    assert only_b["baseline strictly best"] == 1
+    assert R.c3_quantities(b, {"sharpe": 0.80, "lead": 4.0}, moves=R.MOVES)["baseline strictly best"] == 0
+
+
+def test_c3_quantities_reads_the_realistic_columns_with_the_prefix():
+    t = made_up_surface()
+    base = {"sharpe": 0.80, "lead": 4.0, "real sharpe": 0.80, "real lead": 2.0}
+    spec = R.c3_quantities(t, base)
+    real = R.c3_quantities(t, base, "real ")
+    eff = t[(~t["no-op"]) & t["move"].isin(R.C3_MOVES)]
+    assert real["kept"] == int(eff["real keeps"].sum()) == 2 and spec["kept"] == 4
+    assert real["baseline lead"] == 2.0
+    assert math.isclose(real["largest lead lost %"], 100 * eff["real lead lost"].max())
+    assert real["moves losing over half"] == int((eff["real lead lost"] > 0.5).sum()) == 5
+    assert real["deepest drawdown %"] == -33.0
+    assert real["baseline strictly best"] == 3 and real["baseline tied for best"] == 0
+
+
+def test_the_lines_of_c3_are_the_written_ones():
+    assert R.LEAD_LOSS_LINE == 0.5 and R.DRAWDOWN_LINE == -30.0
+    assert R.C3_MOVES == [-0.20, 0.20] and R.MOVES == [-0.20, -0.10, 0.10, 0.20]
+    rows = []
+    for k, lost in enumerate([0.49, 0.50, 0.51, 0.55, 0.61]):
+        rows.append({"name": f"p{k}", "group": "surface", "move": 0.2, "base": 10, "value": 12, "no-op": False,
+                     "same days": False, "sharpe": 0.5, "lead": 4.0 * (1 - lost), "drawdown": -20.0,
+                     "lead lost": lost, "keeps": True})
+    q = R.c3_quantities(pd.DataFrame(rows), {"sharpe": 0.80, "lead": 4.0})
+    assert q["moves losing over half"] == 3                     # exactly half is not "more than half"
+
+
+def test_best_point_ties_ignore_rounding_noise_and_follow_the_measure():
+    rows = []
+    for name, move, sharpe, drawdown in [("a", -0.2, 0.70, -20.0 + 1e-13), ("a", 0.2, 0.75, -25.0),
+                                         ("b", -0.2, 0.90, -20.0 - 1e-13), ("b", 0.2, 0.60, -19.0)]:
+        rows.append({"name": name, "group": "surface", "move": move, "base": 10, "value": 12, "no-op": False,
+                     "same days": False, "sharpe": sharpe, "lead": 4.0, "drawdown": drawdown, "lead lost": 0.0,
+                     "keeps": True})
+    t = pd.DataFrame(rows)
+    base = {"sharpe": 0.80, "lead": 4.0, "drawdown": -20.0}
+    by_sharpe = R.c3_quantities(t, base)
+    assert (by_sharpe["baseline strictly best"], by_sharpe["baseline tied for best"]) == (1, 0)
+    by_drawdown = R.c3_quantities(t, base, best_by="drawdown")
+    # a: the best move is the baseline's drawdown plus noise, a tie; b: a move is 1 point shallower
+    assert (by_drawdown["baseline strictly best"], by_drawdown["baseline tied for best"]) == (0, 1)
+
+
+def test_variant_row_keeps_needs_both_the_lead_and_the_drawdown(monkeypatch):
+    """keeps = return above the benchmark AND drawdown shallower than -30%, each account from its own columns."""
+    import types
+    base = {"return": 10.0, "sharpe": 0.8, "drawdown": -20.0, "lead": 4.0, "real lead": 2.0}
+    cases = [  # lead, drawdown, real lead, real drawdown -> keeps, real keeps
+        (1.0, -31.0, 1.0, -29.0, False, True),      # lead kept, drawdown past the line
+        (-1.0, -20.0, 0.5, -20.0, False, True),     # drawdown fine, return under the benchmark
+        (3.0, -29.9, -0.1, -20.0, True, False),
+        (3.0, -30.0, 1.0, -30.0, False, False),     # exactly -30% is not shallower than -30%
+        (0.0, -20.0, 0.0, -20.0, False, False),     # exactly the benchmark is not above it
+    ]
+    for lead, dd, real_lead, real_dd, keeps, real_keeps in cases:
+        made = {"return": 9.0, "sharpe": 0.7, "drawdown": dd, "lead": lead, "real lead": real_lead,
+                "real drawdown": real_dd}
+        monkeypatch.setattr(R, "measure", lambda ctx, p, made=made: dict(made))
+        row = R.variant_row(types.SimpleNamespace(baseline=base), {"vix_mult": 1.5})
+        assert row["keeps"] is keeps and row["real keeps"] is real_keeps, (lead, dd, real_lead, real_dd)
+        assert math.isclose(row["lead lost"], (4.0 - lead) / 4.0)
+        assert math.isclose(row["real lead lost"], (2.0 - real_lead) / 2.0)   # its own account's baseline lead
+
+
+def doctored(res, ctx):
+    """res with the realistic columns of the surface and the pairs changed, so both accounts give different answers."""
+    out = dict(res)
+    t = res["surface"].copy()
+    live = t.index[~t["no-op"]]
+    t.loc[live, "real sharpe"] = ctx.baseline["real sharpe"] - 0.01          # the baseline is best everywhere
+    c3 = t.index[(~t["no-op"]) & t["move"].isin(R.C3_MOVES)]
+    t.loc[c3[:5], "real keeps"] = False
+    t.loc[c3[:5], "real drawdown"] = -40.0 - np.arange(5)
+    t.loc[c3[1], "real lead lost"] = 0.77
+    out["surface"] = t
+    p = res["pairs"].copy()
+    p.loc[p.index[:3], "real keeps"] = False
+    p.loc[p.index[0], "real lead lost"] = 0.9
+    p.loc[p.index[:3], "real drawdown"] = -45.0
+    out["pairs"] = p
+    steps = res["steps"].copy()
+    steps.loc[steps.index[0], "real keeps"] = False
+    steps.loc[steps.index[0], "real lead lost"] = 0.9
+    steps.loc[steps.index[0], "real drawdown"] = -50.0
+    out["steps"] = steps
+    return out
+
+
+def test_headline_realistic_cells_come_from_the_realistic_columns(ctx, res):
+    """Finding P6: the headline's realistic column must be c3_quantities with prefix 'real ', not the spec columns."""
+    fake = doctored(res, ctx)
+    b = ctx.baseline
+    head = [s for s in R.sections(ctx, fake) if s.title.startswith("Measured values")][0].table.set_index("item")
+    item = {key: [i for i in head.index if i.startswith(key)] for key in
+            ["C3, reading A (+/-20% moves only): share", "C3, reading A: largest share", "C3, reading A: deepest",
+             "C3, reading A: parameters", "C3, reading D: largest share", "Pairs (ROB-01", "Pairs: corners with drawdown",
+             "Pairs: largest share"]}
+    assert all(len(v) == 1 for v in item.values())
+    for column, pre in [("spec 4.8 account", ""), ("realistic account", "real ")]:
+        q = R.c3_quantities(fake["surface"], b, pre, R.C3_MOVES)
+        assert head.loc[item["C3, reading A (+/-20% moves only): share"][0], column] \
+            == f"{q['kept']} of {q['moves']} = {q['share kept %']:.1f}%"
+        cell = head.loc[item["C3, reading A: largest share"][0], column]
+        assert cell.startswith(f"{q['largest lead lost %']:.1f}% ({q['largest lead lost at']})")
+        assert cell.endswith(f"moves over half: {q['moves losing over half']}")
+        assert head.loc[item["C3, reading A: deepest"][0], column].startswith(f"{q['deepest drawdown %']:.2f}%")
+        assert head.loc[item["C3, reading A: parameters"][0], column].startswith(
+            f"strictly best {q['baseline strictly best']}, tied {q['baseline tied for best']}:")
+        pairs = fake["pairs"]
+        assert head.loc[item["Pairs (ROB-01"][0], column] == str(int(pairs[pre + "keeps"].sum()))
+        assert head.loc[item["Pairs: corners with drawdown"][0], column] == str(int((pairs[pre + "drawdown"] <= -30.0).sum()))
+        assert head.loc[item["Pairs: largest share"][0], column] \
+            == f"{100 * pairs[pre + 'lead lost'].max():.1f}%; {int((pairs[pre + 'lead lost'] > 0.5).sum())}"
+    real = R.c3_quantities(fake["surface"], b, "real ", R.C3_MOVES)
+    spec = R.c3_quantities(fake["surface"], b, "", R.C3_MOVES)
+    assert real["kept"] != spec["kept"] and real["baseline strictly best"] != spec["baseline strictly best"]
+    assert real["moves losing over half"] >= 1
+    a_share = item["C3, reading A (+/-20% moves only): share"][0]
+    assert head.loc[a_share, "spec 4.8 account"] != head.loc[a_share, "realistic account"]
+
+
+def test_headline_shows_the_whole_step_reading_and_asks_the_owner(ctx, res):
+    """Finding P2: the reading with the three counts moved one step is in the headline, on both accounts."""
+    parts = R.sections(ctx, res)
+    section = [s for s in parts if s.title.startswith("Measured values")][0]
+    head = section.table.set_index("item")
+    assert any("FOR THE OWNER TO RULE ON" in n for n in section.notes)
+    readings = {(label, account): q for label, account, q in R.c3_readings(res, ctx.baseline)}
+    row = [i for i in head.index if i.startswith("C3, reading D: largest share")][0]
+    for column, account in [("spec 4.8 account", "spec 4.8"), ("realistic account", "realistic")]:
+        q = readings[(R.READING_D, account)]
+        assert head.loc[row, column] == (f"{q['largest lead lost %']:.1f}% ({q['largest lead lost at']}); "
+                                         f"moves over half: {q['moves losing over half']}")
+
+
+def test_c3_readings_and_their_tables(res, ctx):
+    readings = R.c3_readings(res, ctx.baseline)
+    labels = [R.READING_A, R.READING_B, R.READING_C, R.READING_D]
+    assert [r[0] for r in readings] == labels * 2
+    by = {(label, account): q for label, account, q in readings}
+    steps = res["steps"]
+    for account, pre in [("spec 4.8", ""), ("realistic", "real ")]:
+        a, d, c = by[(R.READING_A, account)], by[(R.READING_D, account)], by[(R.READING_C, account)]
+        assert d["moves"] == a["moves"] + len(steps) and d["parameters"] == a["parameters"] == len(R.SURFACE)
+        assert d["parameters that move"] == len(R.SURFACE)          # the three counts move in reading D
+        assert a["parameters that move"] == len(R.SURFACE) - len(R.STEP_KNOBS)
+        assert d["kept"] == a["kept"] + int(steps[pre + "keeps"].sum())
+        assert c["moves"] == d["moves"] + 2 * len(R.SIZES)
+        assert d["moves losing over half"] == a["moves losing over half"] + int((steps[pre + "lead lost"] > 0.5).sum())
+        want = R.c3_quantities(res["surface"], ctx.baseline, pre, R.C3_MOVES)
+        assert a == want
+    # each reading reads its own account's columns: checked on tables whose realistic columns were changed
+    fake = doctored(res, ctx)
+    main, sizes, steps = fake["surface"], fake["sizes"], fake["steps"]
+    tables = {R.READING_A: (main, R.C3_MOVES), R.READING_B: (main, R.MOVES),
+              R.READING_C: (pd.concat([main, sizes, steps], ignore_index=True), R.C3_MOVES + [-1, 1]),
+              R.READING_D: (pd.concat([main, steps], ignore_index=True), R.C3_MOVES + [-1, 1])}
+    fake_by = {(label, account): q for label, account, q in R.c3_readings(fake, ctx.baseline)}
+    for account, pre in [("spec 4.8", ""), ("realistic", "real ")]:
+        for label, (table, moves) in tables.items():
+            assert fake_by[(label, account)] == R.c3_quantities(table, ctx.baseline, pre, moves), (label, account)
+    for label in labels:
+        assert fake_by[(label, "realistic")]["kept"] != fake_by[(label, "spec 4.8")]["kept"]
+    assert fake_by[(R.READING_D, "realistic")]["largest lead lost at"].endswith("-1 step")
+    assert fake_by[(R.READING_D, "realistic")]["deepest drawdown %"] == -50.0
+    view = R.c3_view(readings)
+    assert list(view["parameters"]) == [by[(l, acc)]["parameters"] for acc in ["spec 4.8", "realistic"] for l in labels]
+    assert {"that move", "tied for best", "best or tied, share of movable %"} <= set(view.columns)
+    best = R.best_point_table([("A", res["surface"], R.C3_MOVES)], ctx.baseline)
+    assert len(best) == 2 * len(R.BEST_MEASURES)
+    first = best.iloc[0]
+    assert first["strictly best"] == by[(R.READING_A, "spec 4.8")]["baseline strictly best"]
+    assert first["of all parameters"] == len(R.SURFACE) and first["of parameters that move"] == len(R.SURFACE) - 3
+    for _, r in best.iterrows():
+        pre = "" if r["account"] == "spec 4.8" else "real "
+        column = dict(R.BEST_MEASURES)[r["best judged by"]]
+        q = R.c3_quantities(res["surface"], ctx.baseline, pre, R.C3_MOVES, best_by=column)
+        assert (r["strictly best"], r["tied"]) == (q["baseline strictly best"], q["baseline tied for best"])
+
+
+def test_best_point_note_says_when_the_count_is_over_half():
+    def row(measure, strict, tied, total=33, movable=30):
+        return {"neighbourhood": "A. x", "account": "spec 4.8", "best judged by": measure, "strictly best": strict,
+                "tied": tied, "best or tied": strict + tied, "of all parameters": total,
+                "share of all %": 100 * (strict + tied) / total, "of parameters that move": movable,
+                "share of movable %": 100 * (strict + tied) / movable}
+    under = R.best_point_note(pd.DataFrame([row("Sharpe above cash", 8, 4), row("drawdown", 5, 4)]))
+    assert "not best on more than half" in under and "does not take it over half either" in under
+    ties = R.best_point_note(pd.DataFrame([row("Sharpe above cash", 8, 4), row("drawdown", 5, 13)]))
+    assert "not best on more than half" in ties and "Counting a tie as best, it is over half" in ties
+    assert "A on the spec 4.8 account by drawdown" in ties and "for the owner to rule" in ties
+    movable_only = R.best_point_note(pd.DataFrame([row("return", 8, 8)]))          # 16 of 33 but 16 of 30
+    assert "Counting a tie as best, it is over half" in movable_only and "for the owner to rule" not in movable_only
+    strict = R.best_point_note(pd.DataFrame([row("Sharpe above cash", 16, 0)]))
+    assert "the baseline is best on more than half in: A on the spec 4.8 account by Sharpe above cash" in strict
+    assert "not best on more than half" not in strict
+
+
+def test_other_yardsticks_are_the_fixed_benchmark_and_spy(ctx, res):
+    t = res["surface"]
+    eff = t[(~t["no-op"]) & t["move"].isin(R.C3_MOVES)]
+    b = ctx.baseline
+    y = R.other_yardsticks(ctx, t).set_index("account")
+    market = ctx.market
+    for account, pre, spy in [("spec 4.8", "", market.spy_ret.loc[market.index]),
+                              ("realistic", "real ", honest.spy_after_withholding(market))]:
+        spy_return = report.st(spy, market.rf)["CAGR_%"]
+        kept = ((eff[pre + "return"] > b[pre + "benchmark"]) & (eff[pre + "drawdown"] > -30.0)).sum()
+        assert y.loc[account, "kept against the baseline's benchmark"] == kept
+        lost = (b[pre + "return"] - eff[pre + "return"]) / (b[pre + "return"] - spy_return)
+        assert math.isclose(y.loc[account, "largest loss of the lead over SPY %"], 100 * lost.max())
+        assert y.loc[account, "SPY %/yr"] == spy_return and y.loc[account, "moves"] == len(eff)
+        assert y.loc[account, "kept against the baseline's benchmark"] == len(eff)      # so the next check bites
+    # the row's own benchmark plays no part: with every own benchmark set far above the return, nothing changes
+    high = t.copy()
+    high["benchmark"] = 1e6
+    high["real benchmark"] = 1e6
+    assert R.other_yardsticks(ctx, high).equals(R.other_yardsticks(ctx, t))
 
 
 def test_c3_readings_cover_both_accounts_and_count_no_noop(res, ctx):
     readings = R.c3_readings(res, ctx.baseline)
-    assert [r[1] for r in readings] == ["spec 4.8"] * 3 + ["realistic"] * 3
+    assert [r[1] for r in readings] == ["spec 4.8"] * 4 + ["realistic"] * 4
     a = readings[0][2]
     t = res["surface"]
     assert a["moves"] == int(((~t["no-op"]) & t["move"].isin(R.C3_MOVES)).sum())
@@ -227,9 +474,49 @@ def test_c3_readings_cover_both_accounts_and_count_no_noop(res, ctx):
 
 
 # ------------------------------------------------------------------ pairs
+def test_pairs_cover_every_movable_threshold_and_window():
+    """Finding P1 (ROB-01): the pairs are all pairs of the parameters a 20% move can change, not a chosen subset."""
+    movable = [k.name for k in R.SURFACE
+               if all(R.moved_value(getattr(R.RULES, k.name), m) != getattr(R.RULES, k.name) for m in R.C3_MOVES)]
+    stuck = [k.name for k in R.SURFACE
+             if all(R.moved_value(getattr(R.RULES, k.name), m) == getattr(R.RULES, k.name) for m in R.C3_MOVES)]
+    assert R.PAIR_KNOBS == movable and sorted(stuck) == sorted(R.STEP_KNOBS)
+    assert len(movable) + len(stuck) == len(R.SURFACE)
+    assert len(R.PAIR_KNOBS) == 30
+
+
+def test_results_pairs_all_of_pair_knobs_by_default(monkeypatch):
+    seen = {}
+    empty = pd.DataFrame()
+    for name in ["surface", "step_surface", "cost_delay_grid", "c8_quantities", "delay_by_period", "one_sided_delay",
+                 "c8_by_cost"]:
+        monkeypatch.setattr(R, name, lambda *a, **k: empty)
+    monkeypatch.setattr(R, "pair_corners", lambda ctx, names: seen.setdefault("names", list(names)) and empty)
+    out = R.results(None)
+    assert seen["names"] == R.PAIR_KNOBS and out["pair names"] == R.PAIR_KNOBS
+
+
+def test_every_pair_corner_is_listed_in_the_results_file(ctx, res):
+    pairs = res["pairs"]
+    parts = R.sections(ctx, res)
+    appendix = [s for s in parts if s.title.startswith("Appendix")]
+    assert len(appendix) == 1 and len(appendix[0].table) == len(pairs)
+    assert len(set(appendix[0].table["corner"])) == len(pairs)
+    np.testing.assert_array_equal(appendix[0].table["realistic drawdown %"].values, pairs["real drawdown"].values)
+    assert list(appendix[0].table["kept"]) == ["yes" if k else "NO" for k in pairs["keeps"]]
+    fake = doctored(res, ctx)
+    listed = [s for s in R.sections(ctx, fake) if s.title.startswith("2d.")][0].table
+    want = fake["pairs"][~fake["pairs"]["keeps"] | ~fake["pairs"]["real keeps"]]
+    assert len(listed) == len(want) >= 3
+    assert "A SUBSET" in R.render(parts, markdown=True)        # this test run pairs six parameters and says so
+    full = dict(res, **{"pair names": R.PAIR_KNOBS})
+    assert "A SUBSET" not in R.render(R.sections(ctx, full), markdown=True)
+
+
 def test_pairs_are_every_pair_at_four_corners(ctx, res, synthetic_dir):
     pairs = res["pairs"]
-    count = len(R.PAIR_KNOBS)
+    count = len(TEST_PAIR_NAMES)
+    assert res["pair names"] == TEST_PAIR_NAMES
     assert len(pairs) == 4 * count * (count - 1) // 2
     assert len(pairs.drop_duplicates(["first", "first move", "second", "second move"])) == len(pairs)
     assert set(pairs["first move"]) == set(pairs["second move"]) == set(R.C3_MOVES)
@@ -297,6 +584,71 @@ def test_c8_is_the_realistic_account_one_session_late_against_taxed_spy(ctx, res
     assert late["spy return"] == c8["spy return"]
 
 
+def test_delay_by_period_is_the_grid_cut_into_calendar_blocks(ctx, res):
+    market = ctx.market
+    t = res["delay by period"]
+    assert len(t) == 2 * len(R.DELAYS)
+    names = [n for n, _ in R.SUB_PERIODS]
+    assert names == ["2005 to 2009", "2010 to 2014", "2015 to 2019", "2020 to end"]
+    stops = [(p.start, p.stop) for _, p in R.SUB_PERIODS]
+    assert stops == [("2005", "2009"), ("2010", "2014"), ("2015", "2019"), ("2020", None)]
+    spec = t[t["account"] == "spec 4.8 account, 2 bp"].set_index("delay")
+    real = t[t["account"] == "realistic account, 5 bp"].set_index("delay")
+    assert list(spec.index) == ["on time", "1 late", "2 late", "3 late", "4 late", "5 late"]
+    for d, label in [(0, "on time"), (1, "1 late"), (4, "4 late")]:
+        assert spec.loc[label, "whole period"] == cell(res["grid"], "spec 4.8 account", 2, d)["return"]
+        assert real.loc[label, "whole period"] == cell(res["grid"], "realistic account", 5, d)["return"]
+        r = honest.case_return(market, dataclasses.replace(honest.REALISTIC, extra_delay=d))
+        assert real.loc[label, "2020 to end"] == report.st(r.loc["2020":], market.rf)["CAGR_%"]
+        part = r.loc["2015":"2019"]
+        assert len(part) > 100 and real.loc[label, "2015 to 2019"] == report.st(part, market.rf)["CAGR_%"]
+
+
+def test_one_sided_target_delays_one_side_only():
+    target = pd.Series([2.0, 2.0, 1.0, 1.0, 0.5, 2.0, 2.0, 0.0, 2.0, 2.0])
+    cuts = R.one_sided_target(target, "cuts")
+    raises = R.one_sided_target(target, "raises")
+    #                         cut one late ^    raise on time ^   one-day dip never traded ^
+    assert list(cuts) == [2.0, 2.0, 2.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 2.0]
+    assert list(raises) == [2.0, 2.0, 1.0, 1.0, 0.5, 0.5, 2.0, 0.0, 0.0, 2.0]
+    assert (cuts >= target).all() and (raises <= target).all()
+    # nothing from the future: each day uses that day's and the day before's target only
+    longer = pd.concat([target, pd.Series([0.0, 2.0])], ignore_index=True)
+    assert list(R.one_sided_target(longer, "cuts")[:len(target)]) == list(cuts)
+    with pytest.raises(ValueError):
+        R.one_sided_target(target, "both")
+
+
+def test_one_sided_delay_rows(ctx, res):
+    market = ctx.market
+    t = res["one sided"]
+    assert len(t) == 8
+    spec = t[t["account"] == "spec 4.8 account, 2 bp"].set_index("case")
+    real = t[t["account"] == "realistic account, 5 bp"].set_index("case")
+    assert math.isclose(spec.loc["on time", "return %/yr"], ctx.baseline["return"], abs_tol=1e-9)
+    assert real.loc["on time", "return %/yr"] == ctx.baseline["real return"]
+    assert real.loc["every trade 1 late", "return %/yr"] == res["c8"]["return"]
+    target = market.frame["target"]
+    cuts = np.maximum(target, target.shift(1).fillna(target))
+    want = report.st(honest.case_return(market, honest.REALISTIC, cuts), market.rf)
+    assert real.loc["only the cuts 1 late", "return %/yr"] == want["CAGR_%"]
+    raises = np.minimum(target, target.shift(1).fillna(target))
+    want = report.st(honest.case_return(market, honest.Account(), raises), market.rf)
+    assert spec.loc["only the raises 1 late", "return %/yr"] == want["CAGR_%"]
+
+
+def test_c8_by_cost_is_c8_at_each_whole_bp(ctx, res):
+    t = res["c8 by cost"].set_index("cost bp")
+    assert list(t.index) == list(range(2, 21))
+    assert t.loc[5, "return %/yr"] == res["c8"]["return"] and t.loc[5, "lead"] == res["c8"]["lead"]
+    assert t.loc[5, "drawdown %"] == res["c8"]["drawdown"]
+    for cost in [10, 20]:
+        late = cell(res["grid"], "realistic account", cost, 1)
+        assert t.loc[cost, "return %/yr"] == late["return"] and t.loc[cost, "lead"] == late["lead over spy"]
+    assert t["lead"].is_monotonic_decreasing
+    assert (t["SPY after withholding %/yr"] == res["c8"]["spy return"]).all()
+
+
 # ------------------------------------------------------------------ output
 def test_output_renders_both_ways_and_states_the_criteria(ctx, res):
     parts = R.sections(ctx, res, seconds=1.0)
@@ -309,6 +661,8 @@ def test_output_renders_both_ways_and_states_the_criteria(ctx, res):
         assert "No verdict is declared here" in out
         assert "no seed" in out
         assert "no-op" in out
+        assert "FOR THE OWNER TO RULE ON" in out
+        assert "is for the owner to rule" in out
     assert md.startswith("# Phase 5")
     span = f"{ctx.market.index[0].date()} to {ctx.market.index[-1].date()}"
     titles = [s.title for s in parts if s.table is not None]

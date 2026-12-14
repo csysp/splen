@@ -83,6 +83,22 @@ Not modelled: capital-gains tax, CAD/USD, a 2x daily ETF.
 
 `.planning/phases/04-RESULTS.md` was written before Amendment 1. Its "baseline" is revised NFCI and its "point-in-time" rows are today's baseline.
 
+## Robustness (Phase 5)
+
+Verdict: `.planning/phases/05-VERDICT.md`. It applies the lines of `.planning/phases/05-CRITERIA.md`, which were committed before any test ran. Result on 14 December 2026: **reduce** (cap exposure on calm days at 130% or 100%), by one criterion, on 3 January 2005 to 11 December 2026. No rule in `strategy.py` was changed; the cap is the owner's decision (card Q-27).
+
+| Command | Results file in `.planning/phases/` | What it tests | Run time |
+| --- | --- | --- | --- |
+| `python robust_params.py --markdown` | `05-params.md` | Each threshold and window moved ±20%, alone and in pairs; cost 2 to 20 bp; 1 to 5 sessions late | about 135 s |
+| `python robust_ablation.py --markdown` | `05-ablation.md` | Each piece removed; gate liquidity series; 100% / 130% / 200%; placebo flags and random re-entry dates | about 265 s |
+| `python robust_bootstrap.py --markdown` | `05-bootstrap.md` | Block bootstrap against SPY and constant mixes; where the lead comes from | about 545 s |
+| `python robust_history.py --markdown` | `05-history.md` | 1994 to 2004; RSP, QQQ, EFA; SPY dividend check | about 4 s |
+| `python robust_tail.py --markdown` | `05-tail-and-open-items.md` | One-day and five-day falls at 200%, October 1987 on VFINX; spec section 9 items | about 590 s |
+
+- Each command prints its results file; redirect it to the file to refresh it. Without `--markdown` it prints a console summary. Seeds are fixed and printed.
+- All need `data/` and `data/vintage/NFCI.csv`. `robust_history.py` and `robust_tail.py` also read `data/extra/` (RSP, QQQ, EFA, EWC, IVV, VFINX, two FRED index files; git-ignored). `python robust_tail.py --fetch-fund` downloads VFINX. The other extra price files came from Twelve Data on 14 December 2026; their sources and checksums are in `data/extra/manifest.json` and `manifest_tail.json`. No single command rebuilds that folder yet.
+- Each module has its own test file, `tests/test_robust_*.py`.
+
 ## Files
 
 | File | What it does |
