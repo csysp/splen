@@ -727,8 +727,8 @@ def weekly_readings(estimates, min_days=MIN_DAYS_BACK, max_days=MAX_DAYS_BACK, s
             row["why_unknown"] = f"no report {min_days} to {max_days} days before the week of {date.date()}"
         elif earlier is None:
             row["compared_report_date"] = nearest
-            row["why_unknown"] = (f"the report of {nearest.date()} has no CY {year} estimate "
-                                  f"(calendar-year roll)")
+            row["why_unknown"] = (f"no report {min_days} to {max_days} days back gives CY {year}: the report of "
+                                  f"{nearest.date()} does not (calendar-year roll, or it leaves the year out)")
         else:
             before = by_date[earlier][year][1]
             row["compared_report_date"] = earlier

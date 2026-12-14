@@ -7,16 +7,24 @@
 
 ## FactSet revenue reader (14 December 2026, context only)
 
-The owner allowed the host `advantage.factset.com` and asked for the reader of card Q-34. Nothing in the trading rules changed; `strategy.py` was not touched. Not committed yet.
+The owner allowed the host `advantage.factset.com` and asked for the reader of card Q-34. Nothing in the trading rules changed; `strategy.py` was not touched. Commit 8005575 holds the work part-way through the review fixes; the last edits (`revenue_estimates.py`, `README.md`, this file and `OPEN-QUESTIONS.md`) are not committed. The reader was reviewed and fixed the same day; the numbers below are after the fixes.
 
 - **Built:** `revenue_estimates.py` (parser, weekly history file, the reading of spec 5.4, the 5.4 table), `fetch_data.py --factset`, the eighth top-risk signal `revenue_raised` in `weekly_watch.py`, and the signal in `toprisk.py` from the first day it exists.
-- **History:** 432 weeks from 7 September 2018 to 11 December 2026: 380 reports, 49 weeks with no report, 3 reports without a usable sentence. Files: `data/factset/estimates.csv`, `missing.csv` (git-ignored).
+- **History:** 432 weeks from 7 September 2018 to 11 December 2026: 381 reports, 48 weeks with no report, 3 reports without a usable sentence. Files: `data/factset/estimates.csv`, `missing.csv` (git-ignored).
 - **Reading at the 11 December close:** CY 2027 revenue +10.0%, +0.9 points over 13 weeks (9.1% on 11 September), earnings +16.3%. `revenue_raised` is on. Top-risk score 0, because SPY is not within 5% of its high. Target unchanged at 100%.
-- **5.4 table:** rebuilt with the same 380 readings and the same order of rows; counts differ by up to 6 a row and returns by up to 0.9 points. Table and likely causes in card Q-34.
+- **5.4 table:** the spec's table was made with a 12-week rule (earlier report 84 to 98 days back). With that rule and the owner's data it reproduces exactly. The signal uses 13 weeks, as the spec's text says; with it the table is 20 / 54 / 75 / 52 / 57 weeks and +16.0 / +10.3 / +8.4 / +5.9 / +3.5%. Same order of rows. The owner chooses which rule the spec should say (Q-34).
+- **Fixes after review (14 December):**
+  - File names with "B" and "C" are tried. The report of 15 December 2022 was found that way (it was listed as "no report").
+  - `--refresh` no longer makes the FactSet step ask for old weeks again; that failed every time. `--factset-recheck` does it, and known gaps no longer count as a refused host.
+  - A failed recheck no longer drops lines from `missing.csv`.
+  - The reading year never steps back. On 2 July 2026 the report gave only CY 2026 and the signal came on from the wrong year; that week is now unknown.
+  - A second file for the same date ("A" after the plain one) is read too. Different numbers are listed as a conflict, not chosen.
+  - `toprisk.py` and `paper.py` no longer stop on a damaged estimates file.
+  - The age limit is 13 days in the tracker and in `toprisk.py` (was 10), so one skipped week never blanks a day.
 - **Tracker output:** `top_risk` gains `revenue`, `signals_evaluated`, `signals_defined`, `signals_not_evaluated`, `signals_on` and `score_text`. A missing or old estimates file is a warning; the signal is then `null`. `complacent` is now `null`, not `false`, without Cboe data.
 - **Weekly step:** `python fetch_data.py --vintage --factset`, then the tracker.
-- **Tests:** 916 pass with the real data present (`python -m pytest -q`, 467 s, 14 December 2026). 816 before. New file: `tests/test_revenue_estimates.py`.
-- **Open:** the four choices listed in Q-34 (13-week rule, calendar-year roll, knowledge time, 10-day staleness), no data before September 2018, and the wording of spec section 7 step 5.
+- **Tests:** 934 pass with the real data present (`python -m pytest -q`, 516 s, 14 December 2026). 816 before the reader, 916 before the review fixes. New file: `tests/test_revenue_estimates.py`.
+- **Open:** the owner's choices listed in Q-34 (12 or 13 weeks first, then the calendar-year roll, knowledge time, 13-day staleness, the left-out year), no data before September 2018, and the wording of spec section 7 step 5.
 
 ## Phase 5: robustness and verdict (14 December 2026)
 
