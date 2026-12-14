@@ -63,6 +63,7 @@ IDs are referenced from `ROADMAP.md`. Finding IDs in brackets refer to `.plannin
 - **CTX-01** Top-risk score, institutional hedging, regime gauge, decline statistics and futures positioning are computed in one place, separate from the trading rules, with a test that they never change the target (spec section 10).
 - **CTX-02** The tracker's top-risk "narrow" signal uses the total-return ratio, as the spec says (Q-15).
 - **CTX-03** Any hand-set exposure prompted by a top-risk score of 3 or more is recorded as an override in the ledger.
+- **CTX-04** The FactSet revenue estimate (spec 5.4, D16) is read by code into a weekly history file and gives the eighth top-risk signal, `revenue_raised`. It is context only: a test shows the target is the same with the signal on, off and unknown. A missing or old file is a warning and the signal is then unknown, never false. Built 14 December 2026 (`revenue_estimates.py`; cards Q-34, Q-35).
 
 ### Live operations (LIVE)
 

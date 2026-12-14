@@ -70,16 +70,18 @@ def add_price_row(folder, ticker, date, factor=1.0):
 
 
 def csv_files(folder):
-    """Every csv of a data folder, the NFCI vintage file in its subfolder included, as relative paths."""
+    """Every csv of a data folder, the NFCI vintage file and the FactSet estimates in their subfolders
+    included, as relative paths."""
     names = sorted(n for n in os.listdir(folder) if n.endswith(".csv"))
-    if os.path.exists(os.path.join(folder, synthetic.VINTAGE_FILE)):
-        names.append(synthetic.VINTAGE_FILE)
+    for extra in (synthetic.VINTAGE_FILE, synthetic.FACTSET_FILE):
+        if os.path.exists(os.path.join(folder, extra)):
+            names.append(extra)
     return names
 
 
 def cut_folder(folder, date):
     """Drop from every csv the rows dated after `date`. The first column is the date; in the vintage file it
-    is the release date, so later releases are dropped whole."""
+    is the release date, so later releases are dropped whole, and in the FactSet file the report date."""
     for name in csv_files(folder):
         cut_csv(os.path.join(folder, name), lambda dates: dates <= pd.Timestamp(date))
 
@@ -110,3 +112,32 @@ def assert_matches_oracle(folder, calm, vol_exit, series, nfci="point_in_time"):
     assert got["held"].equals(want["held"])
     for col in ["spy", "spy_ret", "strat_ret", "core_liq_13w"]:
         np.testing.assert_allclose(got[col].values, want[col].values, rtol=0, atol=1e-12, equal_nan=True)
+
+
+def tiny_pdf(lines, pad_to=12_000):
+    """Bytes of a one-page PDF that shows the given lines of text. pypdf and pdftotext both read it.
+    It is padded with a comment to pad_to bytes, because the reader refuses a "PDF" of a few hundred bytes."""
+    def escape(text):
+        return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    shown = "\n".join(f"BT /F1 9 Tf 40 {760 - 14 * k} Td ({escape(line)}) Tj ET" for k, line in enumerate(lines))
+    stream = shown.encode("latin-1")
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
+               b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+               b"/Resources << /Font << /F1 5 0 R >> >> >>",
+               b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n" + stream + b"\nendstream",
+               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"]
+    body = b"%PDF-1.4\n"
+    filler = b"% " + b"x" * 76 + b"\n"
+    body += filler * max(0, (pad_to - 900 - len(stream)) // len(filler) + 1)
+    offsets = []
+    for k, obj in enumerate(objects):
+        offsets.append(len(body))
+        body += str(k + 1).encode() + b" 0 obj\n" + obj + b"\nendobj\n"
+    xref = len(body)
+    body += b"xref\n0 " + str(len(objects) + 1).encode() + b"\n0000000000 65535 f \n"
+    for off in offsets:
+        body += f"{off:010d} 00000 n \n".encode()
+    body += b"trailer\n<< /Size " + str(len(objects) + 1).encode() + b" /Root 1 0 R >>\nstartxref\n"
+    body += str(xref).encode() + b"\n%%EOF\n"
+    return body

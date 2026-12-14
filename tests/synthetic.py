@@ -1,7 +1,8 @@
 """A deterministic made-up market, written in the file layout of data/.
 
-    write_dataset(folder)   13 ETF files, every FRED series the strategy and the tracker read, and a made-up
-                            NFCI vintage file (vintage/NFCI.csv), so no test on this data needs the real one
+    write_dataset(folder)   13 ETF files, every FRED series the strategy and the tracker read, a made-up
+                            NFCI vintage file (vintage/NFCI.csv), so no test on this data needs the real one,
+                            and made-up FactSet estimates (factset/estimates.csv, context only)
     scramble(src, dst, cutoff, seed)   copy a data folder and replace everything not yet public at the cutoff
 
 The market has calm stretches and several sell-offs of different kinds (crash with fast rescue, slow bear,
@@ -13,6 +14,8 @@ import os
 import numpy as np
 import pandas as pd
 
+import revenue_estimates as RE
+
 SEED = 20261213
 FIRST_DAY = "2019-01-07"          # a Monday: the price history does not start at a week end
 LAST_DAY = "2026-12-11"
@@ -21,6 +24,7 @@ PREV_DATE = "2026-12-04"          # "newest row of the weekly log" for the track
 
 FIRST_VINTAGE = "2020-06-10"      # a Wednesday; before it the finance flag has no point-in-time data
 VINTAGE_FILE = os.path.join("vintage", "NFCI.csv")
+FACTSET_FILE = os.path.join("factset", RE.ESTIMATES_FILE)
 
 SECTORS = ["XLK", "XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLRE", "XLU"]
 CYCLICALS = ["XLY", "XLI", "XLF", "XLB"]
@@ -195,7 +199,31 @@ def write_dataset(folder):
 
     # ---- NFCI as it was published: one release per week from FIRST_VINTAGE, each with its own revisions
     write_vintages(folder, made_up_vintages(folder))
+    write_estimates(folder, made_up_estimates())
     return idx
+
+
+# ------------------------------------------------------------------ FactSet estimates (context only)
+def made_up_estimates(first=FIRST_DAY, last=LAST_DAY):
+    """Rows of factset/estimates.csv: one report every Friday, with the current calendar year and, from April
+    on, the next one. Revenue growth moves slowly, so the 13-week change takes every sign. No week is missing,
+    so the newest report always has a report 13 weeks before it."""
+    rows = []
+    for k, day in enumerate(pd.date_range(first, last, freq="W-FRI")):
+        years = [day.year] + ([day.year + 1] if day.month >= 4 else [])
+        for year in years:
+            revenue = round(5.0 + 3.0 * np.sin(k / 20) + 0.5 * (year - day.year), 1)
+            eps = round(2 * revenue, 1)
+            name = RE.file_name(day)
+            sentence = f"For CY {year}, analysts are projecting earnings growth of {eps}% and revenue growth of {revenue}%"
+            rows.append([str(day.date()), name, year, eps, revenue, sentence, str(day.date()), "", "made-up",
+                         "pypdf", "made up"])
+    return pd.DataFrame(rows, columns=RE.COLUMNS)
+
+
+def write_estimates(folder, estimates):
+    os.makedirs(os.path.join(folder, "factset"), exist_ok=True)
+    estimates.to_csv(os.path.join(folder, FACTSET_FILE), index=False)
 
 
 # ------------------------------------------------------------------ NFCI vintages
@@ -292,4 +320,7 @@ def scramble(src, dst, cutoff, seed=1, only=None, skip=(), mode="noise"):
             d["value"] = np.where(future, new, v)
             changed += int(future.sum())
         write_vintages(dst, d)
+    if os.path.exists(os.path.join(src, FACTSET_FILE)):
+        # context only and not scrambled: tests/test_revenue_estimates.py has its own look-ahead tests
+        write_estimates(dst, pd.read_csv(os.path.join(src, FACTSET_FILE), dtype=str, keep_default_na=False))
     return changed

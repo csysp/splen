@@ -11,6 +11,8 @@ requires-python = ">=3.11"
 dependencies = [
     "pandas>=3.0,<4",
     "numpy>=2.0,<3",
+    # revenue_estimates.py reads the text of the FactSet PDFs with it (context only)
+    "pypdf>=4",
 ]
 
 [project.optional-dependencies]

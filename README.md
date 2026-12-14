@@ -8,7 +8,7 @@ No market data is included: re-download it as described below.
 
 ## Requirements
 
-Python 3.11+, pandas, numpy, curl (`pip install .[test]` installs the Python packages and pytest). A Twelve Data API key in the environment variable `TWELVEDATA_API_KEY`. Network access to api.twelvedata.com, fred.stlouisfed.org and alfred.stlouisfed.org, plus cdn.cboe.com and publicreporting.cftc.gov for the extras.
+Python 3.11+, pandas, numpy, pypdf, curl (`pip install .[test]` installs the Python packages and pytest). A Twelve Data API key in the environment variable `TWELVEDATA_API_KEY`. Network access to api.twelvedata.com, fred.stlouisfed.org and alfred.stlouisfed.org, plus advantage.factset.com for the revenue estimates (context only) and cdn.cboe.com and publicreporting.cftc.gov for the extras. `pdftotext` (poppler) is optional: when it is installed, every FactSet report is read a second time with it as a cross-check.
 
 ## Getting the data
 
@@ -16,9 +16,9 @@ One command fills `data/` (git-ignored):
 
 ```
 export TWELVEDATA_API_KEY=...        # never printed, stored or put on a command line
-python fetch_data.py                 # 13 ETF price files, 22 FRED series and the NFCI vintages
-python fetch_data.py --refresh       # later: prices and FRED again, plus the NFCI releases since the last run
-python fetch_data.py --vintage       # only the new NFCI releases (run this before the tracker each week)
+python fetch_data.py                 # 13 ETF price files, 22 FRED series, the NFCI vintages and the FactSet estimates
+python fetch_data.py --refresh       # later: prices and FRED again, plus the NFCI releases and FactSet reports since the last run
+python fetch_data.py --vintage --factset   # only the new NFCI releases and FactSet reports (run this before the tracker each week)
 python fetch_data.py --tickers --fred --cboe --cftc    # the extras only: Cboe put/call (data/sent/) and CFTC positioning (data/cot/)
 ```
 
@@ -28,6 +28,16 @@ python fetch_data.py --tickers --fred --cboe --cftc    # the extras only: Cboe p
   - The first download is every release: 808 of them on 13 December 2026, about 60 MB, 3 to 4 minutes.
   - After that the download is incremental. A release that is on disk is never downloaded again; only release dates the file lacks are fetched and added. `--refresh` does not download old releases again.
   - The vintages are fetched by any run that fetches `fred_NFCI.csv`, and by `--vintage` on its own. `--no-vintage` skips them. `--vintage-full --refresh` downloads every release again. A plain `--vintage` run also checks the releases on disk and downloads again any that is damaged (cut off, a week missing, a value that is not a number); it prints which.
+- **FactSet estimates** → `data/factset/estimates.csv` and `data/factset/missing.csv`, written by `revenue_estimates.py`. **Context only** (spec D11, D16, 5.4): they feed one top-risk signal and never the target.
+  - Source: the weekly FactSet Earnings Insight PDF on advantage.factset.com, from September 2018. The reader takes one sentence, "For CY 20XX, analysts are projecting earnings growth of a% and revenue growth of b%", and nothing else. A report without it is listed as "no sentence"; no number is guessed.
+  - `estimates.csv` has one row per report date and calendar year: report date, file name, year, earnings growth, revenue growth, the matched sentence, the date printed in the report, the host's Last-Modified header, the PDF's SHA-256, and how the second text extractor compared.
+  - `missing.csv` lists the weeks with no report on the host and the reports without the sentence.
+  - History on 14 December 2026: 432 weeks, 380 reports (7 September 2018 to 11 December 2026), 49 weeks with no report (holiday weeks and two or three weeks each August), 3 reports without a usable sentence. pypdf and `pdftotext` gave the same numbers on all 380.
+  - The first download takes about 17 minutes. After that only the weeks that are not on disk are asked for: the name for Friday, then each day back to Monday, each without and with an "A" suffix, with half a second between requests. A "no report" week is asked for again for four weeks, then it is final.
+  - PDFs are deleted after parsing; the newest four stay in `data/factset/pdf/` for audit.
+  - A FactSet failure does not undo the other downloads. It runs last, prints "FACTSET FAILED", and is recorded under `factset` in the manifest. The exit code is 1 only when FactSet was all the run asked for. The weeks parsed before the failure are kept.
+  - `--factset` on its own fetches only this. `--no-factset` skips it. `--factset-reparse` reads the "no sentence" reports again after a change to the sentence pattern.
+  - `python revenue_estimates.py` prints the current reading; `--backtest` prints the table of spec 5.4.
 - **Manifest** → `data/manifest.json` lists every file with its source, row count, first and last date, SHA-256 and download time.
 - **Existing files are safe.** The script stops if a requested price or FRED file is already there (new NFCI releases are still added, because they replace nothing). `--refresh` downloads again and keeps the replaced files in `data/previous/`. Cboe and CFTC files already present are kept, and only missing ones are downloaded, unless `--refresh` is given.
 - **All or nothing.** Downloads go to a temporary folder and move into `data/` only when every requested part succeeded. On any failure `data/` is unchanged and the exit code is 1. A price history shorter than the file in place is refused.
@@ -117,8 +127,10 @@ Verdict: `.planning/phases/05-VERDICT.md`. It applies the lines of `.planning/ph
 | `ref.py` | **Final strategy** (`build(final=True)`): exposure series and diagnostics; `python ref.py 2019` traces a year |
 | `report.py` | Headline results for the current rules, with excess-of-cash Sharpe, matched-exposure benchmarks and a drifting-margin check; `--green 1.3 --no-volexit` gives the earlier rules, `--revised-nfci` the NFCI input before Amendment 1 |
 | `honest.py`, `vintage.py` | Real-account frictions and the NFCI revisions, each measured against the baseline |
-| `fetch_data.py` | Fills `data/`: prices, FRED, NFCI vintages, and the Cboe and CFTC extras |
-| `toprisk.py` | Top-risk score (context only) and the rule tests behind spec section 8 |
+| `fetch_data.py` | Fills `data/`: prices, FRED, NFCI vintages, the FactSet estimates, and the Cboe and CFTC extras |
+| `revenue_estimates.py` | **Context only.** Reads the FactSet Earnings Insight sentence into `data/factset/estimates.csv`; `revenue_signal` gives the reading of spec 5.4 and the eighth top-risk signal; `--backtest` prints the 5.4 table |
+| `factset/`, `revenue.py` | The owner's ad-hoc FactSet scripts (fixed paths from another machine, kept as delivered, not used) and the Alpha Vantage top-20 cross-check (Q-35) |
+| `toprisk.py` | Top-risk score of 8 signals (context only) and the rule tests behind spec section 8; `revenue_raised` is counted only from the first day it can be computed and is unvalidated before then. `--no-revenue` gives the 7-signal study |
 | `paper.py` | Paper-run replay from 1 June 2026 (needs Cboe put/call history in `data/sent`) |
 | `weekly_watch.py` | **Live tracker** for the final rules (needs ~320 days of ETF prices in a folder, and the NFCI vintage file) |
 | `regime_watch.py`, `daily_watch.py` | Earlier live trackers (regime gauge only; pre-final daily version) |
@@ -127,7 +139,7 @@ Verdict: `.planning/phases/05-VERDICT.md`. It applies the lines of `.planning/ph
 ## Running the tracker
 
 ```
-python fetch_data.py --vintage                      # add the NFCI releases since the last run (a few seconds)
+python fetch_data.py --vintage --factset            # add the NFCI releases and FactSet reports since the last run
 python weekly_watch.py <price folder> [PREV_DATE]
 ```
 
@@ -135,12 +147,22 @@ The tracker prints one JSON object. It refuses to print a signal, and exits with
 
 The finance flag is built from the NFCI vintage file, as in the backtest. The tracker only reads that file; `fetch_data.py --vintage` keeps it current. If the file is missing, or its newest release does not hold the latest week that should be public, the tracker stops and names that command. It also stops when a release is missing inside its price window (two releases more than 9 days apart, or a jump of more than one week between them), when a row is damaged, and when the file differs from the one recorded in `manifest.json` next to the vintage folder (if a manifest is there). Three weeks in history had no release (before the releases of 7 November 2012, 8 January 2020 and 5 January 2023); they are named in the code and pass. On a Wednesday of a holiday week the release comes on Thursday (117 of 808 releases), so a Wednesday run stops as stale until then; the Saturday run is not affected. The revised FRED series is still downloaded and range-checked, but its staleness matters only when the price window reaches back before the first release. A past flag no longer changes between runs when the NFCI history is revised.
 
+**Context inputs never stop the signal.** RSP, the Cboe put/call ratio and the FactSet estimates feed only `top_risk` and `institutional_hedging` (spec D11, D12, D16). When one is missing, unreadable or too old, the target is printed as usual, the reason is in `warnings`, and the top-risk signal it feeds is unknown: `null` in `top_risk.signals` (`narrow` is left out, as before), never `false`.
+
+- `top_risk.score` counts the signals that are on, while SPY is within 5% of its 52-week high. `top_risk.signals_evaluated` says out of how many (8 are defined), `signals_not_evaluated` names the rest, and `score_text` puts it in words, for example "1 of 7 signals evaluated (8 defined)".
+- `top_risk.revenue` is the FactSet reading: `calendar_year`, `revenue_growth_pct`, `eps_growth_pct`, `rev13_pts`, `bucket`, `report_date`, `compared_report_date`, `revenue_growth_13w_earlier_pct`, `age_days`, `status` and `revenue_raised`.
+- The tracker reads `data/factset/estimates.csv` and downloads nothing from FactSet. It uses the newest report dated on or before the last close. If that report is more than 10 days before the run date, `status` is `stale`, the old reading is still shown and `revenue_raised` is `null`. Ten days lets one week without a report pass at the Saturday run and stops at two.
+- `revenue_raised` is also `null` for about 13 weeks after the report first shows a new calendar year, because the report 13 weeks earlier has no estimate for that year.
+- Changed on 14 December 2026: `top_risk.signals.complacent` is `null`, not `false`, when the Cboe data is skipped or incomplete, so that the count of evaluated signals is true.
+
 Options:
 
 - `--close-is-final`: accept a price bar dated on the run date (use only after the close).
 - `--allow-stale`: turn the overridable checks into warnings. Corrupt files are still an error.
 - `--fred-dir <dir>`, `--no-cboe`, `--today YYYY-MM-DD`: offline and test runs.
 - `--vintage-dir <dir>`: the folder that holds `NFCI.csv`. Default: `<fred-dir>/vintage` when `--fred-dir` is given, otherwise `data/vintage`.
+- `--factset-dir <dir>`: the folder that holds the FactSet `estimates.csv`. Default: `<fred-dir>/factset` when `--fred-dir` is given, otherwise `data/factset`.
+- `--no-factset`: do not read the FactSet estimates; `revenue_raised` is then unknown.
 - `--revised-nfci`: the finance flag from today's revised NFCI, as before Amendment 1. For comparison only; the output carries a warning.
 
 ## Final rules (as implemented in `strategy.py`)

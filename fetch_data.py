@@ -6,6 +6,9 @@
   python fetch_data.py --vintage        only the NFCI vintages: add the releases that are not on disk yet
                                         (the weekly step before the tracker; a few seconds when up to date)
   python fetch_data.py --cboe --cftc    also the Cboe put/call history and CFTC positioning
+  python fetch_data.py --factset        only the FactSet Earnings Insight estimates: add the weeks that are
+                                        not on disk yet (context only; the weekly step with --vintage)
+  python fetch_data.py --factset-recheck  the FactSet step, and ask again for every week listed as "no report"
   python fetch_data.py --tickers --fred --cboe     only the Cboe files (no names = skip prices and FRED)
   python fetch_data.py --vintage-full --refresh    download every NFCI vintage again (3 to 4 minutes)
   python fetch_data.py --out /tmp/x --tickers SPY --fred DFF DGS2     a small test run
@@ -28,6 +31,17 @@ The download is incremental: a whole vintage that is in the file is never downlo
 are carried over as they are. Only the vintage dates ALFRED lists that the file lacks are fetched, and the
 releases on disk that are damaged (cut off, a week missing, a value that is not a number). A full
 download (808 vintages in December 2026) happens only when there is no file, or with --vintage-full.
+
+FactSet (--factset, and part of the full default run unless --no-factset): data/factset/estimates.csv and
+data/factset/missing.csv, written by revenue_estimates.fetch. One PDF a week from advantage.factset.com,
+from September 2018; the first download took 17 minutes on 14 December 2026 (432 weeks, half a second
+between requests), later runs ask only for the weeks that are not on disk. --refresh does NOT ask again
+for old weeks: it is the price and FRED option, and a FactSet step with --refresh is the same incremental
+step. --factset-recheck asks again for every week listed as "no report" (after revenue_estimates.py has
+learnt a new file name; about 20 requests a week). The estimates are CONTEXT ONLY (spec D11, D16). So this step
+runs last, after every other file is in place and the manifest is written, and a failure in it does not
+undo them: it is printed as "FACTSET FAILED", recorded under "factset" in the manifest, and the exit code
+is 1 only when FactSet was all the run asked for. The tracker itself warns when the estimates are old.
 
 What the script will not do:
   - replace a price or FRED file that is already there, or download a vintage file in full again
@@ -61,6 +75,8 @@ import sys
 import time
 
 import pandas as pd
+
+import revenue_estimates
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -563,12 +579,18 @@ def move_into_place(out, stage):
     return replaced
 
 
-def write_manifest(out, records, when, keep_previous):
-    """Add this run's records to the manifest, keeping the records of files the run did not touch."""
+def write_manifest(out, records, when, keep_previous, factset=None):
+    """Add this run's records to the manifest, keeping the records of files the run did not touch.
+
+    factset: the status of this run's FactSet step (ok or failed, with counts). None keeps the status the
+    manifest already has."""
     mf = os.path.join(out, "manifest.json")
     files = {}
     if os.path.exists(mf):
-        for e in json.load(open(mf))["files"]:
+        old_manifest = json.load(open(mf))
+        if factset is None:
+            factset = old_manifest.get("factset")
+        for e in old_manifest["files"]:
             files[e["file"]] = e
         if keep_previous:               # the manifest that describes the files now in previous/
             shutil.copy2(mf, os.path.join(out, PREVIOUS, "manifest.json"))
@@ -582,11 +604,69 @@ def write_manifest(out, records, when, keep_previous):
             e["downloaded"] = old.get("downloaded", "unknown") if same else "unknown"
         files[e["file"]] = e
     body = {"written": when, "files": [files[k] for k in sorted(files)]}
+    if factset is not None:
+        body["factset"] = factset
     write_text(mf, json.dumps(body, indent=1) + "\n")
     return mf, len(files)
 
 
+# ----------------------------------------------------------------------------- FactSet estimates (context only)
+def fetch_factset(out, when, today, start, pause, recheck=False, reparse=False):
+    """Run revenue_estimates.fetch into out/factset and record the result in the manifest.
+
+    Returns None, or the error text. Nothing raised here may reach the caller: the estimates are context
+    only, and the other files of the run are already in place. A failure keeps the weeks parsed before it
+    (revenue_estimates.fetch writes whole files only) and is recorded in the manifest under "factset"."""
+    folder = os.path.join(out, "factset")
+    before = {}
+    for name in (revenue_estimates.ESTIMATES_FILE, revenue_estimates.MISSING_FILE):
+        fp = os.path.join(folder, name)
+        before[name] = sha256(fp) if os.path.exists(fp) else None
+    error = None
+    try:
+        revenue_estimates.fetch(folder, today=today, start=start, pause=pause, recheck=recheck, reparse=reparse)
+    except Exception as err:            # every kind: a context download must not fail the run
+        error = str(err) if isinstance(err, revenue_estimates.FetchError) else f"{type(err).__name__}: {err}"
+    status = {"status": "ok" if error is None else "failed", "checked": when, "error": error}
+    records = []
+    try:
+        counts = revenue_estimates.summary(folder)
+        status.update(counts)
+        source = revenue_estimates.BASE_URL + "EarningsInsight_<MMDDYY>[A|B|C].pdf"
+        for name, rows in ((revenue_estimates.ESTIMATES_FILE, counts["rows"]),
+                           (revenue_estimates.MISSING_FILE, counts["weeks_no_report"] + counts["weeks_no_sentence"]
+                            + counts["weeks_conflict"])):
+            fp = os.path.join(folder, name)
+            if os.path.exists(fp):
+                changed = sha256(fp) != before[name]
+                records.append(record(os.path.join("factset", name), source, rows, counts["first"], counts["last"],
+                                      when if changed else None))
+        print(f"factset: {counts['reports']} reports, {counts['first']} to {counts['last']}, {counts['rows']} rows; "
+              f"{counts['weeks_no_report']} weeks without a report, {counts['weeks_no_sentence']} reports without "
+              f"the sentence, {counts['weeks_conflict']} weeks where two files conflict; the two text extractors "
+              f"disagree on {len(counts['reports_where_extractors_disagree'])}")
+    except Exception as err:
+        error = error or f"the FactSet files cannot be read back ({type(err).__name__}: {err})"
+        status.update(status="failed", error=error)
+    write_manifest(out, records, when, keep_previous=False, factset=status)
+    if error is not None:
+        banner = "!" * 78
+        print(f"{banner}\nFACTSET FAILED: {error}\nThe FactSet estimates are context only: every other file of this "
+              f"run is in place.\nThe tracker will report revenue_raised as unknown once the newest report is too "
+              f"old.\nRun again with: python fetch_data.py --factset\n{banner}")
+    return error
+
+
 # ----------------------------------------------------------------------------- main
+def run_includes_factset(a):
+    """Whether a run fetches the FactSet estimates, from the options as given (before names are filled in):
+    with --factset, and in the full default run (no --tickers, no --fred, not a --vintage-only run) unless
+    --no-factset. A run that names its tickers or series is a partial run and leaves factset/ alone."""
+    no_names = a.tickers is None and a.fred is None
+    extras_only = (a.vintage or a.vintage_full or a.factset) and no_names
+    return bool(a.factset or (no_names and not extras_only and not a.no_factset))
+
+
 def main():
     ap = argparse.ArgumentParser(description="Download every input into data/ and write data/manifest.json")
     ap.add_argument("--out", default=os.path.join(HERE, "data"), help="folder to fill (default: data/)")
@@ -601,6 +681,21 @@ def main():
     ap.add_argument("--vintage-full", action="store_true",
                     help="download every vintage again (3 to 4 minutes); over an existing file this needs --refresh")
     ap.add_argument("--no-vintage", action="store_true", help="leave vintage/NFCI.csv alone")
+    ap.add_argument("--factset", action="store_true",
+                    help="add the FactSet Earnings Insight weeks that factset/estimates.csv lacks (context only). "
+                         "Given without --tickers and --fred, nothing else is fetched. (Already part of the "
+                         "full default run.)")
+    ap.add_argument("--no-factset", action="store_true", help="leave factset/ alone")
+    ap.add_argument("--factset-start", default=revenue_estimates.FIRST_WEEK,
+                    help="first week of the FactSet history (default: September 2018)")
+    ap.add_argument("--factset-reparse", action="store_true",
+                    help="download and read again the reports listed in factset/missing.csv as 'no sentence' or "
+                         "'conflict' (after the sentence pattern in revenue_estimates.py has been widened)")
+    ap.add_argument("--factset-recheck", action="store_true",
+                    help="ask the host again for every week listed in factset/missing.csv as 'no report' (after "
+                         "revenue_estimates.py has learnt a new file name). --refresh does not do this.")
+    ap.add_argument("--factset-pause", type=float, default=revenue_estimates.PAUSE_SECONDS,
+                    help="seconds to wait between two requests to the FactSet host")
     ap.add_argument("--refresh", action="store_true",
                     help="replace files that are already there; the replaced files are kept in previous/")
     ap.add_argument("--keep-today", action="store_true",
@@ -612,8 +707,14 @@ def main():
     today = pd.Timestamp(when[:10])     # the current UTC date
     out = os.path.abspath(a.out)
 
-    # --vintage on its own means the vintages only; otherwise no names given means every ticker and series
-    only_vintage = (a.vintage or a.vintage_full) and a.tickers is None and a.fred is None
+    # --vintage or --factset on their own mean only those; otherwise no names given means every ticker and series
+    if a.factset_recheck or a.factset_reparse:
+        a.factset = True                # they only make sense with the FactSet step
+    no_names = a.tickers is None and a.fred is None
+    only_vintage = (a.vintage or a.vintage_full or a.factset) and no_names
+    if a.no_factset and a.factset:
+        ap.error("--no-factset cannot be combined with --factset")
+    with_factset = run_includes_factset(a)
     if a.tickers is None:
         a.tickers = [] if only_vintage else TICKERS
     if a.fred is None:
@@ -634,6 +735,11 @@ def main():
         print("Nothing was downloaded. Give --refresh to replace them (the current files are kept in "
               f"{os.path.join(out, PREVIOUS)}), or --tickers and --fred with no names to leave them alone.")
         return 2
+
+    if with_factset and not (a.tickers or a.fred or a.cboe or a.cftc or with_vintage):
+        # FactSet is all the run asks for: there is nothing to stage
+        os.makedirs(out, exist_ok=True)
+        return 1 if fetch_factset(out, when, today, a.factset_start, a.factset_pause, a.factset_recheck, a.factset_reparse) else 0
 
     # 2. download everything into the staging folder
     os.makedirs(out, exist_ok=True)
@@ -685,6 +791,9 @@ def main():
     if replaced:
         print(f"{len(replaced)} files replaced; the earlier files are in {os.path.join(out, PREVIOUS)}")
     print(f"manifest: {mf} ({count} files)")
+    # 4. context only, last: a failure here is reported and recorded but does not undo or fail the rest
+    if with_factset:
+        fetch_factset(out, when, today, a.factset_start, a.factset_pause, a.factset_recheck, a.factset_reparse)
     return 0
 
 

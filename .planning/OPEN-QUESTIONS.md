@@ -169,7 +169,7 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 
 ## D. From the `seedv3` branch (14 December 2026)
 
-Only what is new against `spec-v2` was brought in: the spec changes (D16, section 5.4, the eighth top-risk signal, the Saturday task's FactSet step) and the files `revenue.py`, `macro5.py`, `factset/`, `gold/gold_usd.py` and `data/events.json`. They are committed as delivered. Nothing in the trading rules changed, and none of the new files is used by the backtest or the tracker yet.
+Only what is new against `spec-v2` was brought in: the spec changes (D16, section 5.4, the eighth top-risk signal, the Saturday task's FactSet step) and the files `revenue.py`, `macro5.py`, `factset/`, `gold/gold_usd.py` and `data/events.json`. They are committed as delivered. Nothing in the trading rules changed, and none of the new files is used by the backtest or the tracker yet. (Since 14 December 2026 the tracker reads the FactSet estimates through the new `revenue_estimates.py`, as context only; see Q-34.)
 
 ### Q-32 `macro5.py` applies the revenue caps that D16 rejects
 - **Spec (D16, section 5.4):** do not use revenue to cap the macro gauge; the draft caps (contracting gives ORANGE, weakening gives YELLOW) were tested and rejected.
@@ -182,17 +182,52 @@ Only what is new against `spec-v2` was brought in: the spec changes (D16, sectio
 - `macro5.py` also reads `/tmp/USREC.csv` and old `data.py` loaders, so it does not run in this repository as it stands.
 - **Default:** context only, not shown by the tracker. Owner to say whether it replaces the three-level gauge, sits beside it, or was an experiment.
 
-### Q-34 `revenue_raised` is not in the tracker's score yet
-- **Spec section 5.1:** the top-risk score is now 0 to 8, with `revenue_raised` (FactSet next-year revenue estimate up 0.25 points or more over 13 weeks).
-- **Code:** `toprisk.py` and `weekly_watch.py` still count 7 signals. Section 7 has the Saturday task read the FactSet report and add the signal by hand.
-- **In the way of coding it:** this environment cannot reach `advantage.factset.com`; the FactSet scripts in `factset/` have fixed paths from another machine and need `pdftotext`; there is no history before September 2018.
-- **Default:** leave the hand step as section 7 describes. The tracker's own score stays 0 to 7 and its output should say so.
-- **Recommendation:** allow the host, then build a small tested reader that keeps a weekly file of the estimates and feeds the tracker, with the same fail-closed checks as the other inputs.
+### Q-34 `revenue_raised` in the tracker's score: built, some points open
+- **Spec section 5.1:** the top-risk score is 0 to 8, with `revenue_raised` (FactSet next-year revenue estimate up 0.25 points or more over 13 weeks).
+- **Was:** `toprisk.py` and `weekly_watch.py` counted 7 signals, and section 7 had the Saturday task read the FactSet report by hand. The host could not be reached.
+- **Built 14 December 2026** (the owner allowed `advantage.factset.com`):
+  - `revenue_estimates.py` reads the weekly PDF, keeps `data/factset/estimates.csv` and `missing.csv`, and computes the reading of section 5.4. `python fetch_data.py --factset` adds the weeks that are not on disk.
+  - History: 432 weeks from 7 September 2018 to 11 December 2026. 380 reports read, 49 weeks with no report on the host, 3 reports without a usable sentence. Two text extractors (pypdf, pdftotext) agree on all 380.
+  - The tracker's `top_risk` now has the eighth signal, the reading (`top_risk.revenue`) and the number of signals that could be evaluated. A missing, unreadable or old file is a warning and the signal is `null`. The target never depends on it (tests in `tests/test_context.py` and `tests/test_tracker.py`).
+  - `toprisk.py` counts the signal from 7 December 2018, the first day it can be computed. Before that day the score has 7 signals and the signal is unvalidated. `--no-revenue` gives the 7-signal study of spec section 8.
+  - Reading at the 11 December 2026 close: CY 2027 revenue +10.0%, 9.1% on 11 September, +0.9 points, "Raised 0.25-1 pt", earnings +16.3%. This is the spec's reading. `revenue_raised` is on; the score is 0 because SPY is not within 5% of its high.
+- **The 5.4 table, rebuilt** (`python revenue_estimates.py --backtest`; SPY price closes, 126 sessions from the first close after the report):
+
+| REV13 | Weeks: built / spec | SPY next 26w: built / spec | P(10% drawdown): built / spec |
+| --- | --- | --- | --- |
+| Cut > 1 pt | 18 / 18 | +16.9% / +16.2% | 0% / 0% |
+| Cut 0.25 to 1 pt | 57 / 59 | +10.8% / +11.0% | 16% / 15% |
+| Flat (±0.25) | 75 / 79 | +8.5% / +8.3% | 20% / 20% |
+| Raised 0.25 to 1 pt | 50 / 56 | +6.0% / +5.1% | 28% / 32% |
+| Raised > 1 pt | 57 / 54 | +3.5% / +3.9% | 28% / 24% |
+| Raised > 1 pt, since mid-2021 | 37 | −0.9% / −0.4% | 43% / 38% |
+
+  - Same 380 readings and the same order of the rows. The counts differ by up to 6 a row (257 readings in the table against 266). Nothing was tuned to match.
+  - Likely causes, not confirmed, because the owner's 13-week script is not in the repository: which report counts as "13 weeks earlier" when a week is missing; the SPY price file; two reports the owner's pattern in `factset/parse.py` reads differently (29 April 2022: it finds nothing; 9 September 2022: it takes the first of two conflicting sentences).
+- **Choices made here that the spec does not fix (owner to confirm):**
+  - **13 weeks earlier:** dates are moved to the Friday of their week. The earlier report is the nearest one 91 to 105 days before (13, 14 or 15 weeks). No report there: unknown.
+  - **New calendar year:** for 13 weeks after the report first shows a new latest year, the change is unknown, not zero. 96 of 380 readings are unknown for this reason and 14 for a missing week.
+  - **Knowledge time:** a report dated D counts from the close of D. All 256 reports with a same-day Last-Modified header were posted between 14:55 and 19:28 GMT, before the close. 102 older files were re-uploaded on 11 December 2020, so their header says nothing. Not a proof, but no case against it was found.
+  - **Staleness:** the signal is unknown when the newest report is more than 10 days before the run date. One week without a report passes at the Saturday run, two do not. FactSet skips two or three weeks every August, so the signal will be unknown for a week or two then.
+  - **`complacent` is now `null`, not `false`, when the Cboe data is missing**, so that "out of how many" is true. This changes one value in the tracker output.
+- **Found on the way:**
+  - The report of 9 September 2022 has two different "CY 2022" sentences (one is a typo for 2023). It is left out, not guessed. The reports of 7 June and 12 July 2024 have no commentary ("technical issue" note).
+  - On 5 dates a report gives only the current year, so the "latest year" steps back for one week.
+  - Near a 52-week high since December 2018, days with `revenue_raised` on were followed by a 10% fall within six months less often (14% of 350 days) than the other days (24% of 957). The 5.4 table is over all weeks, not only near highs. So the signal's use as a top-risk signal is not supported by this sample. (Run with a neutral stand-in for the Cboe signal; that does not affect these two lines.)
+- **Still open:**
+  - No history before September 2018, so the 2007 to 2018 tops cannot test the signal (spec checklist, last item).
+  - Section 7 step 5 still tells the Saturday task to read the report by hand. It can now be "run `python fetch_data.py --vintage --factset` first and copy `top_risk.revenue` into the Notes". The task's prompt is outside the repository (Q-22).
+  - 49 weeks have no file under the names tried (Friday back to Monday, with and without "A"). Most are holiday weeks and August. Whether FactSet published under another name in some of them is not known.
+  - `toprisk.py` still needs the Cboe history file (Q-21) to run to the end.
+- **Recommendation:** keep the signal as coded and as context only. Confirm the four choices above, or name others.
 
 ### Q-35 Two revenue sources that measure different things
 - `revenue.py` sums Alpha Vantage estimates for the 20 largest companies (19 after one exclusion). The spec calls this a concentration cross-check only. Section 5.4 and the top-risk signal use FactSet's whole-index figure.
 - `revenue.py` reads its key from `AV_KEY` or `~/.secrets/av_key`; no key is in the repository.
 - **Default:** FactSet is the signal; the Alpha Vantage figure is reported beside it and never feeds the score.
+- **Built 14 December 2026:** the FactSet figure is now read by code (`revenue_estimates.py`, card Q-34) and is the only revenue input of the tracker. `revenue.py` is not wired in and was not run: it needs a key and a host that are not set up here.
+- **Still open:** whether the tracker should print the Alpha Vantage cross-check at all. Until the owner says so it does not.
+- Also unchanged: `factset/dl.py`, `parse.py` and `bt.py` are the owner's scripts with fixed paths. They are kept as delivered and nothing imports them. `macro5.py` still has the revenue caps that D16 rejects (Q-32).
 
 ### Q-36 `gold/gold_usd.py` is not in the spec
 - It prints the 13-week correlation of gold against the dollar index. No decision, data row or context section mentions it.

@@ -1,8 +1,9 @@
 """Context indicators never change the target (spec sections 5 and 10, D11 and D12).
 
 The tracker is run on the same day with the context inputs present, absent and replaced by noise:
-RSP (top-risk "narrow"), the Cboe put/call ratio (institutional hedging, top-risk "complacent") and the five
-regime-gauge series. Everything outside the context blocks of the output must be identical.
+RSP (top-risk "narrow"), the Cboe put/call ratio (institutional hedging, top-risk "complacent"), the FactSet
+revenue estimates (top-risk "revenue_raised", D16) and the five regime-gauge series. Everything outside the
+context blocks of the output must be identical.
 """
 import os
 
@@ -69,6 +70,49 @@ def test_hedging_present_or_absent(near_high, monkeypatch):
     assert seen["hedged"]["institutional_hedging"]["rank_vs_past_year"] >= 0.8
     assert seen["hedged"]["top_risk"]["signals"]["complacent"] is False
     assert seen["complacent"]["top_risk"]["score"] == seen["hedged"]["top_risk"]["score"] + 1
+
+
+def test_revenue_estimates_present_absent_or_noise(near_high, tmp_path):
+    """D16: revenue is context only. Any estimates file, or none, gives the same target and the same rule frame."""
+    path = os.path.join(near_high, synthetic.FACTSET_FILE)
+    status, base = run_tracker(near_high, since=NEAR_HIGH_PREV, today=NEAR_HIGH_DAY)
+    assert status == 0 and base["top_risk"]["revenue"]["status"] == "ok"
+    _, frame = tracker_frame(near_high)
+    estimates = pd.read_csv(path)
+    seen = {}
+    rng = np.random.default_rng(3)
+    for name in ("raised", "cut", "noise", "absent"):
+        d = estimates.copy()
+        newest = d["report_date"] == d["report_date"].max()
+        if name == "raised":
+            d.loc[newest, "revenue_growth"] = d.loc[newest, "revenue_growth"] + 9.0
+        elif name == "cut":
+            d.loc[newest, "revenue_growth"] = d.loc[newest, "revenue_growth"] - 9.0
+        elif name == "noise":
+            d["revenue_growth"] = rng.uniform(-50, 50, len(d)).round(1)
+            d["eps_growth"] = rng.uniform(-90, 90, len(d)).round(1)
+        if name == "absent":
+            os.remove(path)
+        else:
+            d.to_csv(path, index=False)
+        status, out = run_tracker(near_high, since=NEAR_HIGH_PREV, today=NEAR_HIGH_DAY)
+        assert status == 0
+        assert trading_part(out) == trading_part(base)
+        assert out["target_exposure_pct"] == 200
+        assert tracker_frame(near_high)[1].equals(frame)                # every day, every column
+        seen[name] = out["top_risk"]
+    assert seen["raised"]["signals"]["revenue_raised"] is True and seen["raised"]["revenue"]["bucket"] == "Raised > 1 pt"
+    assert seen["cut"]["signals"]["revenue_raised"] is False and seen["cut"]["revenue"]["bucket"] == "Cut > 1 pt"
+    assert seen["absent"]["signals"]["revenue_raised"] is None
+    assert seen["raised"]["score"] == seen["cut"]["score"] + 1 == seen["absent"]["score"] + 1
+
+
+def test_the_rules_do_not_import_the_revenue_reader():
+    """strategy.py, the only place that decides exposure, has no path to the FactSet estimates."""
+    import revenue_estimates
+    source = open(S.__file__).read()
+    assert "revenue_estimates" not in source and "factset" not in source.lower()
+    assert "strategy" not in open(revenue_estimates.__file__).read().replace("strategy.py", "")
 
 
 def test_top_risk_score_of_three_does_not_change_the_target(near_high, monkeypatch):

@@ -9,12 +9,15 @@ import datetime
 import importlib.util
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
 
 import pandas as pd
 import pytest
+
+from helpers import tiny_pdf
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(REPO, "fetch_data.py")
@@ -109,6 +112,26 @@ elif "market_statistics/daily" in url:
         sys.stdout.write("<Error>AccessDenied</Error>\n403")
     else:
         sys.stdout.write(json.dumps({"ratios": [{"name": "INDEX PUT/CALL RATIO", "value": "1.10"}]}) + "\n200")
+elif "advantage.factset.com" in url:
+    # one PDF per report name, served from the fake's factset folder; anything else is a 404
+    name = url.rsplit("/", 1)[1]
+    target = args[args.index("-o") + 1]
+    if name in plan.get("factset_fail", []):
+        sys.stderr.write("curl: (7) Failed to connect\n")
+        sys.exit(7)
+    source = os.path.join(folder, "factset", name)
+    status = plan.get("factset_status", "404")
+    if os.path.exists(source) and status == "404":
+        with open(source, "rb") as f, open(target, "wb") as g:
+            g.write(f.read())
+        if "-D" in args:
+            with open(args[args.index("-D") + 1], "w") as h:
+                h.write("HTTP/2 200\r\nlast-modified: Fri, 11 Dec 2026 17:51:31 GMT\r\n\r\n")
+        sys.stdout.write("200")
+    else:
+        with open(target, "w") as g:
+            g.write("<html>no such file</html>")
+        sys.stdout.write(status)
 else:
     sys.exit(6)
 '''
@@ -141,6 +164,22 @@ class Fake:
     def calls(self):
         with open(os.path.join(self.bin, "calls.log")) as f:
             return [json.loads(line) for line in f]
+
+    def add_report(self, day, revenue, suffix=""):
+        """Put one FactSet report on the fake host: a tiny PDF with the sentence for the next calendar year."""
+        day = pd.Timestamp(day)
+        folder = os.path.join(self.bin, "factset")
+        os.makedirs(folder, exist_ok=True)
+        lines = [f"{day:%B} {day.day}, {day.year}",
+                 f"For CY {day.year + 1}, analysts are projecting earnings growth of 16.3% and revenue growth of {revenue}%."]
+        with open(os.path.join(folder, f"EarningsInsight_{day:%m%d%y}{suffix}.pdf"), "wb") as f:
+            f.write(tiny_pdf(lines))
+
+    def factset_calls(self):
+        return [c[-1].rsplit("/", 1)[1] for c in self.calls() if "advantage.factset.com" in c[-1]]
+
+    def factset_status(self):
+        return json.loads(self.read("manifest.json")).get("factset")
 
     def path(self, rel):
         return os.path.join(self.out, rel)
@@ -638,3 +677,191 @@ def test_damaged_vintages_rules():
     rows = release("2026-12-02", 10)
     rows[3] = (rows[3][0], "2026-13-45", rows[3][2])
     assert module.damaged_vintages(rows) == {"2026-12-02"}
+
+
+# ------------------------------------------------------------------ FactSet estimates (context only)
+FACTSET = ["--factset", "--factset-start", "2026-11-20", "--factset-pause", "0"]
+FACTSET_FILES = ["factset/estimates.csv", "factset/missing.csv"]
+
+
+def four_reports(fake):
+    fake.add_report("2026-11-20", 9.8)
+    fake.add_report("2026-11-26", 9.9)             # Thanksgiving week: dated Thursday
+    fake.add_report("2026-12-04", 10.0, suffix="A")
+    fake.add_report("2026-12-11", 10.1)
+
+
+def test_factset_on_its_own_writes_the_history_and_the_manifest(fake):
+    four_reports(fake)
+    r = fake.run(*FACTSET)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted(fake.manifest()) == FACTSET_FILES                    # nothing else was fetched
+    assert all("advantage.factset.com" in c[-1] for c in fake.calls())
+    # per week: the names in order up to the first hit, then the next letter of that date (a second file)
+    assert fake.factset_calls() == [f"EarningsInsight_{n}.pdf" for n in (
+        "112026", "112026A",
+        "112726", "112726A", "112726B", "112726C", "112626", "112626A",
+        "120426", "120426A", "120426B",
+        "121126", "121126A")]
+    d = pd.read_csv(fake.path("factset/estimates.csv"))
+    assert list(d["report_date"]) == ["2026-11-20", "2026-11-26", "2026-12-04", "2026-12-11"]
+    assert list(d["revenue_growth"]) == [9.8, 9.9, 10.0, 10.1] and set(d["cy"]) == {2027}
+    assert list(d["file"])[2] == "EarningsInsight_120426A.pdf"
+    assert d["last_modified"].iloc[0] == "Fri, 11 Dec 2026 17:51:31 GMT"
+    m = fake.manifest()["factset/estimates.csv"]
+    assert m["rows"] == 4 and m["first"] == "2026-11-20" and m["last"] == "2026-12-11" and m["downloaded"] == NOW
+    status = fake.factset_status()
+    assert status["status"] == "ok" and status["error"] is None and status["reports"] == 4
+    assert status["weeks_no_report"] == 0 and status["checked"] == NOW
+    # no browser user-agent and no personal detail on the command line: curl's own default is sent
+    for call in fake.calls():
+        assert "-A" not in call and "--user-agent" not in call and "-H" not in call and KEY not in " ".join(call)
+    assert sorted(os.listdir(fake.path("factset/pdf"))) == sorted(f"EarningsInsight_{n}.pdf" for n in
+                                                                  ("112026", "112626", "120426A", "121126"))
+
+
+def test_a_second_factset_run_downloads_nothing_that_is_on_disk(fake):
+    four_reports(fake)
+    assert fake.run(*FACTSET).returncode == 0
+    calls = len(fake.factset_calls())
+    before = fake.read("factset/estimates.csv")
+    r = fake.run(*FACTSET, now="2026-12-13T03:00:00Z")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert len(fake.factset_calls()) == calls
+    assert fake.read("factset/estimates.csv") == before
+    assert fake.manifest()["factset/estimates.csv"]["downloaded"] == NOW          # kept, not downloaded again
+    assert fake.factset_status()["checked"] == "2026-12-13T03:00:00Z"
+    # a week later one report is new: one request for it, the earlier rows stay
+    fake.add_report("2026-12-18", 10.3)
+    r = fake.run(*FACTSET, now="2026-12-19T03:00:00Z")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert fake.factset_calls()[calls:] == ["EarningsInsight_121826.pdf", "EarningsInsight_121826A.pdf"]
+    assert fake.read("factset/estimates.csv").startswith(before)
+    assert fake.manifest()["factset/estimates.csv"]["downloaded"] == "2026-12-19T03:00:00Z"
+
+
+LONG = ["--factset-start", "2026-06-05", "--factset-pause", "0"]
+OLD_GAPS = ["2026-06-19", "2026-07-03", "2026-08-07", "2026-08-14", "2026-08-21", "2026-09-04", "2026-10-09",
+            "2026-11-06"]
+
+
+def seed_old_gaps(fake):
+    """A history like the real one: weekly reports from June to 11 December 2026 and eight old weeks with no
+    report, each recorded by an earlier run."""
+    for k, day in enumerate(pd.date_range("2026-06-05", "2026-12-11", freq="W-FRI")):
+        if str(day.date()) not in OLD_GAPS:
+            fake.add_report(day, round(9.0 + k / 20, 1))
+    r = fake.run("--factset", *LONG)
+    assert r.returncode == 0 and fake.factset_status()["weeks_no_report"] == len(OLD_GAPS), r.stdout + r.stderr
+
+
+def test_refresh_does_not_ask_factset_for_old_weeks_again(fake):
+    """--refresh is the price and FRED option. It used to reach the FactSet step as "ask again for every week
+    without a report": the first five were still not there, the step failed and the new report was never added."""
+    seed_old_gaps(fake)
+    fake.add_report("2026-12-18", 10.3)
+    calls = len(fake.factset_calls())
+    r = fake.run(*ONE_OF_EACH, "--refresh", "--factset", *LONG, now="2026-12-19T03:00:00Z")
+    assert r.returncode == 0 and "FACTSET FAILED" not in r.stdout, r.stdout + r.stderr
+    assert fake.factset_calls()[calls:] == ["EarningsInsight_121826.pdf", "EarningsInsight_121826A.pdf"]
+    status = fake.factset_status()
+    assert status["status"] == "ok" and status["last"] == "2026-12-18" and status["weeks_no_report"] == len(OLD_GAPS)
+    assert list(pd.read_csv(fake.path("factset/estimates.csv"))["report_date"])[-1] == "2026-12-18"
+
+
+def test_factset_recheck_asks_again_for_the_old_weeks_and_is_not_taken_for_a_refusal(fake):
+    seed_old_gaps(fake)
+    fake.add_report("2026-07-02", 9.3, suffix="B")                      # a name the reader did not know before
+    fake.add_report("2026-12-18", 10.3)
+    calls = len(fake.factset_calls())
+    r = fake.run("--factset-recheck", *LONG, now="2026-12-19T03:00:00Z")
+    assert r.returncode == 0 and "FACTSET FAILED" not in r.stdout, r.stdout + r.stderr
+    asked = fake.factset_calls()[calls:]
+    # the first five weeks asked for are old gaps that are still not there: that is not a refusal
+    assert asked[:20] == [f"EarningsInsight_{d}{x}.pdf" for d in ("061926", "061826", "061726", "061626", "061526")
+                          for x in ("", "A", "B", "C")]
+    # 7 gaps; then 3 July's four names, 2 July up to "B" (the hit) and its "C"; then the new week and its "A"
+    assert len(asked) == 7 * 20 + 4 + 3 + 1 + 2
+    assert all("advantage.factset.com" in c[-1] for c in fake.calls())  # --factset-recheck fetches nothing else
+    d = pd.read_csv(fake.path("factset/estimates.csv"))
+    assert "2026-07-02" in set(d["report_date"]) and list(d["report_date"])[-1] == "2026-12-18"
+    assert d.loc[d["report_date"] == "2026-07-02", "file"].iloc[0] == "EarningsInsight_070226B.pdf"
+    assert fake.factset_status()["weeks_no_report"] == len(OLD_GAPS) - 1
+    assert "2026-07-03" not in fake.read("factset/missing.csv")
+
+
+def test_a_factset_failure_does_not_discard_the_other_data(fake):
+    """Context only: prices and FRED stay in place, the failure is printed and recorded in the manifest."""
+    four_reports(fake)
+    fake.plan(factset_fail=["EarningsInsight_120426.pdf"])
+    r = fake.run(*ONE_OF_EACH, *FACTSET)
+    assert r.returncode == 0, r.stdout + r.stderr                      # the run as a whole did its job
+    assert "FACTSET FAILED" in r.stdout and "EarningsInsight_120426.pdf" in r.stdout
+    assert os.path.exists(fake.path("SPY.csv")) and os.path.exists(fake.path("fred_DFF.csv"))
+    m = fake.manifest()
+    assert sorted(m) == ["SPY.csv"] + FACTSET_FILES + ["fred_DFF.csv", "fred_DGS2.csv"]
+    assert m["SPY.csv"]["rows"] == ROWS
+    status = fake.factset_status()
+    assert status["status"] == "failed" and "EarningsInsight_120426.pdf failed" in status["error"]
+    assert status["reports"] == 2 and status["last"] == "2026-11-26"   # the weeks before the failure are kept
+    assert list(pd.read_csv(fake.path("factset/estimates.csv"))["report_date"]) == ["2026-11-20", "2026-11-26"]
+    assert "no report" not in fake.read("factset/missing.csv")
+    # the next run finishes the job and clears the failure
+    fake.plan()
+    r = fake.run(*FACTSET)
+    assert r.returncode == 0 and "FACTSET FAILED" not in r.stdout
+    assert fake.factset_status()["status"] == "ok" and fake.factset_status()["reports"] == 4
+    assert sorted(fake.manifest()) == ["SPY.csv"] + FACTSET_FILES + ["fred_DFF.csv", "fred_DGS2.csv"]
+
+
+def test_a_failure_of_a_factset_only_run_is_exit_code_1(fake):
+    four_reports(fake)
+    fake.plan(factset_fail=["EarningsInsight_112026.pdf"])
+    r = fake.run(*FACTSET)
+    assert r.returncode == 1 and "FACTSET FAILED" in r.stdout
+    assert fake.factset_status()["status"] == "failed" and fake.manifest() == {}
+    assert not os.path.exists(fake.path("factset/estimates.csv"))
+
+
+def test_a_refusing_factset_host_is_a_failure_not_a_run_of_missing_weeks(fake):
+    four_reports(fake)
+    fake.plan(factset_status="403")
+    r = fake.run(*FACTSET)
+    assert r.returncode == 1 and "HTTP 403" in r.stdout
+    assert not os.path.exists(fake.path("factset/missing.csv"))
+    # a host that answers 404 for every week of a long stretch is taken for a refusal too
+    fake.plan()
+    shutil.rmtree(os.path.join(fake.bin, "factset"))
+    r = fake.run("--factset", "--factset-start", "2026-09-04", "--factset-pause", "0")
+    assert r.returncode == 1 and "probably being refused" in r.stdout
+    assert not os.path.exists(fake.path("factset/missing.csv"))
+
+
+def test_a_failed_download_of_the_other_data_does_not_reach_factset(fake):
+    """The estimates are fetched last, after everything else is in place."""
+    four_reports(fake)
+    fake.plan(fred_fail=["DGS2"])
+    r = fake.run(*ONE_OF_EACH, *FACTSET)
+    assert r.returncode == 1 and fake.snapshot() == {} and fake.factset_calls() == []
+
+
+def test_which_runs_include_factset(fake):
+    import argparse
+    spec = importlib.util.spec_from_file_location("fetch_data_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def included(**given):
+        options = dict(tickers=None, fred=None, vintage=False, vintage_full=False, factset=False, no_factset=False)
+        options.update(given)
+        return module.run_includes_factset(argparse.Namespace(**options))
+    assert included() is True                                          # the full default run
+    assert included(no_factset=True) is False
+    assert included(vintage=True) is False                             # the vintages only
+    assert included(vintage=True, factset=True) is True                # the weekly step
+    assert included(factset=True) is True
+    assert included(tickers=["SPY"], fred=["DFF"]) is False            # a partial run
+    assert included(tickers=[], fred=[]) is False
+    assert included(tickers=["SPY"], fred=["DFF"], factset=True) is True
+    assert fake.run("--factset", "--no-factset").returncode == 2
+    assert fake.run("--tickers", "--fred").returncode == 0 and fake.snapshot().keys() == {"manifest.json"}

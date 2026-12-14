@@ -11,6 +11,10 @@ Usage: python weekly_watch.py PRICE_DIR [PREV_DATE] [options]
   --revised-nfci  build the finance flag from today's revised NFCI history (the rule before Amendment 1,
                 13 December 2026). The vintage file is then not read. For comparison only; the output says so.
   --no-cboe     skip the Cboe put/call download (institutional hedging is then not available)
+  --factset-dir D  folder that holds estimates.csv, the FactSet revenue estimates (context only, spec 5.4).
+                Default: D/factset when --fred-dir D is given, otherwise data/factset next to this file.
+                The tracker only reads the file. Refresh it first with: python fetch_data.py --factset
+  --no-factset  do not read the FactSet estimates (top-risk 'revenue_raised' is then unknown)
   --today DATE  run as if today were DATE (YYYY-MM-DD)
   --close-is-final  the session of the run date has closed: a price row dated on the run date is its final
                 close. Without this option such a row is refused, because a bar fetched during market
@@ -45,6 +49,13 @@ PREV_DATE that is not a date and for any error inside the tracker. The checks:
            the output needs; the file is the one data/manifest.json recorded (sha256), when a manifest is there
            The revised FRED NFCI series is still downloaded, read and range-checked. Its staleness is checked
            only when the price window reaches days before the first release, where it is the stand-in.
+Context inputs never stop the signal (spec D11, D12, D16). RSP, the Cboe put/call ratio and the FactSet
+estimates only feed "top_risk" and "institutional_hedging". When one is missing, unreadable or too old, the
+target is printed as usual, the reason goes to "warnings", and the top-risk signal it feeds is reported as
+unknown (null, or left out for 'narrow'), never as false. The FactSet estimates count as too old when the
+newest report dated on or before the last close is more than FACTSET_MAX_AGE_DAYS before the run date.
+"top_risk.score" counts the signals that are on, and "signals_evaluated" says out of how many.
+
 A missing or unreadable file, fewer than 64 price rows, a close that is not positive and a date with two
 different values are errors even with --allow-stale. For the vintage file "unreadable" includes a value that
 is not a number, two rows for one release and observation date, a release whose observation dates are not
@@ -64,6 +75,7 @@ import sys
 import numpy as np
 import pandas as pd
 
+import revenue_estimates as RE       # context only: feeds top_risk, never the target
 import strategy as S
 
 # 200% on zero flags, the volatility exit and point-in-time NFCI (Amendment 1) are the defaults
@@ -102,6 +114,15 @@ VINTAGE_REPAIR_COMMAND = "python fetch_data.py --vintage-full --refresh"
 MAX_CLOSURE_DAYS = 4                      # longest gap between two SPY rows: a weekend plus a Monday or Friday holiday
 MAX_DAILY_MOVE = 0.25                     # a larger one-day move in SPY or a sector is taken for a data error
 WEEK_ROWS = 5                             # days in the "week" block of the output
+
+# Top-risk signals of spec 5.1, in the order of its table.
+TOP_RISK_SIGNALS = ["narrow", "breadth", "credit", "vol_w_price", "complacent", "defensive", "late_cycle",
+                    "revenue_raised"]
+# FactSet estimates (context only). The report is dated Friday. On the Saturday run the newest report is 1 day
+# old, and 8 days old after a week in which FactSet published nothing (that happens in holiday weeks, see
+# data/factset/missing.csv). The next report is then due on day 14. 13 days lets one such week pass on any
+# run day and stops at two: at 15 days the estimate is no longer "this week's" and the signal is unknown.
+FACTSET_MAX_AGE_DAYS = RE.MAX_AGE_DAYS
 
 # A value must lie strictly between these bounds. They are sanity bands, far outside anything on record
 # (VIX 9 to 83, Baa spread 1.2 to 6.2, 2-year yield 0.09 to 17, fed funds 0.04 to 22, TGA 3.7bn and up).
@@ -656,9 +677,70 @@ def hedging(today, use_cboe):
     return hedge, pcs.index[-1]
 
 
-def top_risk(folder, spy, sectors, rsp, inp, rotation_on, hedge, warnings):
+def default_factset_dir(fred_dir=None):
+    """Where the FactSet estimates are looked for when --factset-dir is not given."""
+    return os.path.join(S.DATA_DIR if fred_dir is None else fred_dir, "factset")
+
+
+def revenue_reading(factset_dir, use_factset, as_of, today, warnings):
+    """The FactSet reading of spec 5.4 as known at the close of as_of, for the top_risk block. Context only.
+
+    Never raises and never stops the run. status is "ok" when revenue_raised could be evaluated. Otherwise
+    revenue_raised is None (unknown, not false) and the reason is in status and in the warnings:
+    "skipped" (--no-factset), "missing" (no file), "unreadable", "no report" (none dated on or before the
+    close), "stale" (newest report more than FACTSET_MAX_AGE_DAYS before the run date; the old reading is
+    still shown) or "unknown" (no comparable report 13 weeks earlier, a calendar-year roll, or a report
+    that leaves out the year the reading is on; revenue_growth_pct and eps_growth_pct are then None too)."""
+    out = {"status": None, "revenue_raised": None, "report_date": None, "calendar_year": None,
+           "revenue_growth_pct": None, "eps_growth_pct": None, "rev13_pts": None, "bucket": None,
+           "compared_report_date": None, "revenue_growth_13w_earlier_pct": None, "age_days": None}
+    unknown = "top-risk 'revenue_raised' is unknown"
+
+    def stop(status, text):
+        out["status"] = status
+        warnings.append(text)
+        return out
+
+    if not use_factset:
+        return stop("skipped", f"FactSet skipped: {unknown}")
+    path = os.path.join(factset_dir, RE.ESTIMATES_FILE)
+    try:
+        estimates = RE.load_estimates(factset_dir)
+        sig = RE.revenue_signal(estimates, as_of)
+    except FileNotFoundError:
+        return stop("missing", f"FactSet estimates not found ({path}): {unknown}. "
+                               f"Make the file with: python fetch_data.py --factset")
+    except Exception as e:
+        return stop("unreadable", f"FactSet estimates could not be read ({type(e).__name__}: {e}): {unknown}")
+    if sig["report_date"] is None:
+        return stop("no report", f"FactSet estimates: no report dated on or before {as_of.date()}: {unknown}")
+    age = int((today - sig["report_date"]).days)
+    day = lambda d: None if d is None else str(pd.Timestamp(d).date())
+    out.update(report_date=day(sig["report_date"]), calendar_year=int(sig["calendar_year"]),
+               revenue_growth_pct=None if sig["revenue_growth"] is None else float(sig["revenue_growth"]),
+               eps_growth_pct=None if sig["eps_growth"] is None else float(sig["eps_growth"]),
+               rev13_pts=sig["rev13"], bucket=sig["bucket"], compared_report_date=day(sig["compared_report_date"]),
+               revenue_growth_13w_earlier_pct=sig["revenue_growth_13w_earlier"], age_days=age)
+    if age > FACTSET_MAX_AGE_DAYS:
+        return stop("stale", f"FactSet estimates: the newest report is dated {out['report_date']}, {age} days "
+                             f"before the run date (limit: {FACTSET_MAX_AGE_DAYS}): {unknown}. "
+                             f"Refresh the file with: python fetch_data.py --factset")
+    if sig["rev13"] is None:
+        return stop("unknown", f"FactSet estimates: the 13-week change cannot be computed "
+                               f"({sig['why_unknown']}): {unknown}")
+    out["status"] = "ok"
+    out["revenue_raised"] = bool(sig["revenue_raised"])
+    return out
+
+
+def top_risk(folder, spy, sectors, rsp, inp, rotation_on, hedge, warnings, revenue=None):
     """Divergences counted while SPY is within 5% of its 52-week high. rsp: RSP closes up to the run date, or
-    None when the file is absent or unusable (main has then put the reason in the warnings)."""
+    None when the file is absent or unusable (main has then put the reason in the warnings).
+    revenue: the dict of revenue_reading, or None when the FactSet estimates were not read.
+
+    A signal that could not be evaluated is None in "signals" ('narrow' is left out, as before) and is
+    named in "signals_not_evaluated". The score counts the signals that are on, so it is "out of
+    signals_evaluated", not out of 8."""
     idx = spy.index
     near = bool(spy.iloc[-1] >= 0.95 * spy.rolling(252, min_periods=60).max().iloc[-1])
     top = {}
@@ -681,11 +763,20 @@ def top_risk(folder, spy, sectors, rsp, inp, rotation_on, hedge, warnings):
     top["credit"] = bool(inp.baa.iloc[-1] >= inp.baa.rolling(63).min().iloc[-1] + 0.20)
     vix_up = inp.vix.iloc[-1] / inp.vix.iloc[-22] - 1 >= 0.15
     top["vol_w_price"] = bool(vix_up and (spy.iloc[-1] / spy.iloc[-22] - 1 > 0))
-    top["complacent"] = bool(hedge is not None and hedge["rank_vs_past_year"] <= 0.2)
+    top["complacent"] = None if hedge is None else bool(hedge["rank_vs_past_year"] <= 0.2)
     top["defensive"] = bool(rotation_on)
     top["late_cycle"] = bool(inp.sahm.iloc[-1] - inp.sahm.iloc[-64] >= 0.15)
-    score = sum(top.values()) if near else 0
-    return {"score": int(score), "near_52w_high": near, "signals": top, "narrow_basis": basis}
+    top["revenue_raised"] = None if revenue is None else revenue["revenue_raised"]
+    on = sum(v is True for v in top.values())
+    not_evaluated = [name for name in TOP_RISK_SIGNALS if top.get(name) is None]
+    evaluated = len(TOP_RISK_SIGNALS) - len(not_evaluated)
+    score = on if near else 0
+    return {"score": int(score), "near_52w_high": near, "signals": top, "narrow_basis": basis,
+            "signals_on": int(on), "signals_evaluated": evaluated, "signals_defined": len(TOP_RISK_SIGNALS),
+            "signals_not_evaluated": not_evaluated,
+            "score_text": f"{int(score)} of {evaluated} signals evaluated ({len(TOP_RISK_SIGNALS)} defined)"
+                          + ("" if near else "; SPY is not within 5% of its 52-week high, so the score is 0"),
+            "revenue": revenue}
 
 
 def decline(spy):
@@ -723,15 +814,17 @@ def parse_date(text, name):
 
 
 def main(folder, since=None, fred_dir=None, use_cboe=True, today=None, allow_stale=False, p=PARAMS,
-         close_is_final=False, vintage_dir=None):
+         close_is_final=False, vintage_dir=None, factset_dir=None, use_factset=True):
     """Print the tracker's JSON. Whatever goes wrong, the output is the documented error with exit status 1."""
     try:
-        run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final, vintage_dir)
+        run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final, vintage_dir,
+            factset_dir, use_factset)
     except Exception as e:
         fail([f"the tracker stopped on an error it does not handle ({type(e).__name__}: {e})"])
 
 
-def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final, vintage_dir=None):
+def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final, vintage_dir=None,
+        factset_dir=None, use_factset=True):
     today = pd.Timestamp.today().normalize() if today is None else parse_date(today, "the run date")
     if since is not None:
         since = parse_date(since, "PREV_DATE")
@@ -840,7 +933,10 @@ def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final
     elif hedge is None:
         warnings.append("Cboe put/call data incomplete: institutional_hedging and the top-risk 'complacent' "
                         "signal are not available")
-    top = top_risk(folder, spy, C, rsp, inp, df["rotation"].iloc[-1], hedge, warnings)
+    if factset_dir is None:
+        factset_dir = default_factset_dir(fred_dir)
+    revenue = revenue_reading(factset_dir, use_factset, idx[-1], today, warnings)
+    top = top_risk(folder, spy, C, rsp, inp, df["rotation"].iloc[-1], hedge, warnings, revenue)
 
     held_after_close = pct(exp.iloc[-2])
     target_now = pct(exp.iloc[-1])
@@ -851,6 +947,7 @@ def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final
                   "cboe": None if cboe_last is None else str(cboe_last.date())}
     data_as_of["prices"]["SPY"] = str(idx[-1].date())
     data_as_of["nfci_vintage"] = None if vintages is None else str(vintages["vintage_date"].max().date())
+    data_as_of["factset"] = revenue["report_date"]
 
     since_out = None
     if since is not None:
@@ -921,6 +1018,11 @@ def parse_args(argv):
     ap.add_argument("--revised-nfci", action="store_true",
                     help="finance flag from today's revised NFCI history (the rule before Amendment 1)")
     ap.add_argument("--no-cboe", action="store_true", help="skip the Cboe put/call download")
+    ap.add_argument("--factset-dir", default=None,
+                    help="folder with estimates.csv, the FactSet revenue estimates, context only "
+                         "(default: <fred-dir>/factset, or data/factset)")
+    ap.add_argument("--no-factset", action="store_true",
+                    help="do not read the FactSet estimates (top-risk 'revenue_raised' is then unknown)")
     ap.add_argument("--today", default=None, help="run date, YYYY-MM-DD")
     ap.add_argument("--close-is-final", action="store_true",
                     help="the session of the run date has closed: accept a price row dated on the run date")
@@ -932,4 +1034,5 @@ if __name__ == "__main__":
     a = parse_args(sys.argv[1:])
     rules = dataclasses.replace(PARAMS, nfci_source="revised") if a.revised_nfci else PARAMS
     main(a.folder, a.since, fred_dir=a.fred_dir, use_cboe=not a.no_cboe, today=a.today, allow_stale=a.allow_stale,
-         p=rules, close_is_final=a.close_is_final, vintage_dir=a.vintage_dir)
+         p=rules, close_is_final=a.close_is_final, vintage_dir=a.vintage_dir, factset_dir=a.factset_dir,
+         use_factset=not a.no_factset)

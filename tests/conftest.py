@@ -3,6 +3,7 @@
 synthetic_dir     a made-up dataset in the layout of data/ (tests/synthetic.py), written once per test run.
                   It holds its own made-up NFCI vintage file (vintage/NFCI.csv), so the default rules
                   (Amendment 1: NFCI as published at the time) run on it without the real file
+                  and made-up FactSet estimates (factset/estimates.csv, context only)
 repo_on_synthetic points the repo's data-folder constants at it, for code that takes no folder argument
 real_dir          the real data/ folder; tests that ask for it are skipped when data/SPY.csv is absent
 """

@@ -1,5 +1,5 @@
 """Top-risk score and 'be extra cautious near a top' rule.
-Score (0-7) counts divergences, active only while SPY is within 5% of its 52-week high:
+Score (0-8, spec 5.1) counts divergences, active only while SPY is within 5% of its 52-week high:
   1 narrow     : RSP/SPY total-return ratio down 2%+ over 63 trading days
   2 breadth    : fewer than half of the sector ETFs above their 50-day average
   3 credit     : Baa spread 0.20 pp or more above its 63-day low
@@ -7,9 +7,19 @@ Score (0-7) counts divergences, active only while SPY is within 5% of its 52-wee
   5 complacent : institutional hedging (index put/call, 10-day avg) in the bottom 20% of its past year
   6 defensive  : rotation flag on (cyclicals/defensives below 200-day)
   7 late_cycle : real-time Sahm indicator up 0.15+ over 63 trading days
+  8 revenue_raised : FactSet next-year revenue growth estimate up 0.25 pt or more against the same calendar
+                 year 13 weeks earlier (revenue_estimates.py, spec 5.4; added 14 December 2026)
 High top-risk = score >= 3.  All data known at the close; trades lag two closes as in the engine.
 
-    python toprisk.py [--revised-nfci]
+    python toprisk.py [--revised-nfci] [--no-revenue]
+
+The eighth signal exists only from the first day a 13-week change can be computed from
+data/factset/estimates.csv (December 2018; the estimates start in September 2018). Before that day it is
+not counted, so the score there is the 7-signal score and revenue_raised is UNVALIDATED before then: the
+2007 to 2018 tops in the event study say nothing about it (spec checklist, last item). On a later day
+with no usable estimate (unknown 13-week change, or a newest report more than 13 days old) the
+signal counts as off, as the hedging signal does. Without a usable estimates file the score has 7 signals and
+the output says so. --no-revenue gives the 7-signal score throughout: the study behind spec section 8.
 
 The stress flags come from ref.build, so the finance flag reads the NFCI as published at the time
 (Amendment 1). --revised-nfci gives the rule before the amendment; spec section 8 was written with it.
@@ -17,8 +27,33 @@ The stress flags come from ref.build, so the finance flag reads the NFCI as publ
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, pandas as pd, ref, strategy, data as D, stress_overlay as S
+import revenue_estimates as RE
 
-def score_frame(df):
+REVENUE_MAX_AGE_DAYS = RE.MAX_AGE_DAYS      # 13, also the tracker's limit: one skipped week never blanks a day
+
+
+def revenue_column(idx, folder=None):
+    """(revenue_raised on each day of idx as a bool, first day it can be computed). Days before that day,
+    and later days with no usable estimate, are False. (None, None) when there is no estimates file, or
+    when the file cannot be trusted (one warning line is printed): the score then has 7 signals. A context
+    file must not stop this script, or paper.py which calls score_frame."""
+    try:
+        est = RE.load_estimates(folder or RE.DEFAULT_DIR)
+    except FileNotFoundError:
+        return None, None
+    except ValueError as e:
+        print(f"WARNING: FactSet estimates could not be read ({e}); revenue_raised is not counted.", file=sys.stderr)
+        return None, None
+    raised = RE.raised_series(est, idx, REVENUE_MAX_AGE_DAYS)
+    known = raised.notna()
+    first = idx[known.values][0] if known.any() else None
+    return raised.map(lambda v: v is True).astype(bool), first
+
+
+def score_frame(df, revenue=True, factset_dir=None):
+    """Signals, score and the near-high mask. revenue=True adds the eighth signal when the estimates file is
+    there; the first day it is counted is in the returned frame's attrs["revenue_raised_from"] (None when
+    the signal is not in the score)."""
     idx = df.index; spy = df.spy
     P = D.load_prices()
     rsp = pd.read_csv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "RSP.csv"), index_col=0, parse_dates=True)["Adj Close"].reindex(idx)
@@ -41,6 +76,10 @@ def score_frame(df):
     s["defensive"] = df["rotation"]
     s["late_cycle"] = sahm - sahm.shift(63) >= 0.15
     s = s.fillna(False)
+    raised, first = revenue_column(idx, factset_dir) if revenue else (None, None)
+    if first is not None:
+        s["revenue_raised"] = raised
+    s.attrs["revenue_raised_from"] = first
     score = s.sum(axis=1).where(near, 0)
     return s, score, near
 
@@ -67,7 +106,13 @@ def targets(df, calm, score=None, cap=False, tighten=False, volexit=True):
 
 if __name__ == "__main__":
     df = ref.build(final=True, calm=1.3, nfci="revised" if "--revised-nfci" in sys.argv else None); idx = df.index; spy = df.spy
-    sig, score, near = score_frame(df)
+    sig, score, near = score_frame(df, revenue="--no-revenue" not in sys.argv)
+    rev_from = sig.attrs["revenue_raised_from"]
+    if rev_from is None:
+        print("Score of 7 signals: revenue_raised is not counted (--no-revenue, or no data/factset/estimates.csv).\n")
+    else:
+        print(f"Score of 8 signals from {rev_from.date()}, the first day revenue_raised can be computed. Before "
+              f"that day the score has 7 signals and revenue_raised is UNVALIDATED.\n")
     # --- event study: peaks before declines of 10%+ (2007-06 onward, when hedging data is usable)
     v = spy.values; n = len(v); peaks = []; pk = 0; i = 0
     while i < n:
@@ -86,7 +131,8 @@ if __name__ == "__main__":
         on = [c for c in sig.columns if sig[c].iloc[max(0, k - 20):k + 1].any()]
         rows.append({"peak": p.date(), "decline_%": round(depth * 100, 1), "max score 60d before": int(score.iloc[max(0, k - 60):k + 1].max()),
                      "score at peak": int(score.iloc[k]), "first score>=3 within 120d": first.date() if pd.notna(first) else None,
-                     "lead (trading days)": (k - idx.get_loc(first)) if pd.notna(first) else None, "signals on near peak": ",".join(on)})
+                     "lead (trading days)": (k - idx.get_loc(first)) if pd.notna(first) else None, "signals on near peak": ",".join(on),
+                     "revenue_raised counted": "yes" if rev_from is not None and p >= rev_from else "no (unvalidated)"})
     pd.set_option("display.width", 260); pd.set_option("display.max_colwidth", 80)
     print("1. Market tops (peaks before 10%+ declines) and the score:")
     print(pd.DataFrame(rows).to_string(index=False))
@@ -100,6 +146,21 @@ if __name__ == "__main__":
         x = X[(X.score >= lo) & (X.score <= hi_)]
         print(f"   score {lo if lo==hi_ else str(lo)+'+'}: {len(x)/len(X)*100:4.0f}% of near-high days | SPY next 6m {x.f126.mean()*100:+5.1f}% | "
               f"10%+ drop within 6m: {(x.dd126 <= -0.10).mean()*100:3.0f}% | avg worst dip {x.dd126.mean()*100:5.1f}%")
+    if rev_from is not None:
+        Y = X[X.index >= rev_from]
+        print(f"\n2b. The same from {rev_from.date()} only (days on which revenue_raised is counted; "
+              f"{len(Y)} near-high days, few independent episodes)")
+        for lo, hi_ in [(0, 0), (1, 1), (2, 2), (3, 3), (4, 9)]:
+            x = Y[(Y.score >= lo) & (Y.score <= hi_)]
+            if len(x):
+                print(f"   score {lo if lo==hi_ else str(lo)+'+'}: {len(x)/len(Y)*100:4.0f}% of near-high days | SPY next 6m {x.f126.mean()*100:+5.1f}% | "
+                      f"10%+ drop within 6m: {(x.dd126 <= -0.10).mean()*100:3.0f}% | avg worst dip {x.dd126.mean()*100:5.1f}%")
+        r_on = sig["revenue_raised"].reindex(Y.index)
+        for name, x in (("revenue_raised on", Y[r_on.values]), ("revenue_raised off or unknown", Y[~r_on.values])):
+            if len(x):
+                print(f"   {name}: {len(x)} near-high days | SPY next 6m {x.f126.mean()*100:+5.1f}% | "
+                      f"10%+ drop within 6m: {(x.dd126 <= -0.10).mean()*100:3.0f}%")
+        print("   The rule tests below use the 8-signal score from that day. --no-revenue gives the study of spec section 8.")
     # --- rule tests
     cases = [("Current rules, 130%", dict(calm=1.3, volexit=False)),
              ("130% + vol exit", dict(calm=1.3)),

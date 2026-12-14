@@ -3,7 +3,20 @@
 **Updated:** 14 December 2026
 **Branch:** `claude/fervent-wright-ohfkgj`
 **Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (frozen version 1.0, plus Amendment 1 of 13 December 2026)
-**Current phase:** Phases 1 to 5 done on the defaults. Phase 5 verdict: **reduce**, waiting for the owner (Q-27 to Q-31). Phase 6 not started. Open questions carded in `OPEN-QUESTIONS.md`.
+**Current phase:** Phases 1 to 5 done on the defaults. Phase 5 verdict: **reduce**, waiting for the owner (Q-27 to Q-31). Phase 6 not started. Open questions carded in `OPEN-QUESTIONS.md`. The FactSet revenue reader (context only, Q-34) was added on 14 December 2026.
+
+## FactSet revenue reader (14 December 2026, context only)
+
+The owner allowed the host `advantage.factset.com` and asked for the reader of card Q-34. Nothing in the trading rules changed; `strategy.py` was not touched. Not committed yet.
+
+- **Built:** `revenue_estimates.py` (parser, weekly history file, the reading of spec 5.4, the 5.4 table), `fetch_data.py --factset`, the eighth top-risk signal `revenue_raised` in `weekly_watch.py`, and the signal in `toprisk.py` from the first day it exists.
+- **History:** 432 weeks from 7 September 2018 to 11 December 2026: 380 reports, 49 weeks with no report, 3 reports without a usable sentence. Files: `data/factset/estimates.csv`, `missing.csv` (git-ignored).
+- **Reading at the 11 December close:** CY 2027 revenue +10.0%, +0.9 points over 13 weeks (9.1% on 11 September), earnings +16.3%. `revenue_raised` is on. Top-risk score 0, because SPY is not within 5% of its high. Target unchanged at 100%.
+- **5.4 table:** rebuilt with the same 380 readings and the same order of rows; counts differ by up to 6 a row and returns by up to 0.9 points. Table and likely causes in card Q-34.
+- **Tracker output:** `top_risk` gains `revenue`, `signals_evaluated`, `signals_defined`, `signals_not_evaluated`, `signals_on` and `score_text`. A missing or old estimates file is a warning; the signal is then `null`. `complacent` is now `null`, not `false`, without Cboe data.
+- **Weekly step:** `python fetch_data.py --vintage --factset`, then the tracker.
+- **Tests:** 916 pass with the real data present (`python -m pytest -q`, 467 s, 14 December 2026). 816 before. New file: `tests/test_revenue_estimates.py`.
+- **Open:** the four choices listed in Q-34 (13-week rule, calendar-year roll, knowledge time, 10-day staleness), no data before September 2018, and the wording of spec section 7 step 5.
 
 ## Phase 5: robustness and verdict (14 December 2026)
 
