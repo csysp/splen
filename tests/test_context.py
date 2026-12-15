@@ -103,10 +103,12 @@ def test_revenue_estimates_present_absent_or_noise(near_high, tmp_path):
         assert out["target_exposure_pct"] == 200
         assert tracker_frame(near_high)[1].equals(frame)                # every day, every column
         seen[name] = out["top_risk"]
-    assert seen["raised"]["signals"]["revenue_raised"] is True and seen["raised"]["revenue"]["bucket"] == "Raised > 1 pt"
-    assert seen["cut"]["signals"]["revenue_raised"] is False and seen["cut"]["revenue"]["bucket"] == "Cut > 1 pt"
-    assert seen["absent"]["signals"]["revenue_raised"] is None
-    assert seen["raised"]["score"] == seen["cut"]["score"] + 1 == seen["absent"]["score"] + 1
+    assert seen["raised"]["revenue_raised"] is True and seen["raised"]["revenue"]["bucket"] == "Raised > 1 pt"
+    assert seen["cut"]["revenue_raised"] is False and seen["cut"]["revenue"]["bucket"] == "Cut > 1 pt"
+    assert seen["absent"]["revenue_raised"] is None
+    # card Q-38 (15 December 2026): the score is judged on the 7 original signals; revenue moves only the y of "x/7 (y/8)"
+    assert seen["raised"]["score"] == seen["cut"]["score"] == seen["absent"]["score"]
+    assert seen["raised"]["score_of_8"] == seen["cut"]["score_of_8"] + 1 == seen["absent"]["score_of_8"] + 1
 
 
 def test_the_rules_do_not_import_the_revenue_reader():

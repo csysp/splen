@@ -67,6 +67,30 @@ TOLERANCE = 1e-9           # a difference smaller than this is "no change"
 MAINTENANCE_LEVELS = [0.25, 0.30, 0.50]
 C10_MAINTENANCE = 0.25
 C10_FIVE_DAY_LOSS = 50.0   # the five-day loss must stay under this share of the account, in percent
+# Card Q-31, owner ruling of 15 December 2026: no paid dividend source. The flag below is printed with every
+# result whose period starts before 1999. It repeats the owner's statement; nothing in this file checks it.
+DIVIDEND_FLAG_FROM = pd.Timestamp("1999-01-01")
+DIVIDEND_FLAG = ("FLAG (card Q-31): this period starts before 1999. Dividends before 1999 are not cross-checked "
+                 "against a second source, and the dividends for 1996 to 1998 are estimated. That is the "
+                 "owner's statement of 15 December 2026. It was not verified here. No number was changed.")
+DIVIDEND_FLAG_SHORT = "FLAG (card Q-31): starts before 1999. Dividends before 1999 are not cross-checked; see \"How to read this\"."
+
+
+def dividend_flag(first_day, short=True):
+    """The card Q-31 flag as a list of notes: one note when first_day is before 1999, else none."""
+    if pd.Timestamp(first_day) >= DIVIDEND_FLAG_FROM:
+        return []
+    return [DIVIDEND_FLAG_SHORT if short else DIVIDEND_FLAG]
+
+
+def tail_first_day(ctx):
+    """The first day of the price records that sections 1 to 6 read: SPY's file and the fund's file."""
+    days = [ctx.idx[0]]
+    if ctx.fund is not None and len(ctx.fund):
+        days.append(ctx.fund.index[0])
+    return min(days)
+
+
 OCT_1987_FALL = 0.2047     # S&P 500, close of 16 Oct 1987 to close of 19 Oct 1987. A STATED figure, not downloaded
 # S&P 500 closes of 12 to 19 October 1987. STATED figures, not downloaded: FRED's SP500 series covers ten years.
 # The fund's NAV (data/extra/VFINX.csv) is downloaded and gives the same falls; see fund_sections.
@@ -801,6 +825,7 @@ def fund_sections(ctx, funds):
     out = []
     state = fund_state_table(fund) if pd.Timestamp(FUND_1987_STARTS[0]) in fund.index else pd.DataFrame()
     out.append(Section("5. October 1987 on the fund's NAV: what the price rules read", bullets(
+        *dividend_flag(fund.index[0]),
         f"Data: `data/extra/{FUND_FILE}`, daily NAV of the Vanguard 500 Index fund ({FUND}) from Twelve Data, "
         f"{fund.index[0].date()} to {fund.index[-1].date()}. Made by `python robust_tail.py --fetch-fund`. "
         "A fund NAV is a proxy for SPY, which did not exist. It tracks the stated S&P 500 figures: see the one-day column.",
@@ -1589,6 +1614,7 @@ def tail_sections(ctx):
     frames = account_frames(market)
     out = []
     out.append(Section("1. One-day falls from 200% (C10)", bullets(
+        *dividend_flag(idx[0]),
         f"SPY falls: the five worst close-to-close falls in `data/SPY.csv`, {idx[0].date()} to {idx[-1].date()}, "
         "dividend-adjusted closes.",
         "October 1987: FRED's daily SP500 series covers ten years only (the copy in `data/extra/` starts "
@@ -1610,6 +1636,7 @@ def tail_sections(ctx):
     state = window_state_table(ctx, windows)
     already_on = int((state["trend flag at the close before"] & state["volatility exit at the close before"]).sum())
     out.append(Section("3. The five worst five-session SPY windows", bullets(
+        *dividend_flag(idx[0]),
         f"Windows that do not overlap, {start_day.date()} to {idx[-1].date()}. The first year of SPY is left "
         "out because the volatility exit needs 262 sessions of history.",
         "The last four columns show the real state at the close before the window. In the backtest the "
@@ -1641,6 +1668,7 @@ def tail_sections(ctx):
         "For information. The five-day line of C10 is measured on every window, in section 4c."),
         with_spy_fall(calm_replays, calm_windows)))
     out.append(Section("4c. Every five-session SPY window: the worst account losses with the rules on schedule", bullets(
+        *dividend_flag(scan['from'].iloc[0]),
         f"Sections 3 to 4b pick windows by SPY's own fall. That misses the worst account loss. The first two "
         f"sessions are always held at 200%, so what counts is the fall of those two sessions, not SPY's five-session total.",
         f"Here every five-session window is replayed the same way: {len(scan)} windows with a first session from "
@@ -1653,6 +1681,7 @@ def tail_sections(ctx):
         worst_of_scan(scan)))
     out.extend(fund_sections(ctx, funds))
     out.append(Section("6. Criterion C10: measured values next to its lines", bullets(
+        *dividend_flag(idx[0]),
         "C10 test: worst one-day and five-day SPY falls on record (including an October 1987 size day) from a "
         "zero-flag state. C10 pass: the one-day loss leaves equity above a 25% maintenance requirement; the "
         "five-day loss, with the rules acting on schedule, costs under 50% of the account. C10 fail: a one-day "
@@ -1816,6 +1845,9 @@ def caveat_section(ctx, number, results=()):
     after = after_fall(RULES.calm_exposure, -low.min())
     variants, runs, distinct = run_counts(results)
     return Section(f"{number}. Caveats", bullets(
+        *[f"{text} In this file that is sections 1 to 6: SPY's record and the {FUND} fund's record, from "
+          f"{tail_first_day(ctx).date()} on. Sections 7 to 21 are on 2005 to 2026 and are not flagged."
+          for text in dividend_flag(tail_first_day(ctx), short=False)],
         f"October 1987: SPY starts in 1993 and FRED's SP500 series covers ten years. The price rules were run on "
         f"the {FUND} fund's NAV instead (sections 5 to 5c). A fund NAV is a proxy: one price a day, no intraday "
         "low, and two capital-gain distributions that the series does not adjust for. Only the trend flag and the "
@@ -1863,6 +1895,11 @@ def sections(ctx, results, draws=DRAWS, seed=SEED):
         "days, cash at fed funds - 0.15%, 15% dividend withholding, positions drift between trades).",
         "Sharpe above cash: mean daily return above fed funds, over the volatility of the daily return, per year.",
         "No rule was changed. Every case that was run is in a table.",
+        *[f"{text} In this file that is sections 1 to 6: SPY's record and the {FUND} fund's record, from "
+          f"{tail_first_day(ctx).date()} on. "
+          "The owner also states that from 1999 on the free Alpha Vantage dividend data match Twelve Data on "
+          "every date checked. That was not verified here either."
+          for text in dividend_flag(tail_first_day(ctx), short=False)],
         f"Random draws: {draws} per section 9 item, seed {seed}."))
     parts = [head] + tail_sections(ctx) + items_sections(ctx, results, draws, seed)
     return parts + [caveat_section(ctx, 22, results)]

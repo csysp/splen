@@ -51,6 +51,13 @@ EXTRA_DIR = os.path.join(strategy.DATA_DIR, "extra")
 ACCOUNTS = {"spec": honest.Account(), "realistic": honest.REALISTIC}
 
 EARLY_END = pd.Timestamp("2004-12-31")
+# Card Q-31, owner ruling of 15 December 2026: no paid dividend source. The flag below is printed with every
+# result whose period starts before 1999. It repeats the owner's statement; nothing in this file checks it.
+DIVIDEND_FLAG_FROM = pd.Timestamp("1999-01-01")
+DIVIDEND_FLAG = ("FLAG (card Q-31): this period starts before 1999. Dividends before 1999 are not cross-checked "
+                 "against a second source, and the dividends for 1996 to 1998 are estimated. That is the "
+                 "owner's statement of 15 December 2026. It was not verified here. No number was changed.")
+DIVIDEND_FLAG_SHORT = "FLAG (card Q-31): starts before 1999. Dividends before 1999 are not cross-checked; see \"How to read this\"."
 MODERN_START = pd.Timestamp("2005-01-01")
 BEAR = ("2000-01-01", "2002-12-31")
 
@@ -779,6 +786,9 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
     rot_gap = rot_rows.set_index("treatment")["return minus SPY, points/yr"]
     sahm_first = strategy.sahm_publication_table(data_dir)["observation_date"].min()
     out = []
+    # card Q-31: a span that starts before 1999 carries the dividend flag wherever its results are printed
+    flag_full = [DIVIDEND_FLAG] if span[0] < DIVIDEND_FLAG_FROM else []
+    flag_short = [DIVIDEND_FLAG_SHORT] if span[0] < DIVIDEND_FLAG_FROM else []
 
     out.append(Section("How to read this", [
         "Made by `python robust_history.py --markdown`. Measured values are set next to the pass and fail "
@@ -802,6 +812,10 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
         "- Returns are total returns from dividend-adjusted closes (Twelve Data, `adjust=all`). The trend flag, "
         "the volatility exit, the 20-day low, the rotation ratio and breadth read price closes (the `Close` column).",
         "- Nothing here is random, so there is no seed.",
+        *[f"- {text} It applies to every \"before 2005\" result: sections 2 to 6b, and criterion C6. "
+          "The owner also states that from 1999 on the free Alpha Vantage dividend data match Twelve Data on every "
+          "date checked. That was not verified here either. Sections 7 to 10 start in 2005 and are not flagged."
+          for text in flag_full],
         "**Choices fixed before any result was read**",
         f"- C6 primary row: the whole span before 2005 ({span[0].date()} to {span[1].date()}), treatment A, "
         "spec account, against SPY buy and hold with no tax. Treatment A is the spec's own rule for an unknown "
@@ -858,16 +872,19 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
 
     spec_rows = early[early["account"] == "spec"].drop(columns=["account"])
     out.append(Section("3. Before 2005: results, spec account", bullets(
+        *flag_short,
         "`hold` is SPY buy and hold, total return, no tax.",
         every_note, "`low on` is the day of the lowest point of the rules' worst drawdown in the window."),
         spec_rows.reset_index(drop=True)))
 
     real_rows = early[early["account"] == "realistic"].drop(columns=["account"])
     out.append(Section("4. Before 2005: results, realistic account", bullets(
+        *flag_short,
         "`hold` is SPY buy and hold after 15% dividend withholding."),
         real_rows.reset_index(drop=True)))
 
     out.append(Section("5. Before 2005: calendar years, spec account", bullets(
+        *flag_short,
         f"{span[0].year} starts on {span[0].date()}. All figures are percent for the year."),
         early_years_table(frames, windows), digits=1))
 
@@ -875,6 +892,7 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
     out.append(Section("6. Criterion C6", bullets(
         "**How to carry C6 into the verdict: " + c6_status(reading) + "** C6 is not evidence for or against "
         "the 200% level when no flag is on.",
+        *flag_full,
         "Pass line: drawdown shallower than SPY's and return no more than 1 point a year below SPY.",
         "Fail line: deeper drawdown than SPY, or more than 3 points a year below.",
         "The first row is the primary row named at the top. The others are for comparison.",
@@ -918,6 +936,7 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
         c6))
 
     out.append(Section("6b. Sensitivity: rotation flag off until its mean is complete", bullets(
+        *flag_short,
         f"`{ROTATION_OFF}` is treatment A with the rotation flag forced off before {warm['complete from'].date()}, "
         "the first session on which its 200-day mean holds real sector prices only. `A` is the rule as coded "
         "and stays the primary row. Nothing after 2005 changes: the mean is complete from 1999.",
@@ -1060,6 +1079,7 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
             price_index_check(fund_paths["QQQ"], ndx_path, fund="QQQ", index_name="NASDAQ100 index (FRED)")))
 
     out.append(Section("What could not be done, and other caveats", bullets(
+        *[f"{text} Every result before 2005 in this file starts in {span[0].year}." for text in flag_full],
         "Core liquidity has no history before 18 December 2002 (WSHOSHO, WTREGEN and WALCL all start there on FRED). "
         "No proxy was built, because a proxy would be a new rule input. Treatments A to D bracket it instead.",
         "The rotation flag and the breadth recovery flag have no input before the sector funds start "

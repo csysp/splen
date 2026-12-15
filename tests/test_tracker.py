@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import sys
+import types
 
 import numpy as np
 import pandas as pd
@@ -978,24 +979,98 @@ def test_vintage_file_with_no_release_before_the_run_date_is_an_error(synthetic_
     assert_fails(synthetic_dir, "NFCI vintages: could not be read", today="2020-06-01")
 
 
-def test_stale_vintage_file_fails_and_the_newest_release_passes(copy_of_synthetic, good):
-    """Run date Sunday 13 December. The release of Wednesday 9 December (week of 4 December) must be in the file."""
+def test_a_vintage_file_one_release_behind_is_carried_with_a_warning_and_two_behind_fails(copy_of_synthetic, good):
+    """Run date Sunday 13 December, last close Friday 11. Owner ruling of 15 December 2026 (card Q-39): when the
+    release of Wednesday 9 December (week of 4 December) is not on file, the release of 2 December is carried
+    forward. It is 9 calendar days old at the last close (limit 12), so the signal is printed with a warning.
+    The release of 25 November is 16 days old: no signal."""
     releases = pd.read_csv(os.path.join(copy_of_synthetic, VINTAGE), parse_dates=["vintage_date"])["vintage_date"]
     newest = releases[releases <= TODAY].max()
+    assert str(newest.date()) == "2026-12-09"
     edit_vintages(copy_of_synthetic, lambda d: d[pd.to_datetime(d["vintage_date"]) <= newest])
     status, out = run_tracker(copy_of_synthetic)
     assert status == 0 and out == good                      # the releases after the run date were never read
+    assert good["data_checks"]["nfci_carried_forward"] == {
+        "carried": False, "release_in_force": "2026-12-09", "last_week_in_release": "2026-12-04",
+        "weeks_not_yet_on_file": 0, "release_age_days_at_last_close": 2, "limit_days": 12}
+    assert not any("carried forward" in w for w in good["warnings"])
     edit_vintages(copy_of_synthetic, lambda d: d[pd.to_datetime(d["vintage_date"]) < newest])
-    out = assert_fails(copy_of_synthetic, "NFCI vintages: the newest release in the file is dated")
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out
+    assert out["data_checks"]["nfci_carried_forward"] == {
+        "carried": True, "release_in_force": "2026-12-02", "last_week_in_release": "2026-11-27",
+        "weeks_not_yet_on_file": 1, "release_age_days_at_last_close": 9, "limit_days": 12}
+    carried = [w for w in out["warnings"] if w.startswith("NFCI carried forward")]
+    assert len(carried) == 1 and "2026-12-02" in carried[0] and "9 calendar days" in carried[0]
+    assert out["data_as_of"]["nfci_vintage"] == "2026-12-02"
+    # the flag is the one the rules give with that file: the backtest's rule, a release counts until the next
+    _, want = tracker_frame(copy_of_synthetic)
+    assert out["target_exposure_pct"] == ww.pct(want["target"].iloc[-1])
+    assert out["flags"]["finance"] == bool(want["finance"].iloc[-1])
+    older = releases[releases < newest].max()
+    edit_vintages(copy_of_synthetic, lambda d: d[pd.to_datetime(d["vintage_date"]) < older])
+    out = assert_fails(copy_of_synthetic, "NFCI vintages: the release in force at the last close is dated 2026-11-25")
     assert len(out["problems"]) == 1
-    assert "1 later weekly observations" in out["problems"][0] and "python fetch_data.py --vintage" in out["problems"][0]
+    assert "2 later weekly observations" in out["problems"][0] and "python fetch_data.py --vintage" in out["problems"][0]
+    assert "16 calendar days old" in out["problems"][0] and "12 days at most" in out["problems"][0]
     assert "--vintage-full --refresh" in out["problems"][0]    # the remedy when the plain refresh adds nothing
 
 
+def carry_file(release_days):
+    """A vintage file with one release per day given; each holds the weeks up to the Friday 5 or 6 days before."""
+    parts = []
+    for day in pd.to_datetime(release_days):
+        friday = day - pd.Timedelta(days=5 if day.day_name() == "Wednesday" else 6)
+        weeks = pd.date_range(end=friday, periods=3, freq="7D")
+        parts.append(pd.DataFrame({"vintage_date": day, "observation_date": weeks, "value": 0.1}))
+    return pd.concat(parts, ignore_index=True)
+
+
+def test_nfci_carry_rule_measuring_points_and_the_12_day_limit():
+    """Card Q-39, owner ruling of 15 December 2026. The lag stays 5 days. The release in force is the newest one
+    dated on or before the last close. Its age is counted in calendar days from its release date to the date
+    of the last close. Carried and 12 days old: signal. 13 days: no signal."""
+    assert ww.NFCI_CARRY_MAX_DAYS == 12 and ww.NFCI_RELEASE_LAG_DAYS == 5
+    # Wednesday 2 December 2026 (week of 27 November), then nothing until Thursday 10 December
+    v = carry_file(["2026-11-25", "2026-12-02", "2026-12-10"])
+    at = lambda close, rows=v: ww.nfci_carry(rows, pd.Timestamp(close))
+    c = at("2026-12-08")                                   # Tuesday: nothing is due yet
+    assert (c["carried"], c["weeks_missed"], c["age_days"]) == (False, 0, 6)
+    c = at("2026-12-09")                                   # Wednesday before a Thursday release: carried, 7 days
+    assert (c["carried"], c["allowed"], c["weeks_missed"], c["age_days"]) == (True, True, 1, 7)
+    assert str(c["release_date"].date()) == "2026-12-02" and str(c["last_week"].date()) == "2026-11-27"
+    c = at("2026-12-10")                                   # the Thursday release is in force from its own close
+    assert (c["carried"], c["age_days"]) == (False, 0) and str(c["release_date"].date()) == "2026-12-10"
+    # a release dated after the last close is not the one in force, even when it is in the file
+    assert str(at("2026-12-09")["release_date"].date()) == "2026-12-02"
+    # the limit: the release of 2 December with nothing after it
+    alone = carry_file(["2026-11-25", "2026-12-02"])
+    for close, age, allowed in [("2026-12-11", 9, True), ("2026-12-14", 12, True), ("2026-12-15", 13, False),
+                                ("2026-12-16", 14, False)]:
+        c = at(close, alone)
+        assert (c["carried"], c["age_days"], c["allowed"]) == (True, age, allowed), close
+    assert at("2026-12-15", alone)["weeks_missed"] == 1 and at("2026-12-16", alone)["weeks_missed"] == 2
+    # a release that was already behind on its own day is a damaged file: never carried
+    behind = alone.copy()
+    behind = behind[~((behind["vintage_date"] == "2026-12-02") & (behind["observation_date"] > "2026-11-13"))]
+    c = at("2026-12-03", behind)
+    assert c["carried"] is True and c["allowed"] is False
+    assert ww.nfci_carry(v, pd.Timestamp("2026-11-24")) is None          # no release on or before the close
+    # check_vintages follows it: carried and allowed is no problem, past the limit is one
+    idx = pd.bdate_range("2026-11-25", "2026-12-16")
+    problems = lambda close: [x for x in ww.check_vintages(alone, pd.Timestamp(close), idx[idx <= close], ww.PARAMS,
+                                                         last_close=pd.Timestamp(close))
+                              if "release in force" in x]
+    assert problems("2026-12-14") == [] and len(problems("2026-12-15")) == 1
+    assert "13 calendar days old" in problems("2026-12-15")[0]
+    assert "2026-12-02" in ww.nfci_carry_warning(at("2026-12-09")) and "limit 12" in ww.nfci_carry_warning(at("2026-12-09"))
+
+
 def test_vintage_staleness_has_no_tolerance_and_asks_for_a_week_five_days_after_its_friday():
-    """The default of card Q-25: 5 days, fail closed. The Chicago Fed publishes on Wednesday, and on Thursday in
-    117 of the 808 releases on file; at the close of a Wednesday before a Thursday release the tracker stops
-    (card Q-39 asks whether to wait one more day)."""
+    """The default of card Q-25: a week is asked for 5 days after its Friday. The Chicago Fed publishes on
+    Wednesday, and on Thursday in 117 of the 808 releases on file. Since the owner ruling of 15 December 2026
+    (card Q-39) a week that is due and not on file is carried for up to 12 days (nfci_carry); the 5 days and
+    the limit of 0 for "is anything carried" are unchanged."""
     assert ww.FREQUENCY[ww.S.VINTAGE_SERIES] == "weekly" and ww.MAX_MISSED[ww.S.VINTAGE_SERIES] == 0
     missed = lambda close: ww.rule_observations_missed("NFCI", pd.Timestamp("2026-11-27"), pd.Timestamp(close),
                                                        ww.NFCI_RELEASE_LAG_DAYS)
@@ -1295,7 +1370,8 @@ def near_high(synthetic_dir, tmp_path):
 def test_top_risk_reports_the_revenue_reading_and_what_the_score_is_out_of(good, synthetic_dir):
     import revenue_estimates as RE
     top = good["top_risk"]
-    assert list(top["signals"]) == ww.TOP_RISK_SIGNALS and len(ww.TOP_RISK_SIGNALS) == 8
+    assert list(top["signals"]) == ww.TOP_RISK_JUDGED and len(ww.TOP_RISK_SIGNALS) == 8
+    assert ww.TOP_RISK_JUDGED == ww.TOP_RISK_SIGNALS[:7] and "revenue_raised" not in top["signals"]   # Q-38
     want = RE.revenue_signal(RE.load_estimates(os.path.join(synthetic_dir, "factset")), synthetic.LAST_DAY)
     rev = top["revenue"]
     assert rev["status"] == "ok" and rev["report_date"] == synthetic.LAST_DAY and rev["age_days"] == 2
@@ -1304,19 +1380,23 @@ def test_top_risk_reports_the_revenue_reading_and_what_the_score_is_out_of(good,
     assert rev["rev12_pts"] == want["rev12"] and rev["bucket"] == want["bucket"]
     assert rev["compared_report_date"] == "2026-09-18"        # 12 weeks before 11 December 2026
     assert rev["revenue_growth_12w_earlier_pct"] == want["revenue_growth_12w_earlier"]
-    assert rev["revenue_raised"] is want["revenue_raised"] and top["signals"]["revenue_raised"] is want["revenue_raised"]
+    assert rev["revenue_raised"] is want["revenue_raised"] and top["revenue_raised"] is want["revenue_raised"]
     assert good["data_as_of"]["factset"] == synthetic.LAST_DAY
-    # no Cboe in this run: 'complacent' is unknown, not false, and the score is out of 7
+    # no Cboe in this run: 'complacent' is unknown, not false. It counts as off and the text names it;
+    # the denominators stay 7 and 8 (card Q-38)
     assert top["signals"]["complacent"] is None
-    assert top["signals_defined"] == 8 and top["signals_evaluated"] == 7
+    assert top["signals_defined"] == 8 and top["signals_judged"] == 7 and top["signals_evaluated"] == 6
     assert top["signals_not_evaluated"] == ["complacent"]
     assert top["signals_on"] == sum(v is True for v in top["signals"].values())
     assert top["score"] == (top["signals_on"] if top["near_52w_high"] else 0)
-    assert top["score_text"].startswith(f"{top['score']} of 7 signals evaluated (8 defined)")
+    assert top["score_of_8"] == (top["signals_on"] + (top["revenue_raised"] is True) if top["near_52w_high"] else 0)
+    assert top["score_text"].startswith(f"{top['score']}/7 ({top['score_of_8']}/8); not evaluated and counted "
+                                        f"as off: complacent")
 
 
 def test_target_is_identical_with_the_revenue_signal_true_false_and_unknown(near_high):
-    """D11 and D16: the eighth signal moves the score and nothing else."""
+    """D11 and D16: the eighth signal moves the second figure of the score text and nothing else. Since the
+    owner ruling of 15 December 2026 (Q-38) it does not move "score", the figure the D11 prompt is judged on."""
     seen = {}
     for name, change in [("true", 0.3), ("false", 0.2), ("cut", -1.5), ("unknown", None)]:
         set_revenue_change(near_high, change)
@@ -1327,13 +1407,19 @@ def test_target_is_identical_with_the_revenue_signal_true_false_and_unknown(near
     assert seen["true"]["target_exposure_pct"] == 200
     for name in ("false", "cut", "unknown"):
         assert NOT_TOP_RISK(seen[name]) == NOT_TOP_RISK(seen["true"])
-    signal = {name: out["top_risk"]["signals"]["revenue_raised"] for name, out in seen.items()}
+    signal = {name: out["top_risk"]["revenue_raised"] for name, out in seen.items()}
     assert signal == {"true": True, "false": False, "cut": False, "unknown": None}
+    assert all("revenue_raised" not in out["top_risk"]["signals"] for out in seen.values())
     score = {name: out["top_risk"]["score"] for name, out in seen.items()}
-    assert score["true"] == score["false"] + 1 and score["cut"] == score["false"] == score["unknown"]
+    assert score["true"] == score["false"] == score["cut"] == score["unknown"]            # judged on 7 (Q-38)
+    of_8 = {name: out["top_risk"]["score_of_8"] for name, out in seen.items()}
+    assert of_8["true"] == score["true"] + 1 and of_8["cut"] == of_8["false"] == of_8["unknown"] == score["false"]
+    for name, out in seen.items():
+        assert out["top_risk"]["score_text"].startswith(f"{score[name]}/7 ({of_8[name]}/8)")
+        assert ("revenue_raised is unknown" in out["top_risk"]["score_text"]) == (name == "unknown")
     evaluated = {name: out["top_risk"]["signals_evaluated"] for name, out in seen.items()}
-    assert evaluated["true"] == evaluated["false"] == 7 and evaluated["unknown"] == 6     # no Cboe in these runs
-    assert seen["unknown"]["top_risk"]["signals_not_evaluated"] == ["complacent", "revenue_raised"]
+    assert evaluated["true"] == evaluated["false"] == evaluated["unknown"] == 6           # of the 7; no Cboe here
+    assert seen["unknown"]["top_risk"]["signals_not_evaluated"] == ["complacent"]
     assert seen["true"]["top_risk"]["revenue"]["rev12_pts"] == 0.3
     assert seen["true"]["top_risk"]["revenue"]["bucket"] == "Raised 0.25-1 pt"
     assert seen["cut"]["top_risk"]["revenue"]["bucket"] == "Cut > 1 pt"
@@ -1351,10 +1437,11 @@ def test_score_counts_the_signals_that_are_on(near_high, monkeypatch):
     status, out = run_tracker(near_high, since="2021-07-02", today=NEAR_HIGH_DAY, use_cboe=True)
     top = out["top_risk"]
     assert status == 0 and top["near_52w_high"] is True
-    assert top["signals"]["complacent"] is True and top["signals"]["revenue_raised"] is True
-    assert top["signals_evaluated"] == 8 and top["signals_not_evaluated"] == []
-    assert top["score"] == top["signals_on"] == sum(v is True for v in top["signals"].values()) >= 2
-    assert top["score_text"] == f"{top['score']} of 8 signals evaluated (8 defined)"
+    assert top["signals"]["complacent"] is True and top["revenue_raised"] is True
+    assert top["signals_evaluated"] == 7 and top["signals_not_evaluated"] == []
+    assert top["score"] == top["signals_on"] == sum(v is True for v in top["signals"].values()) >= 1
+    assert top["score_of_8"] == top["score"] + 1
+    assert top["score_text"] == f"{top['score']}/7 ({top['score'] + 1}/8)"
 
 
 def test_missing_estimates_file_is_a_warning_and_the_signal_is_unknown(copy_of_synthetic, good):
@@ -1363,10 +1450,10 @@ def test_missing_estimates_file_is_a_warning_and_the_signal_is_unknown(copy_of_s
     assert status == 0                                                # context only: the signal is still printed
     assert NOT_TOP_RISK(out) == NOT_TOP_RISK(good)
     top = out["top_risk"]
-    assert top["signals"]["revenue_raised"] is None                   # unknown, never false
+    assert top["revenue_raised"] is None                              # unknown, never false
     assert top["revenue"]["status"] == "missing" and top["revenue"]["report_date"] is None
-    assert top["signals_evaluated"] == good["top_risk"]["signals_evaluated"] - 1
-    assert "revenue_raised" in top["signals_not_evaluated"]
+    assert top["signals_evaluated"] == good["top_risk"]["signals_evaluated"]      # of the 7: revenue is not one
+    assert "revenue_raised is unknown" in top["score_text"] and top["score"] == good["top_risk"]["score"]
     assert out["data_as_of"]["factset"] is None
     assert any("FactSet estimates not found" in w and "python fetch_data.py --factset" in w for w in out["warnings"])
 
@@ -1384,7 +1471,7 @@ def test_unreadable_estimates_file_is_a_warning_not_an_error(copy_of_synthetic, 
         f.write(content)
     status, out = run_tracker(copy_of_synthetic)
     assert status == 0 and NOT_TOP_RISK(out) == NOT_TOP_RISK(good)
-    assert out["top_risk"]["signals"]["revenue_raised"] is None
+    assert out["top_risk"]["revenue_raised"] is None
     assert out["top_risk"]["revenue"]["status"] == "unreadable"
     assert any("FactSet estimates could not be read" in w for w in out["warnings"])
 
@@ -1397,7 +1484,7 @@ def test_stale_estimates_are_a_warning_and_the_signal_is_unknown(copy_of_synthet
     rev = out["top_risk"]["revenue"]
     assert rev["status"] == "stale" and rev["report_date"] == "2026-11-27" and rev["age_days"] == 16
     assert rev["revenue_growth_pct"] is not None and rev["revenue_raised"] is None
-    assert out["top_risk"]["signals"]["revenue_raised"] is None
+    assert out["top_risk"]["revenue_raised"] is None
     assert out["data_as_of"]["factset"] == "2026-11-27"
     assert any("16 days before the run date (limit: 13)" in w and "fetch_data.py --factset" in w
                for w in out["warnings"])
@@ -1448,15 +1535,15 @@ def test_a_report_that_leaves_out_the_next_year_gives_no_reading_and_no_signal(c
     rev = out["top_risk"]["revenue"]
     assert rev["status"] == "unknown" and rev["calendar_year"] == 2027 and rev["report_date"] == synthetic.LAST_DAY
     assert rev["revenue_growth_pct"] is None and rev["eps_growth_pct"] is None and rev["rev12_pts"] is None
-    assert rev["revenue_raised"] is None and out["top_risk"]["signals"]["revenue_raised"] is None
-    assert "revenue_raised" in out["top_risk"]["signals_not_evaluated"]
+    assert rev["revenue_raised"] is None and out["top_risk"]["revenue_raised"] is None
+    assert "revenue_raised is unknown" in out["top_risk"]["score_text"]
     assert any("leaves out CY 2027" in w and "'revenue_raised' is unknown" in w for w in out["warnings"])
 
 
 def test_no_factset_option_and_factset_dir(synthetic_dir, copy_of_synthetic, good, tmp_path):
     status, out = run_tracker(synthetic_dir, use_factset=False)
     assert status == 0 and NOT_TOP_RISK(out) == NOT_TOP_RISK(good)
-    assert out["top_risk"]["revenue"]["status"] == "skipped" and out["top_risk"]["signals"]["revenue_raised"] is None
+    assert out["top_risk"]["revenue"]["status"] == "skipped" and out["top_risk"]["revenue_raised"] is None
     assert any(w.startswith("FactSet skipped") for w in out["warnings"])
     assert ww.default_factset_dir("x") == os.path.join("x", "factset")
     assert ww.default_factset_dir() == os.path.join(ww.S.DATA_DIR, "factset")
@@ -1466,7 +1553,7 @@ def test_no_factset_option_and_factset_dir(synthetic_dir, copy_of_synthetic, goo
     os.rename(os.path.join(copy_of_synthetic, "factset"), other)
     status, out = run_tracker(synthetic_dir, factset_dir=other)
     assert status == 0 and out["top_risk"]["revenue"]["rev12_pts"] == 2.0
-    assert out["top_risk"]["revenue"]["bucket"] == "Raised > 1 pt" and out["top_risk"]["signals"]["revenue_raised"] is True
+    assert out["top_risk"]["revenue"]["bucket"] == "Raised > 1 pt" and out["top_risk"]["revenue_raised"] is True
     assert NOT_TOP_RISK(out) == NOT_TOP_RISK(good)
     status, cli, _ = command_line(synthetic_dir, synthetic.PREV_DATE, "--today", synthetic.TODAY, "--factset-dir", other)
     assert status == 0 and cli["top_risk"] == out["top_risk"]
@@ -1981,13 +2068,15 @@ def test_the_real_data_passes_every_check(real_dir):
 REPLAY_SESSIONS = 320
 
 
-def test_replay_of_the_last_320_real_sessions_stops_only_before_a_thursday_nfci_release(real_dir):
+def test_replay_of_the_last_320_real_sessions_never_stops_and_carries_the_nfci_before_a_thursday_release(real_dir):
     """Every check that needs no clock (check_inputs, the function run() calls), at the close of each of the
     last 320 sessions of data/, with every file cut at that day as a replay cuts it. With zero tolerance a
     wrong calendar or a normal publication pattern would show up here as a stop.
-    One pattern does: the NFCI release that came on a Thursday. At the close of the Wednesday before it the
-    week is asked for (5 days, card Q-25) and is not there. That is the only stop, on 8 of the 320 closes
-    (card Q-39). The run of the day after each of them passes."""
+    One pattern did until 15 December 2026: the NFCI release that came on a Thursday. At the close of the
+    Wednesday before it the week is asked for (5 days, card Q-25) and is not there. Those were 8 stops.
+    Owner ruling of 15 December 2026 (card Q-39): the last published value is carried forward, for 12 calendar
+    days at most. So no close stops, the same 8 closes carry a value, and no close reads a release older
+    than 12 days."""
     p = ww.PARAMS
     window = REPLAY_SESSIONS + ww.rows_for_output(p) + 40
     tickers = ["SPY"] + ww.SECT + ["RSP"]
@@ -2000,6 +2089,8 @@ def test_replay_of_the_last_320_real_sessions_stops_only_before_a_thursday_nfci_
     table = S.sahm_publication_table(real_dir)
     days = pd.DatetimeIndex(all_rows["SPY"]["date"]).sort_values()[-REPLAY_SESSIONS:]
     stops = {}
+    carried = {}
+    oldest = 0
     for day in days:
         rows = {t: d[d["date"] <= day] for t, d in all_rows.items()}
         closes = {t: ww.clean_closes(d) for t, d in rows.items()}
@@ -2012,15 +2103,22 @@ def test_replay_of_the_last_320_real_sessions_stops_only_before_a_thursday_nfci_
         assert last_close == day
         if problems:
             stops[str(day.date())] = problems
+        carry = ww.nfci_carry(vintages[vintages["vintage_date"] <= day], day)
+        oldest = max(oldest, carry["age_days"])            # the release every run of that close reads
+        if carry["carried"]:
+            assert carry["allowed"]
+            carried[str(day.date())] = carry["age_days"]
     assert len(days) == REPLAY_SESSIONS
     if days[-1] != pd.Timestamp("2026-12-11"):
         pytest.skip("data/ is not the download of 13 December 2026")
-    assert sorted(stops) == ["2025-10-15", "2025-11-12", "2026-01-21", "2026-02-18", "2026-05-27", "2026-09-09",
-                             "2026-10-14", "2026-11-11"]
+    assert stops == {}
+    assert sorted(carried) == ["2025-10-15", "2025-11-12", "2026-01-21", "2026-02-18", "2026-05-27", "2026-09-09",
+                               "2026-10-14", "2026-11-11"]
+    assert set(carried.values()) == {7}                    # each carried release was a Wednesday release, 7 days old
+    assert oldest == 7 <= ww.NFCI_CARRY_MAX_DAYS
     releases = set(vintages["vintage_date"])
-    for date, problems in stops.items():
+    for date in carried:
         day = pd.Timestamp(date)
-        assert len(problems) == 1 and problems[0].startswith("NFCI vintages: the newest release in the file")
         assert day.day_name() == "Wednesday" and day not in releases and day + pd.Timedelta(days=1) in releases
 
 
@@ -2060,6 +2158,73 @@ def test_the_d11_prompt_appears_at_200_with_a_score_of_3_and_changes_nothing_els
     assert seen[3]["order_for_next_close"] == seen[0]["order_for_next_close"]
 
 
+def test_the_d11_prompt_is_judged_on_the_7_original_signals(near_high, monkeypatch):
+    """Owner ruling of 15 December 2026 (card Q-38). Two of the 7 original signals on and revenue_raised on:
+    3 of 8, but 2 of 7. No prompt. With a third original signal on: 3 of 7, prompt. With revenue_raised off the
+    prompt is the same. The target and the order are the same in all four runs."""
+    real = ww.top_risk
+    def with_originals(names):
+        def forced(folder, spy, sectors, rsp, inp, rotation_on, hedge, warnings, revenue=None):
+            out = real(folder, spy, sectors, rsp, inp, rotation_on, hedge, warnings, revenue)
+            on = {name: name in names for name in ww.TOP_RISK_JUDGED}
+            return fake_top(out, on)
+        return forced
+    def fake_top(out, on):
+        # the real output with the 7 original signals forced; the counts are rebuilt as top_risk builds them
+        # (test_top_risk_counts_7_and_8_signals_separately checks the counting of the real function)
+        n = sum(on.values())
+        raised = out["revenue_raised"]
+        of_8 = n + (raised is True)
+        return dict(out, signals=on, signals_on=n, signals_evaluated=7, signals_not_evaluated=[],
+                    score=n if out["near_52w_high"] else 0, score_of_8=of_8 if out["near_52w_high"] else 0,
+                    score_text=f"{n}/7 ({of_8}/8)")
+    seen = {}
+    for name, originals, change in [("2 of 7, 3 of 8", ["credit", "defensive"], 0.5),
+                                    ("2 of 7, 2 of 8", ["credit", "defensive"], 0.0),
+                                    ("3 of 7, 4 of 8", ["credit", "defensive", "breadth"], 0.5),
+                                    ("3 of 7, 3 of 8", ["credit", "defensive", "breadth"], 0.0)]:
+        set_revenue_change(near_high, change)
+        with monkeypatch.context() as m:
+            m.setattr(ww, "top_risk", with_originals(originals))
+            status, out = run_tracker(near_high, since="2021-07-02", today=NEAR_HIGH_DAY)
+        assert status == 0, out
+        seen[name] = out
+    top = seen["2 of 7, 3 of 8"]["top_risk"]
+    assert top["near_52w_high"] is True and top["revenue_raised"] is True
+    assert (top["score"], top["score_of_8"], top["score_text"]) == (2, 3, "2/7 (3/8)")
+    assert "d11_judgment_prompt" not in seen["2 of 7, 3 of 8"] and "d11_judgment_prompt" not in seen["2 of 7, 2 of 8"]
+    for name, text in [("3 of 7, 4 of 8", "3/7 (4/8)"), ("3 of 7, 3 of 8", "3/7 (3/8)")]:
+        prompt = seen[name]["d11_judgment_prompt"]
+        assert prompt["score"] == 3 and prompt["score_text"] == text and prompt["signals_judged"] == 7
+        assert "3 of the 7 original signals" in prompt["message"]
+    for out in seen.values():
+        assert out["target_exposure_pct"] == 200 and out["rules"]["calm_exposure"] == 2.0
+        assert NOT_TOP_RISK(out) == NOT_TOP_RISK(seen["2 of 7, 2 of 8"])       # target, order, flags, returns
+        assert out["order_for_next_close"] == seen["2 of 7, 2 of 8"]["order_for_next_close"]
+
+
+def test_top_risk_counts_7_and_8_signals_separately():
+    """The counting itself, without a run: top_risk on made-up inputs. revenue_raised on never moves "score"."""
+    days = pd.bdate_range("2025-01-01", periods=300)
+    spy = pd.Series(np.linspace(100, 130, 300), index=days)                 # at its high
+    sectors = pd.DataFrame({t: np.linspace(100, 70, 300) for t in ww.SECT}, index=days)    # breadth: on
+    inp = types.SimpleNamespace(baa=pd.Series([2.0] * 299 + [2.5], index=days),             # credit: on
+                                vix=pd.Series(15.0, index=days),                            # vol_w_price: off
+                                sahm=pd.Series(0.1, index=days))                            # late_cycle: off
+    for raised, want in [(True, "2/7 (3/8); not evaluated and counted as off: narrow, complacent"),
+                         (False, "2/7 (2/8); not evaluated and counted as off: narrow, complacent"),
+                         (None, "2/7 (2/8); not evaluated and counted as off: narrow, complacent; revenue_raised "
+                                "is unknown and counted as off in the second figure")]:
+        top = ww.top_risk("nowhere", spy, sectors, None, inp, False, None, [], {"revenue_raised": raised})
+        assert top["near_52w_high"] is True and top["score"] == 2 and top["score_text"] == want
+        assert top["score_of_8"] == 2 + (raised is True) and top["revenue_raised"] is raised
+        assert top["signals_judged"] == 7 and top["signals_defined"] == 8 and top["signals_evaluated"] == 5
+        assert ww.d11_prompt(200, top, ww.PARAMS) is None                  # 3 of 8 is not 3 of 7
+    top = ww.top_risk("nowhere", spy, sectors, None, inp, True, None, [], {"revenue_raised": False})
+    assert top["score"] == 3 and top["score_text"].startswith("3/7 (3/8)")
+    assert ww.d11_prompt(200, top, ww.PARAMS)["score"] == 3
+
+
 def test_the_d11_prompt_is_absent_when_the_target_is_not_200(synthetic_dir, good, monkeypatch):
     assert good["target_exposure_pct"] != 200 and "d11_judgment_prompt" not in good
     with_score(monkeypatch, 8)
@@ -2071,6 +2236,7 @@ def test_the_d11_prompt_is_absent_when_the_target_is_not_200(synthetic_dir, good
 def test_d11_prompt_rule():
     top = {"score": 3, "signals_evaluated": 7, "signals_defined": 8}
     assert ww.D11_SCORE == 3 and ww.D11_EXPOSURE_PCT == 130 and len(ww.TOP_RISK_SIGNALS) == 8
+    assert len(ww.TOP_RISK_JUDGED) == 7 and ww.TOP_RISK_REPORTED_ONLY == ["revenue_raised"]      # card Q-38
     assert ww.d11_prompt(200, top, ww.PARAMS) is not None
     assert ww.d11_prompt(200, dict(top, score=2), ww.PARAMS) is None
     for target in (0, 50, 100, 130):

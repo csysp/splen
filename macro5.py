@@ -1,7 +1,7 @@
 """Five-level macro gauge: DARK GREEN / LIGHT GREEN / YELLOW / ORANGE / RED.
 Inputs (weekly, from engine.py): growth composite g (tanh scale), its 4-week change, growth reading (up/down),
-inflation reading, confirmed quadrant, pending quadrant, 3-level warning gauge. Revenue modifiers apply when
-revenue data is supplied (live only).
+inflation reading, confirmed quadrant, pending quadrant, 3-level warning gauge. Revenue does not move the
+level: spec D16 says "Do not use revenue to cap the macro gauge" (owner ruling of 15 December 2026, card Q-32).
 
 Levels, checked in order (first match wins):
   RED         confirmed growth-down quadrant (Deflation/Stagflation) AND growth score < -0.20
@@ -11,10 +11,9 @@ Levels, checked in order (first match wins):
   LIGHT GREEN growth-up confirmed, score > +0.20, gauge GREEN, but growth momentum falling (4-week change < 0)
               or inflation reading up
   DARK GREEN  growth-up confirmed, score > +0.20, gauge GREEN, momentum flat or rising, inflation down
-Revenue modifiers (when available):
-  contracting : NTM revenue growth < 0 or TTM YoY < 0           -> level no better than ORANGE
-  weakening   : NTM growth < TTM growth - 3 pts, or 4-week NTM revision < -0.5%  -> no better than YELLOW
-  DARK GREEN additionally requires NTM growth >= +5% and 4-week NTM revision >= 0
+Revenue modifiers: removed on 15 December 2026 (card Q-32, spec D16). The draft caps (contracting -> no better
+than ORANGE, weakening -> no better than YELLOW) and the revenue condition for DARK GREEN are gone. level_row
+still accepts a rev argument, so that an old caller does not break, and ignores it.
 """
 import sys, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -34,15 +33,9 @@ def level_row(q, pending, gauge, g, g_chg4, g_up, i_up, rev=None):
         lv = "LIGHT GREEN"
     else:
         lv = "DARK GREEN"
-    if rev:
-        worst = lambda a, b: ORDER[max(ORDER.index(a), ORDER.index(b))]
-        if rev.get("ntm_growth") is not None and (rev["ntm_growth"] < 0 or (rev.get("ttm_yoy") is not None and rev["ttm_yoy"] < 0)):
-            lv = worst(lv, "ORANGE")
-        elif (rev.get("ttm_yoy") is not None and rev.get("ntm_growth") is not None and rev["ntm_growth"] < rev["ttm_yoy"] - 0.03) \
-                or (rev.get("rev4w") is not None and rev["rev4w"] < -0.005):
-            lv = worst(lv, "YELLOW")
-        if lv == "DARK GREEN" and not (rev.get("ntm_growth", 0) >= 0.05 and (rev.get("rev4w") or 0) >= 0):
-            lv = "LIGHT GREEN"
+    # rev is accepted and ignored. Spec D16: corporate revenue is context only and must not cap the macro
+    # gauge. The revenue caps and the revenue condition for DARK GREEN were removed on 15 December 2026
+    # (owner ruling, card Q-32).
     return lv
 
 def weekly_levels(R, w):
