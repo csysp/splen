@@ -924,7 +924,7 @@ def check_vintages(vintages, today, idx, p, path=None, last_close=None):
         problems.append(f"{name}: no release in the file is dated on or before the close of {last_close.date()}. "
                         f"Refresh the file with: {S.VINTAGE_COMMAND}")
     elif carry["carried"] and not carry["allowed"]:
-        problems.append(f"{name}: the newest release in the file on or before the last close is dated "
+        problems.append(f"{name}: the release in force at the last close is dated "
                         f"{carry['release_date'].date()} and ends with the week of {carry['last_week'].date()}; "
                         f"{carry['weeks_missed']} later weekly observations should be public at the close of "
                         f"{last_close.date()}, and the release is {carry['age_days']} calendar days old at that "
