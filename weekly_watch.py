@@ -1138,11 +1138,11 @@ def revenue_reading(factset_dir, use_factset, as_of, today, warnings):
     revenue_raised is None (unknown, not false) and the reason is in status and in the warnings:
     "skipped" (--no-factset), "missing" (no file), "unreadable", "no report" (none dated on or before the
     close), "stale" (newest report more than FACTSET_MAX_AGE_DAYS before the run date; the old reading is
-    still shown) or "unknown" (no comparable report 13 weeks earlier, a calendar-year roll, or a report
+    still shown) or "unknown" (no comparable report 12 weeks earlier, a calendar-year roll, or a report
     that leaves out the year the reading is on; revenue_growth_pct and eps_growth_pct are then None too)."""
     out = {"status": None, "revenue_raised": None, "report_date": None, "calendar_year": None,
-           "revenue_growth_pct": None, "eps_growth_pct": None, "rev13_pts": None, "bucket": None,
-           "compared_report_date": None, "revenue_growth_13w_earlier_pct": None, "age_days": None}
+           "revenue_growth_pct": None, "eps_growth_pct": None, "rev12_pts": None, "bucket": None,
+           "compared_report_date": None, "revenue_growth_12w_earlier_pct": None, "age_days": None}
     unknown = "top-risk 'revenue_raised' is unknown"
 
     def stop(status, text):
@@ -1168,14 +1168,14 @@ def revenue_reading(factset_dir, use_factset, as_of, today, warnings):
     out.update(report_date=day(sig["report_date"]), calendar_year=int(sig["calendar_year"]),
                revenue_growth_pct=None if sig["revenue_growth"] is None else float(sig["revenue_growth"]),
                eps_growth_pct=None if sig["eps_growth"] is None else float(sig["eps_growth"]),
-               rev13_pts=sig["rev13"], bucket=sig["bucket"], compared_report_date=day(sig["compared_report_date"]),
-               revenue_growth_13w_earlier_pct=sig["revenue_growth_13w_earlier"], age_days=age)
+               rev12_pts=sig["rev12"], bucket=sig["bucket"], compared_report_date=day(sig["compared_report_date"]),
+               revenue_growth_12w_earlier_pct=sig["revenue_growth_12w_earlier"], age_days=age)
     if age > FACTSET_MAX_AGE_DAYS:
         return stop("stale", f"FactSet estimates: the newest report is dated {out['report_date']}, {age} days "
                              f"before the run date (limit: {FACTSET_MAX_AGE_DAYS}): {unknown}. "
                              f"Refresh the file with: python fetch_data.py --factset")
-    if sig["rev13"] is None:
-        return stop("unknown", f"FactSet estimates: the 13-week change cannot be computed "
+    if sig["rev12"] is None:
+        return stop("unknown", f"FactSet estimates: the 12-week change cannot be computed "
                                f"({sig['why_unknown']}): {unknown}")
     out["status"] = "ok"
     out["revenue_raised"] = bool(sig["revenue_raised"])

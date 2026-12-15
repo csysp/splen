@@ -2,8 +2,8 @@
 
 **Updated:** 15 December 2026
 **Branch:** `claude/fervent-wright-ohfkgj`
-**Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (frozen version 1.0, plus Amendment 1 of 13 December 2026 and Amendment 2 of 14 December 2026)
-**Current phase:** Phases 1 to 4 done. On 14 December 2026 the owner answered seven cards (Q-01, Q-08, Q-09, Q-13, Q-19, Q-27, Q-36); the section below says what was built. Phase 5 was measured before Amendment 2 and must be run again on the new default. Its verdict, **reduce**, stays on file; the owner chose no blanket cap (Q-27). Q-28 to Q-31 are still open. Phase 6 not started. Open questions carded in `OPEN-QUESTIONS.md`. The FactSet revenue reader (context only, Q-34) was added on 14 December 2026.
+**Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (frozen version 1.0, plus Amendment 1 of 13 December 2026, Amendment 2 of 14 December 2026 and Amendment 3 of 14 December 2026, which is context only)
+**Current phase:** Phases 1 to 4 done. On 14 December 2026 the owner answered seven cards (Q-01, Q-08, Q-09, Q-13, Q-19, Q-27, Q-36); the section below says what was built. Phase 5 was run again on the Amendment 2 default on 15 December 2026 (see "Phase 5 re-run" below). Its verdict is still **reduce**; the owner chose no blanket cap (Q-27), on the older numbers. Q-28 to Q-31 are still open. Phase 6 not started. Open questions carded in `OPEN-QUESTIONS.md`. The FactSet revenue reader (context only, Q-34) was added on 14 December 2026.
 
 ## Owner decisions of 14 December 2026
 
@@ -86,14 +86,16 @@ The owner's words: "Q-36 gold is superflous for this engine remove it. Q-08 lets
 
 **New open cards:** Q-38 (a score of 3 is easier to reach with 8 signals than in the 7-signal study; threshold unchanged) and Q-39 (the two limits above).
 
+**Phase 5 re-run (15 December 2026)**
+
+All five robust modules now read the Amendment 2 inputs and were run again with `--markdown`; the five results files in `phases/` were overwritten (the old ones are in commit 04a8b14) and a second full run matched them. The verdict is still **reduce**, now by two rules: C1 (realistic account, blocks 63 and longer: 10.49% to 11.46% against the 10% line) and C4 (every-offset count 94.60% against 95%) are between the lines, and C2, C3 and C5 are still not passes. C9 also went from pass to between the lines (200% is 0.0360 Sharpe below the best; the pass line is 0.03); that does not trigger a rule. No criterion fails. A ruling on one of C2, C3, C5 no longer turns the verdict to go. Details: the section "Re-run on the 14 December baseline" of `phases/05-VERDICT.md`. Before 2005 the Sahm value uses the 36-day lag (the publication table starts with December 2004). Tests: `python -m pytest -q` on 15 December 2026 gave 1054 passed, 0 failed, in 669 seconds. `README.md` and cards Q-27 and Q-28 still say "by one criterion"; they were not edited in the re-run.
+
 **Left open by these decisions**
 
-- Phase 5 must be run again. `robust_history.py`, `robust_ablation.py` and `robust_tail.py` still build the price rules from total-return closes and must read `strategy.signal_closes(inp)` first.
-- **Tests:** `python -m pytest -q` on 15 December 2026, after the review fixes: 11 failed, 1043 passed in 625 seconds. All 11 failures are in `tests/test_robust_*.py` (ablation 3, bootstrap 1, history 5, tail 2), for the reason in the line above. The same 11 fail on the committed code before the review fixes (the four robust test files run alone on a copy of commit d03d868: 11 failed, 280 passed). No other test fails.
 - `v_bottom.py` now reads WSHOSHO for its Fed easing flag. The research scripts that call it (`liquidity.py`, `positioning.py`, `putcall.py`) were not run again.
 - `paper.py` and `toprisk.py` were not run: the Cboe history is not in `data/` (Q-21).
 - Q-02 now matters in history: 5 same-day cancel-and-fire days on the new default.
-- The body of the spec, `phases/04-RESULTS.md` and the Phase 5 results files still show the older figures.
+- The body of the spec and `phases/04-RESULTS.md` still show the older figures. So do the Phase 5 table further down this file and the first part of `phases/05-VERDICT.md`; the re-run section of the verdict has both.
 
 ## FactSet revenue reader (14 December 2026, context only)
 
@@ -101,8 +103,8 @@ The owner allowed the host `advantage.factset.com` and asked for the reader of c
 
 - **Built:** `revenue_estimates.py` (parser, weekly history file, the reading of spec 5.4, the 5.4 table), `fetch_data.py --factset`, the eighth top-risk signal `revenue_raised` in `weekly_watch.py`, and the signal in `toprisk.py` from the first day it exists.
 - **History:** 432 weeks from 7 September 2018 to 11 December 2026: 381 reports, 48 weeks with no report, 3 reports without a usable sentence. Files: `data/factset/estimates.csv`, `missing.csv` (git-ignored).
-- **Reading at the 11 December close:** CY 2027 revenue +10.0%, +0.9 points over 13 weeks (9.1% on 11 September), earnings +16.3%. `revenue_raised` is on. Top-risk score 0, because SPY is not within 5% of its high. Target unchanged at 100%.
-- **5.4 table:** the spec's table was made with a 12-week rule (earlier report 84 to 98 days back). With that rule and the owner's data it reproduces exactly. The signal uses 13 weeks, as the spec's text says; with it the table is 20 / 54 / 75 / 52 / 57 weeks and +16.0 / +10.3 / +8.4 / +5.9 / +3.5%. Same order of rows. The owner chooses which rule the spec should say (Q-34).
+- **Reading at the 11 December close:** CY 2027 revenue +10.0%, +0.9 points over 12 weeks (9.1% on 18 September; the same against 11 September), earnings +16.3%. `revenue_raised` is on. Top-risk score 0, because SPY is not within 5% of its high. Target unchanged at 100%.
+- **5.4 table:** the spec's table was made with a 12-week rule (earlier report 84 to 98 days back). The owner chose that rule for the signal on 14 December 2026 ("Move to 12 weeks"); see the section "Revenue signal: 12 weeks" below. Until then the signal used 13 weeks; that table (20 / 54 / 75 / 52 / 57 weeks) still prints with `--backtest --13-weeks`.
 - **Fixes after review (14 December):**
   - File names with "B" and "C" are tried. The report of 15 December 2022 was found that way (it was listed as "no report").
   - `--refresh` no longer makes the FactSet step ask for old weeks again; that failed every time. `--factset-recheck` does it, and known gaps no longer count as a refused host.
@@ -114,7 +116,21 @@ The owner allowed the host `advantage.factset.com` and asked for the reader of c
 - **Tracker output:** `top_risk` gains `revenue`, `signals_evaluated`, `signals_defined`, `signals_not_evaluated`, `signals_on` and `score_text`. A missing or old estimates file is a warning; the signal is then `null`. `complacent` is now `null`, not `false`, without Cboe data.
 - **Weekly step:** `python fetch_data.py --vintage --factset`, then the tracker.
 - **Tests:** 934 pass with the real data present (`python -m pytest -q`, 516 s, 14 December 2026). 816 before the reader, 916 before the review fixes. New file: `tests/test_revenue_estimates.py`.
-- **Open:** the owner's choices listed in Q-34 (12 or 13 weeks first, then the calendar-year roll, knowledge time, 13-day staleness, the left-out year), no data before September 2018, and the wording of spec section 7 step 5.
+- **Open:** the owner's choices listed in Q-34 (the calendar-year roll, knowledge time, 13-day staleness, the left-out year; 12 or 13 weeks was answered on 14 December), no data before September 2018, and the wording of spec section 7 step 5.
+
+## Revenue signal: 12 weeks (owner decision of 14 December 2026, built 15 December 2026)
+
+The owner's words: "Move to 12 weeks". Context only; `strategy.py` was not touched. Spec Amendment 3 records the decision. Card Q-34 has the evidence.
+
+- **Rule now:** the earlier report is the nearest one that gives the year and is 84 to 98 days back, counted between the Fridays of the two weeks (12, 13 or 14 weeks). It was 91 to 105 days. The rule is in `revenue_estimates.py`; the tracker (`weekly_watch.py`) and `toprisk.py` read it from there.
+- **Taken from the script behind the printed 5.4 table:** the window. **Left out:** its readings of three reports, the reading year stepping back, and −1.0 counted as "Cut > 1 pt". **Kept:** the year never steps back, unknown is never zero, the 13-day age limit, no row on a conflict.
+- **Table** (`python revenue_estimates.py --backtest`): 17 / 58 / 77 / 57 / 54 weeks and +16.7 / +10.6 / +8.4 / +5.1 / +3.8%. Printed in the spec: 18 / 59 / 79 / 56 / 54 and +16.2 / +11.0 / +8.3 / +5.1 / +3.9%. The old 13-week table prints with `--backtest --13-weeks`, the table with the script's habits with `--backtest --spec-rule`.
+- **Reading at the 11 December close** (`python revenue_estimates.py --as-of 2026-12-11`): +0.9 points, 9.1% on 18 September to 10.0%, "Raised 0.25-1 pt", `revenue_raised` on. The tracker's target is 100%, as before; the only change in its output is inside `top_risk.revenue` (a run with `--today 2026-12-12 --no-cboe`, compared with the same run on the committed code).
+- **Names:** `rev13` and `revenue_growth_13w_earlier` are now `rev12` and `revenue_growth_12w_earlier`; in the tracker output `rev12_pts` and `revenue_growth_12w_earlier_pct`. All readers and tests in the repository were updated. The Saturday task's prompt is outside the repository (Q-22).
+- **`toprisk.py`** counts the signal from 30 November 2018 (was 7 December 2018). It was not run to the end: the Cboe history is not in `data/` (Q-21).
+- **Headline unchanged:** `python report.py` on 15 December 2026 gives 14.82% a year and −22.16%.
+- **Tests:** `python -m pytest -q` on 15 December 2026 gave 1071 passed, 0 failed, in 653 seconds (1054 before this change).
+- **Not changed:** the body of the spec still says 13 weeks in D16, 5.1 and 5.4. `phases/` files were not touched.
 
 ## Phase 5: robustness and verdict (14 December 2026)
 
@@ -303,7 +319,7 @@ Planning phase: no building beyond what the owner asks for explicitly.
 ## Blockers
 
 - Answers to Q-02 to Q-07, Q-24 and Q-26 in `OPEN-QUESTIONS.md` (Q-25 was answered on 13 December 2026; Q-01, Q-08, Q-09, Q-13, Q-19, Q-27 and Q-36 on 14 December 2026).
-- Phase 5: a re-run on the Amendment 2 default, then Q-28 (the three open wordings in the criteria), Q-29 (October 1987), Q-30 (the whipsaw candidate), Q-31 (dividend data).
+- Phase 5: Q-28 (the three open wordings in the criteria), Q-29 (October 1987), Q-30 (the whipsaw candidate), Q-31 (dividend data).
 - New cards for the owner: Q-38 (top-risk threshold with 8 signals) and Q-39 (RRPONTSYD limit 1; NFCI after 5 or 6 days).
 - A live tracker run needs prices and FRED files fetched through `fetch_data.py` within 24 hours (Q-19, Q-22). Spec section 7 and the Saturday task's prompt still describe the old flow, which now gives no signal.
 - Cboe put/call history is not yet in this session's `data/` (run `python fetch_data.py --cboe --cftc`).

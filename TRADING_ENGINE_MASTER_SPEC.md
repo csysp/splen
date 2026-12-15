@@ -152,6 +152,16 @@ Decided by the owner on 14 December 2026 (cards Q-01, Q-09 and Q-13 in `.plannin
 - Section 7, steps 2 and 3, no longer give a signal as written (stale-data protocol of 14 December 2026, card Q-19, `docs/STALE-DATA-PROTOCOL.md`). A live run needs `manifest.json` in the folder it reads, with the time each rule input was fetched. A price folder that the task fills itself has no manifest, so `weekly_watch.py prices <PREV_DATE>` prints `"status": "no_signal"`. The two commands that do give a signal are `python fetch_data.py --refresh` and then `python weekly_watch.py data <PREV_DATE> --fred-dir data`. Another folder works with `--out <folder>` and a copy of `data/events.json` in it. Run on 15 December 2026 on such a folder, fetched that day with `--no-factset`, and with `--no-cboe` on the tracker: `"status": "ok"`, target 100% at the 14 December close. Only `"status": "ok"` is a signal. The task prompt lives outside the repository (card Q-22) and is the owner's to change. The text of section 7 is not edited here.
 - Section 10: the figures to reproduce are now 14.82% a year, −22.16% and $99,437. The Amendment 1 figures reproduce with `--before-amendment-2`.
 
+## Amendment 3 (14 December 2026): the revenue signal compares with the report 12 weeks back
+
+Decided by the owner on 14 December 2026 ("Move to 12 weeks", card Q-34 in `.planning/OPEN-QUESTIONS.md`). The text below the amendment blocks is unchanged. Where D16, section 5.1 and section 5.4 say "13 weeks" or "REV13", read "12 weeks" and "REV12". Amendments 1 and 2 stay in force. Revenue stays context only (D11, D16); no trading rule changes.
+
+- **Rule:** the change is this week's estimate minus the estimate for the same calendar year in an earlier report. Each report date is first moved to the Friday of its week. The earlier report is the nearest one that gives the year and is 84 to 98 days back (12, 13 or 14 weeks). If there is none, the change is unknown, never zero. `revenue_raised` is a change of 0.25 points or more.
+- **The table printed in section 5.4 was always made with this window**, not with 13 weeks. With 84 to 98 days and the readings of the owner's script, the week counts (18, 59, 79, 56, 54) and the drawdown shares of all five rows come out, and so do the "since mid-2021" figures. With 91 to 105 days the counts are 20, 55, 76, 52, 57. Two printed mean returns (+16.2% and +3.9%) come out 0.1 higher on the repo's SPY file. Checked on 15 December 2026 by `tests/test_revenue_estimates.py` (the test with "table_printed_in_the_spec" in its name).
+- **The table with the signal's rule on the repo's own readings** (`python revenue_estimates.py --backtest`, 15 December 2026) has 17, 58, 77, 57 and 54 weeks, with +16.7%, +10.6%, +8.4%, +5.1% and +3.8%. The order of the rows is the same as printed. Card Q-34 says why it differs a little. The old 13-week table prints with `--backtest --13-weeks`.
+- **Reading on 2026-12-11:** unchanged at +0.9 points, 9.1% to 10.0%, "Raised 0.25–1 pt". The earlier report is now the one of 18 September 2026, not 11 September. Both gave 9.1%.
+- **Names:** the code and the tracker output say `rev12` where they said `rev13`.
+
 ---
 
 ## 1. Summary of decisions

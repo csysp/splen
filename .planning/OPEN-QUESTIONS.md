@@ -209,40 +209,47 @@ Only what is new against `spec-v2` was brought in: the spec changes (D16, sectio
 - `macro5.py` also reads `/tmp/USREC.csv` and old `data.py` loaders, so it does not run in this repository as it stands.
 - **Default:** context only, not shown by the tracker. Owner to say whether it replaces the three-level gauge, sits beside it, or was an experiment.
 
-### Q-34 `revenue_raised` in the tracker's score: built, the owner must choose 12 or 13 weeks
-- **Spec section 5.1:** the top-risk score is 0 to 8, with `revenue_raised` (FactSet next-year revenue estimate up 0.25 points or more over 13 weeks).
+### Q-34 `revenue_raised` in the tracker's score: built; the owner chose 12 weeks (14 December 2026)
+- **Spec section 5.1:** the top-risk score is 0 to 8, with `revenue_raised` (FactSet next-year revenue estimate up 0.25 points or more over 13 weeks). Since Amendment 3 of 14 December 2026 this reads 12 weeks.
 - **Was:** `toprisk.py` and `weekly_watch.py` counted 7 signals, and section 7 had the Saturday task read the FactSet report by hand. The host could not be reached.
 - **Built 14 December 2026** (the owner allowed `advantage.factset.com`), reviewed and fixed the same day:
   - `revenue_estimates.py` reads the weekly PDF, keeps `data/factset/estimates.csv` and `missing.csv`, and computes the reading of section 5.4. `python fetch_data.py --factset` adds the weeks that are not on disk.
   - History: 432 weeks from 7 September 2018 to 11 December 2026. 381 reports read, 48 weeks with no report on the host, 3 reports without a usable sentence. Two text extractors (pypdf, pdftotext) agree on all 381.
   - The tracker's `top_risk` now has the eighth signal, the reading (`top_risk.revenue`) and the number of signals that could be evaluated. A missing, unreadable or old file is a warning and the signal is `null`. The target never depends on it (tests in `tests/test_context.py` and `tests/test_tracker.py`).
-  - `toprisk.py` counts the signal from 7 December 2018, the first day it can be computed. Before that day the score has 7 signals and the signal is unvalidated. `--no-revenue` gives the 7-signal study of spec section 8.
-  - Reading at the 11 December 2026 close: CY 2027 revenue +10.0%, 9.1% on 11 September, +0.9 points, "Raised 0.25-1 pt", earnings +16.3%. This is the spec's reading. `revenue_raised` is on; the score is 0 because SPY is not within 5% of its high.
-- **The main point for the owner: the spec's table measures 12 weeks, the signal 13.**
-  - The table in spec 5.4 reproduces exactly (all five rows, 266 readings, and the "since mid-2021" figures) with this rule: the earlier report is the newest one that has the year and is 84 to 98 days older. With weekly reports that is the report 12 weeks back. Exactly -1.0 counts as "Cut > 1 pt". A lower limit of 85 days or more does not reproduce it.
-  - That check used the owner's own readings: the pattern of `factset/parse.py` (it does not read 29 April 2022 and takes 10.8 for CY 2022 on 9 September 2022), without the report of 15 December 2022, and the repository's `data/SPY.csv`. So the price file is not a cause.
-  - The spec's text, D16 and section 5.1 all say 13 weeks. The tracker's signal follows the text: the nearest report 91 to 105 days back.
+  - `toprisk.py` counts the signal from 30 November 2018, the first day it can be computed (7 December 2018 with the old 13-week rule). Before that day the score has 7 signals and the signal is unvalidated. `--no-revenue` gives the 7-signal study of spec section 8.
+  - Reading at the 11 December 2026 close (`python revenue_estimates.py --as-of 2026-12-11`, 15 December): CY 2027 revenue +10.0%, 9.1% on 18 September, +0.9 points, "Raised 0.25-1 pt", earnings +16.3%. This is the spec's reading. The spec names 11 September as the earlier report; that is 13 weeks back and also gave 9.1%. `revenue_raised` is on; the score is 0 because SPY is not within 5% of its high.
+- **Decided by the owner on 14 December 2026: "Move to 12 weeks".** Built on 15 December 2026. Spec Amendment 3 records it.
+  - Before: the spec's text said 13 weeks and the signal followed it (the nearest report 91 to 105 days back). The table printed in spec 5.4 had been made with 84 to 98 days. The card asked which of the two should stand.
+  - **Taken from the script behind the printed table (this is the 12-week rule):** the window. Each report date is moved to the Friday of its week. The earlier report is the nearest one that gives the year and is 84 to 98 days back (12, 13 or 14 weeks). The move to Friday was already in the code. It is part of the rule: counting plain days between the report dates gives 18, 60, 78, 56 and 52 weeks, not the printed counts (scratch script `exp.py`, 15 December 2026; not in the repository).
+  - **Left out (habits of that script, not the rule):**
+    - Its readings of three reports: 29 April 2022 not read, 9 September 2022 read as CY 2022 = 10.8, 15 December 2022 not found. The repository keeps its own readings.
+    - The reading follows the report's own latest year even when that steps back. That turned the signal on from the wrong year on 2 July 2026. The rule "the year never steps back" stays. It makes 5 readings unknown.
+    - Exactly −1.0 counted as "Cut > 1 pt". The row names say −1.0 belongs to "Cut 0.25 to 1 pt", so the repository's edges stay. Two readings sit on that edge (6 January and 10 February 2023). This moves rows of the table only. `revenue_raised` reads the 0.25 line and nothing else.
+  - **Kept as built:** unknown is never zero, the 13-day age limit, and no row when two files for one date disagree.
+  - **Evidence** (`tests/test_revenue_estimates.py`, the test with "table_printed_in_the_spec" in its name, run 15 December 2026 on `data/factset/estimates.csv` and `data/SPY.csv`): with the owner's three readings, the 84-to-98-day window and the two habits, the week counts (18, 59, 79, 56, 54), the drawdown shares (0%, 15%, 20%, 32%, 24%) and the "since mid-2021" figures (34 weeks, −0.4%, 38%) of the printed table come out. Three of the five mean returns match. Two come out 0.1 higher than printed: +16.3% against +16.2%, and +4.0% against +3.9%. An earlier note on this card said "exactly"; that was not reproduced for those two figures. With 91 to 105 days the same data give 20, 55, 76, 52 and 57 weeks.
+  - **Effect on the signal's history** (scratch script `nearhigh12.py`, 15 December 2026; not in the repository): 277 of 381 reports now have a known change, against 271 with 13 weeks. Of the 269 reports known under both rules, `revenue_raised` differs on 3 (29 October 2021, 26 May 2023, 5 September 2025). It is on in 125 reports, against 122.
   - Today's reading is the same either way (9.1% on both 11 and 18 September 2026).
-  - **Choose one:** (a) keep 13 weeks and replace the table in 5.4 with the first table below, or (b) change the signal to 84 to 98 days and keep the spec's table. Default until the owner answers: (a) for the signal, and the spec is left as it is.
-- **The 5.4 table, rebuilt with the signal's rule** (`python revenue_estimates.py --backtest`; SPY price closes, 126 sessions from the first close after the report):
+  - **Output names:** `rev13` is now `rev12` and `revenue_growth_13w_earlier` is now `revenue_growth_12w_earlier` (in the tracker: `rev12_pts` and `revenue_growth_12w_earlier_pct`). Every reader in the repository and every test was updated. The Saturday task's prompt is outside the repository (Q-22); if it names the old keys it must be changed by the owner.
+- **The 5.4 table with the signal's rule** (`python revenue_estimates.py --backtest`, 15 December 2026; SPY price closes, 126 sessions from the first close after the report):
 
-| REV13 | Weeks: built / spec | SPY next 26w: built / spec | P(10% drawdown): built / spec |
+| REV12 | Weeks: built / spec | SPY next 26w: built / spec | P(10% drawdown): built / spec |
 | --- | --- | --- | --- |
-| Cut > 1 pt | 20 / 18 | +16.0% / +16.2% | 0% / 0% |
-| Cut 0.25 to 1 pt | 54 / 59 | +10.3% / +11.0% | 17% / 15% |
-| Flat (±0.25) | 75 / 79 | +8.4% / +8.3% | 21% / 20% |
-| Raised 0.25 to 1 pt | 52 / 56 | +5.9% / +5.1% | 27% / 32% |
-| Raised > 1 pt | 57 / 54 | +3.5% / +3.9% | 28% / 24% |
-| Raised > 1 pt, since mid-2021 | 37 | −0.9% / −0.4% | 43% / 38% |
+| Cut > 1 pt | 17 / 18 | +16.7% / +16.2% | 0% / 0% |
+| Cut 0.25 to 1 pt | 58 / 59 | +10.6% / +11.0% | 16% / 15% |
+| Flat (±0.25) | 77 / 79 | +8.4% / +8.3% | 19% / 20% |
+| Raised 0.25 to 1 pt | 57 / 56 | +5.1% / +5.1% | 32% / 32% |
+| Raised > 1 pt | 54 / 54 | +3.8% / +3.9% | 26% / 24% |
+| Raised > 1 pt, since mid-2021 | 34 / not printed | −0.7% / −0.4% | 41% / 38% |
 
-  - 381 reports, 258 readings in the table (spec: 380 and 266). The order of the rows is the same. Nothing was tuned.
-  - Of the 381 reports, 271 have a known change. 92 are unknown after a new calendar year appears, 13 because no report sits 13 to 15 weeks back, and 5 because the report leaves out the year.
-  - With the spec's own rule on the repository's data (`--backtest --spec-rule`) the rows are 19 / 59 / 78 / 57 / 54 weeks and +16.1 / +11.0 / +8.4 / +5.1 / +3.8%. The small differences from the spec are the three reports named above.
+  - 381 reports, 263 readings in the table (spec: 380 and 266). The order of the rows is the same. Nothing was tuned.
+  - Of the 381 reports, 277 have a known change. 85 are unknown because no report in the window gives the year (a new calendar year, and once a report that leaves the year out), 14 because no report sits 12 to 14 weeks back (the first 12 weeks, 17 November 2022 and 17 November 2023), and 5 because the report leaves out the year.
+  - With the script's two habits on the repository's data (`--backtest --spec-rule`) the rows are 19 / 59 / 78 / 57 / 54 weeks and +16.1 / +11.0 / +8.4 / +5.1 / +3.8%. The differences from the printed table are the three reports named above.
+  - The old 13-week table (`--backtest --13-weeks`): 20 / 54 / 75 / 52 / 57 weeks and +16.0 / +10.3 / +8.4 / +5.9 / +3.5%, 258 readings.
 - **Choices made here that the spec does not fix (owner to confirm):**
-  - **13 weeks earlier:** dates are moved to the Friday of their week. The earlier report is the nearest one 91 to 105 days before (13, 14 or 15 weeks) that gives the year. No such report: unknown.
-  - **New calendar year:** for about 13 weeks after the report first shows a new latest year, the change is unknown, not zero.
+  - **12 weeks earlier:** dates are moved to the Friday of their week. The earlier report is the nearest one 84 to 98 days before (12, 13 or 14 weeks) that gives the year. No such report: unknown.
+  - **New calendar year:** for about 12 weeks after the report first shows a new latest year, the change is unknown, not zero.
   - **The year never steps back.** Five reports give only the current year (3 July 2024, 4 April, 6 June and 3 July 2025, 2 July 2026). Read on that year, the report of 2 July 2026 gave +2.0 points and turned the signal on, while the weeks before and after (CY 2027) were unknown. Now such a week has no reading: the change is unknown and the reason names the year left out. The rule looks back 8 weeks and uses only earlier reports.
-  - **A report that lacks the year is passed over in the comparison.** If the report 13 weeks back is one of those five, the next older report inside 91 to 105 days is used. This settles 4 readings (4 October 2024, 5 September and 3 October 2025, 2 October 2026). One stays unknown: 11 October 2024, where the other two weeks in the window have no report and no commentary.
+  - **A report that lacks the year is passed over in the comparison.** If the report 12 weeks back is one of those five, the next older report inside 84 to 98 days is used. This settles 5 readings (27 September 2024, 27 June, 29 August and 26 September 2025, 25 September 2026). One stays unknown: 4 October 2024, where no other report in the window gives the year. (Scratch check on `weekly_readings`, 15 December 2026.)
   - **Knowledge time:** a report dated D counts from the close of D. All 256 reports with a same-day Last-Modified header were posted between 14:55 and 19:28 GMT, before the close. 102 older files were re-uploaded on 11 December 2020, so their header says nothing. Not a proof, but no case against it was found.
   - **Staleness:** the signal is unknown when the newest report is more than 13 days old (was 10). One week without a report never makes it unknown, on any day; two weeks do. FactSet skips two or three weeks every August, so the signal will be unknown for a week or two then. With 10 days, 73 trading days in the history were unknown on the Tuesday to Thursday after a single skipped week.
   - **Two files for one date:** after a hit the reader also asks for the next letter of that date. Different numbers are listed as a conflict and give no row. No conflict exists today.
@@ -252,15 +259,15 @@ Only what is new against `spec-v2` was brought in: the spec changes (D16, sectio
   - The report of the week of 16 December 2022 is on the host only as `EarningsInsight_121522B.pdf` and `...C.pdf` (same numbers). The first build tried no letter and "A" only and listed the week as "no report". It is now read: CY 2023 revenue 3.3%, a cut of 1.2 points against 16 September 2022. This also settles 31 March 2023 (cut of 1.3).
   - A review on 14 December found that 83 of the 361 reports without a letter also have an "A" file, usually posted later (median 32 minutes, up to 68 hours), with the same sentence values in all 83. Four of them were checked again here and exist.
   - `fetch_data.py --refresh` used to make the FactSet step ask for every old gap again. The first five were still missing, the step called that a refusal, and the new report was never added. `--refresh` now leaves old weeks alone, `--factset-recheck` asks for them, and known gaps do not count as a refusal.
-  - Near a 52-week high since December 2018, days with `revenue_raised` on were followed by a 10% fall within six months less often (14% of 379 days) than the other days (24% of 928). The 5.4 table is over all weeks, not only near highs. So the signal's use as a top-risk signal is not supported by this sample. (Computed from the backtest's SPY series and `toprisk.revenue_column`; the full `toprisk.py` run still needs the Cboe file.)
+  - Near a 52-week high since 30 November 2018, days with `revenue_raised` on were followed by a 10% fall within six months less often (15% of 370 days) than the other days (25% of 911). The 5.4 table is over all weeks, not only near highs. So the signal's use as a top-risk signal is not supported by this sample. (Computed on 15 December 2026 with the 12-week rule, from the backtest's SPY series and `toprisk.revenue_column`, in the scratch script `nearhigh12.py`; the full `toprisk.py` run still needs the Cboe file. With the 13-week rule the card said 14% of 379 and 24% of 928.)
 - **Still open:**
-  - 12 or 13 weeks (above).
+  - The spec's body still says 13 weeks in D16, 5.1 and 5.4, and its 5.4 table is the printed one. Amendment 3 says how to read them. Owner to say whether the body should be rewritten.
   - No history before September 2018, so the 2007 to 2018 tops cannot test the signal (spec checklist, last item).
   - Section 7 step 5 still tells the Saturday task to read the report by hand. It can now be "run `python fetch_data.py --vintage --factset` first and copy `top_risk.revenue` into the Notes". The task's prompt is outside the repository (Q-22).
   - 48 weeks have no file under the names tried (Friday back to Monday, with no letter and with "A", "B", "C"). Most are holiday weeks and August. A review also tried the following Monday, a "-1" ending and four other name forms for them and found nothing.
   - The 380 reports downloaded in the first build were not downloaded again to record their second file. That would be 361 requests. The review found no difference in any of them.
   - `toprisk.py` still needs the Cboe history file (Q-21) to run to the end.
-- **Recommendation:** keep the signal as coded and as context only. Answer the 12 or 13 weeks question, and confirm the other choices or name others.
+- **Recommendation:** keep the signal as coded and as context only. Confirm the other choices or name others.
 
 ### Q-35 Two revenue sources that measure different things
 - `revenue.py` sums Alpha Vantage estimates for the 20 largest companies (19 after one exclusion). The spec calls this a concentration cross-check only. Section 5.4 and the top-risk signal use FactSet's whole-index figure.

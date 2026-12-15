@@ -287,8 +287,8 @@ def copy_sahm_dates(src, dst):
 # ------------------------------------------------------------------ FactSet estimates (context only)
 def made_up_estimates(first=FIRST_DAY, last=LAST_DAY):
     """Rows of factset/estimates.csv: one report every Friday, with the current calendar year and, from April
-    on, the next one. Revenue growth moves slowly, so the 13-week change takes every sign. No week is missing,
-    so the newest report always has a report 13 weeks before it."""
+    on, the next one. Revenue growth moves slowly, so the 12-week change takes every sign. No week is missing,
+    so the newest report always has a report 12 weeks before it."""
     rows = []
     for k, day in enumerate(pd.date_range(first, last, freq="W-FRI")):
         years = [day.year] + ([day.year + 1] if day.month >= 4 else [])

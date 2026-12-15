@@ -1268,8 +1268,8 @@ NOT_TOP_RISK = lambda out: {k: v for k, v in out.items()
 
 
 def set_revenue_change(folder, change, newest=NEAR_HIGH_CLOSE):
-    """Rewrite the folder's estimates so that the 13-week change of the newest report is `change` points.
-    change=None removes the reports 13 to 15 weeks earlier, so the change cannot be computed."""
+    """Rewrite the folder's estimates so that the 12-week change of the newest report is `change` points.
+    change=None removes the reports 12 to 14 weeks earlier, so the change cannot be computed."""
     import revenue_estimates as RE
     path = os.path.join(folder, FACTSET)
     d = pd.read_csv(path)
@@ -1301,9 +1301,9 @@ def test_top_risk_reports_the_revenue_reading_and_what_the_score_is_out_of(good,
     assert rev["status"] == "ok" and rev["report_date"] == synthetic.LAST_DAY and rev["age_days"] == 2
     assert rev["calendar_year"] == want["calendar_year"] == 2027
     assert rev["revenue_growth_pct"] == want["revenue_growth"] and rev["eps_growth_pct"] == want["eps_growth"]
-    assert rev["rev13_pts"] == want["rev13"] and rev["bucket"] == want["bucket"]
-    assert rev["compared_report_date"] == "2026-09-11"
-    assert rev["revenue_growth_13w_earlier_pct"] == want["revenue_growth_13w_earlier"]
+    assert rev["rev12_pts"] == want["rev12"] and rev["bucket"] == want["bucket"]
+    assert rev["compared_report_date"] == "2026-09-18"        # 12 weeks before 11 December 2026
+    assert rev["revenue_growth_12w_earlier_pct"] == want["revenue_growth_12w_earlier"]
     assert rev["revenue_raised"] is want["revenue_raised"] and top["signals"]["revenue_raised"] is want["revenue_raised"]
     assert good["data_as_of"]["factset"] == synthetic.LAST_DAY
     # no Cboe in this run: 'complacent' is unknown, not false, and the score is out of 7
@@ -1334,13 +1334,13 @@ def test_target_is_identical_with_the_revenue_signal_true_false_and_unknown(near
     evaluated = {name: out["top_risk"]["signals_evaluated"] for name, out in seen.items()}
     assert evaluated["true"] == evaluated["false"] == 7 and evaluated["unknown"] == 6     # no Cboe in these runs
     assert seen["unknown"]["top_risk"]["signals_not_evaluated"] == ["complacent", "revenue_raised"]
-    assert seen["true"]["top_risk"]["revenue"]["rev13_pts"] == 0.3
+    assert seen["true"]["top_risk"]["revenue"]["rev12_pts"] == 0.3
     assert seen["true"]["top_risk"]["revenue"]["bucket"] == "Raised 0.25-1 pt"
     assert seen["cut"]["top_risk"]["revenue"]["bucket"] == "Cut > 1 pt"
     unknown = seen["unknown"]["top_risk"]["revenue"]
-    assert unknown["status"] == "unknown" and unknown["rev13_pts"] is None and unknown["bucket"] is None
+    assert unknown["status"] == "unknown" and unknown["rev12_pts"] is None and unknown["bucket"] is None
     assert unknown["revenue_growth_pct"] is not None                   # the estimate itself is still shown
-    assert any("13-week change cannot be computed" in w and "'revenue_raised' is unknown" in w
+    assert any("12-week change cannot be computed" in w and "'revenue_raised' is unknown" in w
                for w in seen["unknown"]["warnings"])
     assert not any("FactSet" in w for w in seen["true"]["warnings"])
 
@@ -1439,7 +1439,7 @@ def test_a_report_that_leaves_out_the_next_year_gives_no_reading_and_no_signal(c
     newest = d["report_date"] == synthetic.LAST_DAY
     assert set(d.loc[newest, "cy"]) == {2026, 2027}
     d = d[~(newest & (d["cy"] == 2027))].copy()
-    earlier = (pd.Timestamp(synthetic.LAST_DAY) - pd.Timedelta(days=91)).strftime("%Y-%m-%d")
+    earlier = (pd.Timestamp(synthetic.LAST_DAY) - pd.Timedelta(days=84)).strftime("%Y-%m-%d")
     before = d.loc[(d["report_date"] == earlier) & (d["cy"] == 2026), "revenue_growth"].iloc[0]
     d.loc[(d["report_date"] == synthetic.LAST_DAY) & (d["cy"] == 2026), "revenue_growth"] = before + 2.0
     d.to_csv(path, index=False)
@@ -1447,7 +1447,7 @@ def test_a_report_that_leaves_out_the_next_year_gives_no_reading_and_no_signal(c
     assert status == 0 and NOT_TOP_RISK(out) == NOT_TOP_RISK(good)
     rev = out["top_risk"]["revenue"]
     assert rev["status"] == "unknown" and rev["calendar_year"] == 2027 and rev["report_date"] == synthetic.LAST_DAY
-    assert rev["revenue_growth_pct"] is None and rev["eps_growth_pct"] is None and rev["rev13_pts"] is None
+    assert rev["revenue_growth_pct"] is None and rev["eps_growth_pct"] is None and rev["rev12_pts"] is None
     assert rev["revenue_raised"] is None and out["top_risk"]["signals"]["revenue_raised"] is None
     assert "revenue_raised" in out["top_risk"]["signals_not_evaluated"]
     assert any("leaves out CY 2027" in w and "'revenue_raised' is unknown" in w for w in out["warnings"])
@@ -1460,12 +1460,12 @@ def test_no_factset_option_and_factset_dir(synthetic_dir, copy_of_synthetic, goo
     assert any(w.startswith("FactSet skipped") for w in out["warnings"])
     assert ww.default_factset_dir("x") == os.path.join("x", "factset")
     assert ww.default_factset_dir() == os.path.join(ww.S.DATA_DIR, "factset")
-    # another folder: its estimates are read, with the 13-week change set to +2.0 there
+    # another folder: its estimates are read, with the 12-week change set to +2.0 there
     set_revenue_change(copy_of_synthetic, 2.0, newest=synthetic.LAST_DAY)
     other = str(tmp_path / "elsewhere")
     os.rename(os.path.join(copy_of_synthetic, "factset"), other)
     status, out = run_tracker(synthetic_dir, factset_dir=other)
-    assert status == 0 and out["top_risk"]["revenue"]["rev13_pts"] == 2.0
+    assert status == 0 and out["top_risk"]["revenue"]["rev12_pts"] == 2.0
     assert out["top_risk"]["revenue"]["bucket"] == "Raised > 1 pt" and out["top_risk"]["signals"]["revenue_raised"] is True
     assert NOT_TOP_RISK(out) == NOT_TOP_RISK(good)
     status, cli, _ = command_line(synthetic_dir, synthetic.PREV_DATE, "--today", synthetic.TODAY, "--factset-dir", other)

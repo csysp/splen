@@ -115,7 +115,7 @@ def test_candidates_are_friday_first_then_back_to_monday_each_with_every_suffix(
     assert names[0] == "EarningsInsight_121626.pdf" and len(names) == 12
 
 
-# ------------------------------------------------------------------ the 13-week rule
+# ------------------------------------------------------------------ the 12-week rule
 def estimates(rows):
     """A frame like load_estimates gives, from (report_date, cy, revenue_growth) or (date, cy, revenue, eps)."""
     full = [(pd.Timestamp(r[0]), "f.pdf", int(r[1]), float(r[3]) if len(r) > 3 else 2 * float(r[2]), float(r[2]))
@@ -132,84 +132,155 @@ def days_before(days):
 
 
 def test_the_reading_of_the_spec():
-    """Spec 5.4: CY 2027 revenue +10.0% on 2026-12-11, 9.1% on 11 September, so +0.9 pt: raised 0.25-1."""
-    est = estimates([("2026-09-11", 2026, 12.1), ("2026-09-11", 2027, 9.1, 15.1), (NEWEST, 2027, 10.0, 16.3)])
+    """Spec 5.4: CY 2027 revenue +10.0% on 2026-12-11, 9.1% on 11 September, so +0.9 pt: raised 0.25-1.
+    With the 12-week rule (Amendment 3) the earlier report is the one of 18 September, also 9.1%."""
+    est = estimates([("2026-09-11", 2026, 12.1), ("2026-09-11", 2027, 9.1, 15.1),
+                     ("2026-09-18", 2026, 12.1), ("2026-09-18", 2027, 9.1, 15.2), (NEWEST, 2027, 10.0, 16.3)])
     sig = RE.revenue_signal(est, "2026-12-12")
     assert sig["report_date"] == pd.Timestamp(NEWEST) and sig["calendar_year"] == 2027
     assert sig["revenue_growth"] == 10.0 and sig["eps_growth"] == 16.3
-    assert sig["compared_report_date"] == pd.Timestamp("2026-09-11") and sig["revenue_growth_13w_earlier"] == 9.1
-    assert sig["rev13"] == 0.9 and sig["bucket"] == "Raised 0.25-1 pt" and sig["revenue_raised"] is True
+    assert sig["compared_report_date"] == pd.Timestamp("2026-09-18") and sig["revenue_growth_12w_earlier"] == 9.1
+    assert sig["rev12"] == 0.9 and sig["bucket"] == "Raised 0.25-1 pt" and sig["revenue_raised"] is True
     assert sig["age_days"] == 1 and sig["why_unknown"] is None
+    # without the report of 18 September the one of 11 September (13 weeks back) is used: the same reading
+    sig = RE.revenue_signal(est[est["report_date"] != pd.Timestamp("2026-09-18")], "2026-12-12")
+    assert sig["compared_report_date"] == pd.Timestamp("2026-09-11") and sig["rev12"] == 0.9
+    assert sig["bucket"] == "Raised 0.25-1 pt" and sig["revenue_raised"] is True
 
 
 @pytest.mark.parametrize("earlier_days, used", [
-    ([91], 91),                 # the week 13 weeks earlier
-    ([84, 91, 98], 91),         # the nearest report at or beyond 91 days; the one 12 weeks back is too recent
-    ([84, 98], 98),             # week 13 is missing: week 14
-    ([84, 105], 105),           # weeks 13 and 14 are missing: week 15 is the last one allowed
-    ([84, 109], 109),           # dated Monday of week 15: its Friday is 105 days back
-    ([84, 112, 119], None),     # nothing 13 to 15 weeks back: unknown
-    ([84], None),
-    ([92], 92),                 # the earlier report is dated Thursday (holiday week): same week, counts as 91
-    ([94], 94),                 # dated Tuesday of that week
-    ([90], 90),                 # dated Saturday: still the Monday-to-Sunday week of the Friday 91 days back
-    ([88], None),               # Monday of the week 12 weeks back: too recent
+    ([84], 84),                 # the week 12 weeks earlier: the first day of the window
+    ([83], 83),                 # dated Saturday: still the Monday-to-Sunday week of the Friday 84 days back
+    ([77, 84, 91], 84),         # the nearest report at or beyond 84 days; the one 11 weeks back is too recent
+    ([77, 91], 91),             # week 12 is missing: week 13
+    ([77, 98], 98),             # weeks 12 and 13 are missing: week 14 is the last one allowed
+    ([77, 102], 102),           # dated Monday of week 14: its Friday is 98 days back
+    ([77, 105, 112], None),     # nothing 12 to 14 weeks back: unknown
+    ([77], None),
+    ([85], 85),                 # the earlier report is dated Thursday (holiday week): same week, counts as 84
+    ([87], 87),                 # dated Tuesday of that week
+    ([81], None),               # Monday of the week 11 weeks back: too recent
+    ([99], 99),                 # Thursday of the week 14 weeks back: counts as 98
+    ([103], None),              # Sunday of the week 15 weeks back: counts as 105, too old
+    ([105], None),              # the last week of the old 13-to-15-week window is outside the new one
 ])
-def test_which_report_counts_as_13_weeks_earlier(earlier_days, used):
+def test_which_report_counts_as_12_weeks_earlier(earlier_days, used):
     rows = [(days_before(d), 2027, 9.0) for d in earlier_days] + [(NEWEST, 2027, 9.5)]
     sig = RE.revenue_signal(estimates(rows), NEWEST)
     if used is None:
-        assert sig["rev13"] is None and sig["revenue_raised"] is None and sig["bucket"] is None
-        assert "no report 91 to 105 days before" in sig["why_unknown"]
+        assert sig["rev12"] is None and sig["revenue_raised"] is None and sig["bucket"] is None
+        assert "no report 84 to 98 days before" in sig["why_unknown"]
         assert sig["revenue_growth"] == 9.5                      # the reading itself is still given
     else:
         assert sig["compared_report_date"] == pd.Timestamp(days_before(used))
-        assert sig["rev13"] == 0.5 and sig["revenue_raised"] is True
+        assert sig["rev12"] == 0.5 and sig["revenue_raised"] is True
 
 
-def test_a_newest_report_dated_thursday_is_compared_with_the_friday_13_weeks_before_its_week():
-    """Dates are moved to the Friday of their week first: 90 days apart by date is 13 weeks apart by week."""
+@pytest.mark.parametrize("days, counted_as, in_window", [
+    (77, 77, False),            # Friday 11 weeks back: too recent
+    (81, 77, False),            # Monday of that week: the last day that is too recent
+    (82, 84, True),             # Sunday of the week 12 weeks back: the first day inside
+    (83, 84, True),             # Saturday of that week
+    (84, 84, True),             # Friday 12 weeks back: the lower edge of the rule
+    (98, 98, True),             # Friday 14 weeks back: the upper edge of the rule
+    (99, 98, True),             # Thursday of that week
+    (102, 98, True),            # Monday of that week: the last day inside
+    (103, 105, False),          # Sunday of the week 15 weeks back: the first day that is too old
+    (105, 105, False),          # Friday 15 weeks back: inside the old 13-week window, outside this one
+])
+def test_the_window_edges_84_and_98_days_are_counted_between_the_fridays_of_the_two_weeks(days, counted_as, in_window):
+    """The rule counts days between the Fridays of the two weeks, so the count is always a multiple of 7: 84,
+    91 or 98 is inside, 77 and 105 are outside. A report dated 83 or 99 days before the newest one belongs
+    to the week 84 or 98 days back and is inside; the calendar edges are 81 | 82 and 102 | 103 days."""
+    assert (RE.WEEKS_BACK, RE.MIN_DAYS_BACK, RE.MAX_DAYS_BACK) == (12, 84, 98)
+    newest = pd.Timestamp(NEWEST)
+    assert (RE.week_friday(newest) - RE.week_friday(newest - pd.Timedelta(days=days))).days == counted_as
+    assert in_window is (RE.MIN_DAYS_BACK <= counted_as <= RE.MAX_DAYS_BACK)
+    sig = RE.revenue_signal(estimates([(days_before(days), 2027, 9.0), (NEWEST, 2027, 9.5)]), NEWEST)
+    if in_window:
+        assert sig["compared_report_date"] == pd.Timestamp(days_before(days))
+        assert sig["rev12"] == 0.5 and sig["revenue_raised"] is True and sig["bucket"] == "Raised 0.25-1 pt"
+    else:
+        assert sig["rev12"] is None and sig["revenue_raised"] is None and sig["bucket"] is None
+        assert "no report 84 to 98 days before" in sig["why_unknown"]
+        assert sig["revenue_growth"] == 9.5                      # unknown, never zero; the reading is still given
+
+
+def test_the_real_reading_at_the_11_december_2026_close(real_dir):
+    """On the real history file (skipped when it is absent): +0.9 points, 9.1% to 10.0%, as in spec 5.4. The
+    earlier report is now the one of 18 September; the old rule took 11 September. Both gave 9.1%."""
+    try:
+        est = RE.load_estimates(os.path.join(real_dir, "factset"))
+    except FileNotFoundError:
+        pytest.skip("real estimates not present (data/factset/estimates.csv)")
+    if est["report_date"].max() < pd.Timestamp(NEWEST):
+        pytest.skip("the real estimates end before 2026-12-11")
+    sig = RE.revenue_signal(est, NEWEST)
+    assert sig["report_date"] == pd.Timestamp(NEWEST) and sig["calendar_year"] == 2027
+    assert sig["revenue_growth"] == 10.0 and sig["eps_growth"] == 16.3
+    assert sig["compared_report_date"] == pd.Timestamp("2026-09-18") and sig["revenue_growth_12w_earlier"] == 9.1
+    assert sig["rev12"] == 0.9 and sig["bucket"] == "Raised 0.25-1 pt" and sig["revenue_raised"] is True
+    old = RE.weekly_readings(est[est["report_date"] <= pd.Timestamp(NEWEST)],
+                             RE.OLD_MIN_DAYS_BACK, RE.OLD_MAX_DAYS_BACK).iloc[-1]
+    assert old["compared_report_date"] == pd.Timestamp("2026-09-11") and old["rev12"] == 0.9
+    # the first reading of the history: 12 weeks after the first report (7 September 2018)
+    known = RE.weekly_readings(est)["rev12"].dropna()
+    assert known.index[0] == pd.Timestamp("2018-11-30")
+
+
+def test_the_old_13_week_window_is_kept_only_for_comparison():
+    assert (RE.OLD_MIN_DAYS_BACK, RE.OLD_MAX_DAYS_BACK) == (91, 105)
+    rows = [(days_before(105), 2027, 8.0), (days_before(84), 2027, 9.0), (NEWEST, 2027, 9.5)]
+    new = RE.weekly_readings(estimates(rows)).iloc[-1]
+    old = RE.weekly_readings(estimates(rows), RE.OLD_MIN_DAYS_BACK, RE.OLD_MAX_DAYS_BACK).iloc[-1]
+    assert new["compared_report_date"] == pd.Timestamp(days_before(84)) and new["rev12"] == 0.5
+    assert old["compared_report_date"] == pd.Timestamp(days_before(105)) and old["rev12"] == 1.5
+    assert RE.revenue_signal(estimates(rows), NEWEST)["rev12"] == 0.5        # the signal is the new one
+
+
+def test_a_newest_report_dated_thursday_is_compared_with_the_friday_12_weeks_before_its_week():
+    """Dates are moved to the Friday of their week first: 83 days apart by date is 12 weeks apart by week."""
     newest = "2026-11-26"                                 # a Thursday
-    earlier = "2026-08-28"                                # the Friday 13 weeks before Friday 27 November
-    assert (pd.Timestamp(newest) - pd.Timestamp(earlier)).days == 90
+    earlier = "2026-09-04"                                # the Friday 12 weeks before Friday 27 November
+    assert (pd.Timestamp(newest) - pd.Timestamp(earlier)).days == 83
     sig = RE.revenue_signal(estimates([(earlier, 2027, 9.0), (newest, 2027, 8.5)]), newest)
     assert sig["compared_report_date"] == pd.Timestamp(earlier)
-    assert sig["rev13"] == -0.5 and sig["revenue_raised"] is False and sig["bucket"] == "Cut 0.25-1 pt"
+    assert sig["rev12"] == -0.5 and sig["revenue_raised"] is False and sig["bucket"] == "Cut 0.25-1 pt"
 
 
 def test_calendar_year_roll_is_unknown_not_zero():
-    """The newest report is the first with CY 2027. The report 13 weeks earlier has only CY 2026."""
-    rows = [(days_before(91), 2026, 12.0), (NEWEST, 2026, 12.0), (NEWEST, 2027, 9.0)]
+    """The newest report is the first with CY 2027. The report 12 weeks earlier has only CY 2026."""
+    rows = [(days_before(84), 2026, 12.0), (NEWEST, 2026, 12.0), (NEWEST, 2027, 9.0)]
     sig = RE.revenue_signal(estimates(rows), NEWEST)
     assert sig["calendar_year"] == 2027 and sig["revenue_growth"] == 9.0
-    assert sig["rev13"] is None and sig["revenue_raised"] is None and sig["bucket"] is None
+    assert sig["rev12"] is None and sig["revenue_raised"] is None and sig["bucket"] is None
     assert "calendar-year roll" in sig["why_unknown"]
-    assert sig["compared_report_date"] == pd.Timestamp(days_before(91))
+    assert sig["compared_report_date"] == pd.Timestamp(days_before(84))
 
 
 def test_a_report_in_the_window_that_lacks_the_year_is_passed_over_for_an_older_one_that_has_it():
-    """Real case: the report of 3 July 2024 gives only CY 2024. Thirteen weeks later it sits in the comparison
-    slot. The report a week before it, still inside 91 to 105 days, has the year and is used."""
-    rows = [(days_before(98), 2027, 8.6), (days_before(91), 2026, 12.0), (NEWEST, 2026, 12.0), (NEWEST, 2027, 9.0)]
+    """Real case: the report of 3 July 2024 gives only CY 2024. Twelve weeks later it sits in the comparison
+    slot. The report a week before it, still inside 84 to 98 days, has the year and is used."""
+    rows = [(days_before(91), 2027, 8.6), (days_before(84), 2026, 12.0), (NEWEST, 2026, 12.0), (NEWEST, 2027, 9.0)]
     sig = RE.revenue_signal(estimates(rows), NEWEST)
-    assert sig["compared_report_date"] == pd.Timestamp(days_before(98)) and sig["rev13"] == 0.4
+    assert sig["compared_report_date"] == pd.Timestamp(days_before(91)) and sig["rev12"] == 0.4
     assert sig["revenue_raised"] is True
     # beyond the window it is not used
-    rows[0] = (days_before(112), 2027, 8.6)
+    rows[0] = (days_before(105), 2027, 8.6)
     sig = RE.revenue_signal(estimates(rows), NEWEST)
-    assert sig["rev13"] is None and "calendar-year roll" in sig["why_unknown"]
+    assert sig["rev12"] is None and "calendar-year roll" in sig["why_unknown"]
 
 
 def test_the_reading_year_never_steps_back():
     """Real case, 2 July 2026: the report gives only CY 2026 while the weeks around it give CY 2027. Read on
     CY 2026 it was +2.0 points against April and turned revenue_raised on. There is no reading that week."""
-    rows = [(days_before(91), 2026, 8.8), (days_before(91), 2027, 9.9),
+    rows = [(days_before(84), 2026, 8.8), (days_before(84), 2027, 9.9),
             (days_before(7), 2026, 10.7), (days_before(7), 2027, 10.0),
             (NEWEST, 2026, 10.8)]                                       # the newest report leaves out CY 2027
     sig = RE.revenue_signal(estimates(rows), NEWEST)
     assert sig["calendar_year"] == 2027
     assert sig["revenue_growth"] is None and sig["eps_growth"] is None
-    assert sig["rev13"] is None and sig["bucket"] is None and sig["revenue_raised"] is None
+    assert sig["rev12"] is None and sig["bucket"] is None and sig["revenue_raised"] is None
     assert "leaves out CY 2027" in sig["why_unknown"] and days_before(7) in sig["why_unknown"]
     assert "no CY 2027 reading" in RE.reading_text(sig)
     # the same report read the old way would have been the wrong signal
@@ -220,7 +291,7 @@ def test_the_reading_year_never_steps_back():
     assert RE.revenue_signal(estimates(rows), NEWEST)["revenue_growth"] is None
     rows[2:4] = [(days_before(63), 2026, 10.7), (days_before(63), 2027, 10.0)]
     sig = RE.revenue_signal(estimates(rows), NEWEST)
-    assert sig["calendar_year"] == 2026 and sig["rev13"] == 2.0
+    assert sig["calendar_year"] == 2026 and sig["rev12"] == 2.0
     # and the week after, when the year is back, the reading is as if nothing had happened
     rows[2:4] = [(days_before(7), 2026, 10.7), (days_before(7), 2027, 10.0)]
     rows.append((days_before(-7), 2027, 10.3))
@@ -244,10 +315,10 @@ def test_one_skipped_week_never_makes_the_daily_signal_unknown_and_two_do():
 
 
 def test_the_same_calendar_year_is_compared_not_the_latest_year_of_the_earlier_report():
-    rows = [(days_before(91), 2026, 20.0), (days_before(91), 2027, 9.0), (days_before(91), 2028, 1.0),
+    rows = [(days_before(84), 2026, 20.0), (days_before(84), 2027, 9.0), (days_before(84), 2028, 1.0),
             (NEWEST, 2026, 30.0), (NEWEST, 2027, 9.2)]
     sig = RE.revenue_signal(estimates(rows), NEWEST)
-    assert sig["calendar_year"] == 2027 and sig["rev13"] == 0.2 and sig["revenue_raised"] is False
+    assert sig["calendar_year"] == 2027 and sig["rev12"] == 0.2 and sig["revenue_raised"] is False
 
 
 @pytest.mark.parametrize("change, name, raised", [
@@ -257,15 +328,15 @@ def test_the_same_calendar_year_is_compared_not_the_latest_year_of_the_earlier_r
 ])
 def test_buckets_and_the_signal_line(change, name, raised):
     """One-decimal estimates: 9.1 + 0.3 must not come out as 0.2999 and miss the line."""
-    rows = [(days_before(91), 2027, 9.1), (NEWEST, 2027, round(9.1 + change, 1))]
+    rows = [(days_before(84), 2027, 9.1), (NEWEST, 2027, round(9.1 + change, 1))]
     sig = RE.revenue_signal(estimates(rows), NEWEST)
-    assert sig["rev13"] == change and sig["bucket"] == name and sig["revenue_raised"] is raised
+    assert sig["rev12"] == change and sig["bucket"] == name and sig["revenue_raised"] is raised
 
 
 def test_bucket_edges_at_a_quarter_point():
     assert RE.bucket(0.25) == "Raised 0.25-1 pt" and RE.bucket(-0.25) == "Cut 0.25-1 pt"
     assert RE.bucket(0.24) == "Flat (+-0.25)" and RE.bucket(None) is None and RE.bucket(float("nan")) is None
-    assert RE.RAISED_PTS == 0.25 and RE.MIN_DAYS_BACK == 91 and RE.MAX_DAYS_BACK == 105
+    assert RE.RAISED_PTS == 0.25 and RE.MIN_DAYS_BACK == 84 and RE.MAX_DAYS_BACK == 98
 
 
 def test_no_report_on_or_before_the_day():
@@ -319,20 +390,20 @@ def test_weekly_readings_do_not_change_when_later_reports_are_added(made_up):
 
 def test_weekly_readings_show_the_roll_and_every_sign(made_up):
     r = RE.weekly_readings(made_up)
-    assert r["revenue_raised"].isna().sum() > 13          # the first 13 weeks and the weeks after each roll
+    assert r["revenue_raised"].isna().sum() > 12          # the first 12 weeks and the weeks after each roll
     assert set(r["bucket"].dropna()) == set(RE.BUCKETS[1:4]) or set(r["bucket"].dropna()) <= set(RE.BUCKETS)
     assert (r["revenue_raised"] == True).any() and (r["revenue_raised"] == False).any()     # noqa: E712
     first_april = r.loc["2020-04-01":"2020-04-07"]
-    assert first_april["calendar_year"].iloc[0] == 2021 and first_april["rev13"].iloc[0] is None
+    assert first_april["calendar_year"].iloc[0] == 2021 and first_april["rev12"].iloc[0] is None
 
 
-def test_raised_series_is_unknown_before_the_first_13_weeks_and_when_the_report_is_old(made_up):
+def test_raised_series_is_unknown_before_the_first_12_weeks_and_when_the_report_is_old(made_up):
     idx = pd.bdate_range("2019-01-07", "2019-09-30")
     s = RE.raised_series(made_up, idx, max_age_days=10)
     first = s.notna().idxmax()
-    # the made-up reports start on 11 January and show the next year from 5 April: 13 weeks after that roll
-    assert first == pd.Timestamp("2019-07-05")
-    assert s.loc[:"2019-07-04"].isna().all() and s.loc["2019-07-05":].notna().all()
+    # the made-up reports start on 11 January and show the next year from 5 April: 12 weeks after that roll
+    assert first == pd.Timestamp("2019-06-28")
+    assert s.loc[:"2019-06-27"].isna().all() and s.loc["2019-06-28":].notna().all()
     cut = made_up[made_up["report_date"] <= pd.Timestamp("2019-08-02")]
     s = RE.raised_series(cut, idx, max_age_days=10)
     assert s.loc["2019-08-12"] is not None and s.loc["2019-08-13":].isna().all()      # 10 days, then unknown
@@ -810,28 +881,100 @@ def test_backtest_counts_each_reading_once_and_only_with_a_full_outcome(made_up)
     days = pd.bdate_range("2019-01-01", "2026-12-11")
     closes = pd.Series(100 * np.exp(np.linspace(0, 1, len(days))), index=days)
     table, readings = RE.backtest(made_up, closes, first="2019-01-01")
-    assert list(table["REV13"]) == RE.BUCKETS
-    done = readings[readings["ret"].notna() & readings["rev13"].notna()]
+    assert list(table["REV12"]) == RE.BUCKETS
+    done = readings[readings["ret"].notna() & readings["rev12"].notna()]
     assert table["weeks"].sum() == len(done)
     assert readings["ret"].iloc[-1] != readings["ret"].iloc[-1]        # NaN: no 126 sessions after the last report
     assert (table["p_10pct_drawdown"].dropna() == 0).all()             # prices only rise
 
 
-def test_the_rule_behind_the_table_printed_in_the_spec_is_a_separate_option():
-    """The spec's table reproduces with "84 to 98 days back" and -1.0 as "Cut > 1 pt". The signal uses 91 to
-    105 days. The two must not be mixed up: spec_rule is off unless asked for."""
-    assert (RE.SPEC_MIN_DAYS_BACK, RE.SPEC_MAX_DAYS_BACK) == (84, 98) and RE.MIN_DAYS_BACK == 91
+def test_the_signal_has_the_window_of_the_spec_table_and_not_the_two_habits_of_its_script():
+    """The table printed in spec 5.4 was made with "84 to 98 days back". Since 14 December 2026 that window is
+    the signal's. Two habits of the script behind the table are not: -1.0 as "Cut > 1 pt", and following a
+    report's own latest year when it steps back. spec_rule switches them on, for the table only."""
+    assert (RE.SPEC_MIN_DAYS_BACK, RE.SPEC_MAX_DAYS_BACK) == (RE.MIN_DAYS_BACK, RE.MAX_DAYS_BACK) == (84, 98)
     rows = [(days_before(91), 2027, 9.0), (days_before(84), 2027, 10.0), (NEWEST, 2027, 9.0)]
     own = RE.weekly_readings(estimates(rows)).iloc[-1]
     spec = RE.weekly_readings(estimates(rows), RE.SPEC_MIN_DAYS_BACK, RE.SPEC_MAX_DAYS_BACK, spec_rule=True).iloc[-1]
-    assert own["compared_report_date"] == pd.Timestamp(days_before(91)) and own["rev13"] == 0.0
-    assert spec["compared_report_date"] == pd.Timestamp(days_before(84)) and spec["rev13"] == -1.0
-    assert spec["bucket"] == "Cut > 1 pt" and RE.bucket(-1.0) == "Cut 0.25-1 pt"
+    old = RE.weekly_readings(estimates(rows), RE.OLD_MIN_DAYS_BACK, RE.OLD_MAX_DAYS_BACK).iloc[-1]
+    assert own["compared_report_date"] == pd.Timestamp(days_before(84)) and own["rev12"] == -1.0
+    assert spec["compared_report_date"] == pd.Timestamp(days_before(84)) and spec["rev12"] == -1.0
+    assert old["compared_report_date"] == pd.Timestamp(days_before(91)) and old["rev12"] == 0.0
+    assert own["bucket"] == "Cut 0.25-1 pt" and spec["bucket"] == "Cut > 1 pt" and RE.bucket(-1.0) == "Cut 0.25-1 pt"
+    assert own["revenue_raised"] is False and spec["revenue_raised"] is False        # the edge moves no signal
     assert RE.bucket(1.0, minus_one_is_big=True) == "Raised 0.25-1 pt"
     days = pd.bdate_range("2026-01-01", "2027-12-31")
     closes = pd.Series(100.0, index=days)
-    assert RE.backtest(estimates(rows), closes)[0]["weeks"].tolist() == [0, 0, 1, 0, 0]
+    assert RE.backtest(estimates(rows), closes)[0]["weeks"].tolist() == [0, 1, 0, 0, 0]
     assert RE.backtest(estimates(rows), closes, spec_rule=True)[0]["weeks"].tolist() == [1, 0, 0, 0, 0]
+    assert RE.backtest(estimates(rows), closes, weeks_13=True)[0]["weeks"].tolist() == [0, 0, 1, 0, 0]
+    with pytest.raises(ValueError):
+        RE.backtest(estimates(rows), closes, spec_rule=True, weeks_13=True)
+
+
+def test_the_week_counts_of_the_table_printed_in_the_spec_come_from_the_12_week_window(real_dir):
+    """Card Q-34, on the real files (skipped when absent). The owner's script read three reports differently:
+    29 April 2022 not read, 9 September 2022 read as CY 2022 = 10.8 only, 15 December 2022 not found. With
+    those readings, the 84-to-98-day window and the script's two habits (spec_rule), the week counts and the
+    drawdown shares of all five printed rows come out, and so do the "since mid-2021" figures. The 13-week
+    window does not give them. Two printed mean returns are 0.1 below what data/SPY.csv gives."""
+    try:
+        est = RE.load_estimates(os.path.join(real_dir, "factset"))
+    except FileNotFoundError:
+        pytest.skip("real estimates not present (data/factset/estimates.csv)")
+    closes = RE.load_spy(os.path.join(real_dir, "SPY.csv")).loc[:NEWEST]
+    if est["report_date"].max() < pd.Timestamp(NEWEST) or closes.index[-1] < pd.Timestamp(NEWEST):
+        pytest.skip("the real estimates or prices end before 2026-12-11")
+    est = est[est["report_date"] <= pd.Timestamp(NEWEST)]
+    dates = set(est["report_date"])
+    for day in ("2022-04-29", "2022-12-15"):
+        assert pd.Timestamp(day) in dates
+    assert pd.Timestamp("2022-09-09") not in dates        # two different "CY 2022" sentences: not read here
+    owner = est[~est["report_date"].isin([pd.Timestamp("2022-04-29"), pd.Timestamp("2022-12-15")])]
+    extra = owner.iloc[[0]].copy()
+    extra["report_date"], extra["cy"], extra["revenue_growth"] = pd.Timestamp("2022-09-09"), 2022, 10.8
+    owner = pd.concat([owner, extra]).sort_values(["report_date", "cy"], kind="stable").reset_index(drop=True)
+    assert owner["report_date"].nunique() == 380                         # "380 weekly readings" in spec 5.4
+    printed = [RE.SPEC_TABLE[name] for name in RE.BUCKETS]
+    table = RE.backtest(owner, closes, spec_rule=True)[0]
+    assert table["weeks"].tolist() == [row[0] for row in printed] == [18, 59, 79, 56, 54]
+    assert table["p_10pct_drawdown"].tolist() == [row[2] for row in printed]
+    assert table["spy_next_26w_pct"].tolist() == [16.3, 11.0, 8.3, 5.1, 4.0]      # printed: 16.2 ... 3.9
+    assert [round(a - row[1], 1) for a, row in zip(table["spy_next_26w_pct"], printed)] == [0.1, 0.0, 0.0, 0.0, 0.1]
+    last = table.iloc[-1]
+    assert (last["weeks_since_mid_2021"], last["since_mid_2021_pct"], last["since_mid_2021_p_dd"]) == (34, -0.4, 38)
+    # the same readings and habits with the 13-week window: not the printed counts
+    old = RE.weekly_readings(owner, RE.OLD_MIN_DAYS_BACK, RE.OLD_MAX_DAYS_BACK, spec_rule=True)
+    old = old.join(RE.forward_outcomes(old.index, closes))
+    old = old[old["ret"].notna()]
+    assert [int((old["bucket"] == name).sum()) for name in RE.BUCKETS] == [20, 55, 76, 52, 57]
+    # the signal's own table on the repository's readings (python revenue_estimates.py --backtest)
+    assert RE.backtest(est, closes)[0]["weeks"].tolist() == [17, 58, 77, 57, 54]
+
+
+def test_the_backtest_options_print_three_different_tables(tmp_path, capsys):
+    rows = [(days_before(91), 2027, 9.0), (days_before(84), 2027, 10.0), (NEWEST, 2027, 9.0)]
+    folder = tmp_path / "factset"
+    folder.mkdir()
+    frame = estimates(rows)
+    for col in RE.COLUMNS:
+        if col not in frame.columns:
+            frame[col] = ""
+    frame["report_date"] = frame["report_date"].dt.strftime("%Y-%m-%d")
+    frame[RE.COLUMNS].to_csv(folder / RE.ESTIMATES_FILE, index=False)
+    days = pd.bdate_range("2026-01-01", "2027-12-31")
+    spy = tmp_path / "SPY.csv"
+    pd.DataFrame({"Close": 100.0}, index=days.rename("Date")).to_csv(spy)
+    common = ["--dir", str(folder), "--spy", str(spy), "--backtest"]
+    assert RE.main(common) == 0
+    assert "The signal's rule: earlier report 84 to 98 days back" in capsys.readouterr().out
+    assert RE.main(common + ["--13-weeks"]) == 0
+    out = capsys.readouterr().out
+    assert "91 to 105 days back" in out and "NOT the signal's rule" in out
+    assert RE.main(common + ["--spec-rule"]) == 0
+    assert "NOT the signal's rule" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        RE.main(common + ["--spec-rule", "--13-weeks"])
 
 
 # ------------------------------------------------------------------ toprisk.py
@@ -839,8 +982,8 @@ def test_toprisk_counts_the_signal_only_from_the_first_day_it_exists(synthetic_d
     import toprisk
     idx = pd.bdate_range(synthetic.FIRST_DAY, synthetic.LAST_DAY)
     raised, first = toprisk.revenue_column(idx, os.path.join(synthetic_dir, "factset"))
-    assert first == pd.Timestamp("2019-07-05")            # 13 weeks after the first calendar-year roll
-    assert raised.dtype == bool and not raised.loc[:"2019-07-04"].any() and raised.any()
+    assert first == pd.Timestamp("2019-06-28")            # 12 weeks after the first calendar-year roll
+    assert raised.dtype == bool and not raised.loc[:"2019-06-27"].any() and raised.any()
     assert toprisk.revenue_column(idx, str(tmp_path)) == (None, None)        # no file: 7 signals
     assert toprisk.REVENUE_MAX_AGE_DAYS == __import__("weekly_watch").FACTSET_MAX_AGE_DAYS == RE.MAX_AGE_DAYS == 13
 

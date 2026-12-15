@@ -54,7 +54,7 @@ Current baseline (Amendment 2): 14.82% a year, worst drawdown −22.16% (`python
 
 | Card | Decision | Status |
 | --- | --- | --- |
-| Q-34 | Revenue signal compares with the report 12 weeks back (owner, 14 December) | Being built; not yet in the code |
+| Q-34 | Revenue signal compares with the report 12 weeks back (owner, 14 December) | Built 15 December: the signal, the tracker and `toprisk.py` use 84 to 98 days; spec Amendment 3 |
 
 ## Closed
 

@@ -6,7 +6,8 @@ the trading target. The tracker reports the reading and one top-risk signal, `re
   python revenue_estimates.py                    the current reading and signal
   python revenue_estimates.py --as-of 2026-09-11 the reading as known at that close
   python revenue_estimates.py --backtest         the table of spec 5.4 from the history file and data/SPY.csv
-  python revenue_estimates.py --backtest --spec-rule   the same with the rule the spec's own table was made with
+  python revenue_estimates.py --backtest --13-weeks    the same with the 13-week rule used until 14 December 2026
+  python revenue_estimates.py --backtest --spec-rule   the same as the owner's script made the printed table
   python revenue_estimates.py --compare DIR      compare the two text extractors on the PDFs in DIR
   python fetch_data.py --factset                 download the weeks that are not on disk yet (network)
 
@@ -46,32 +47,38 @@ The reading (spec 5.4), computed by weekly_readings and revenue_signal:
      "next-year" estimate of spec 5.1.
   2. The year never steps back. Five reports to December 2026 give only the current year (for example
      2 July 2026: CY 2026, while the weeks before and after give CY 2027). If the newest report lacks a
-     year that a report of the last YEAR_MEMORY_DAYS (8 weeks) gave, there is no reading that week: REV13
+     year that a report of the last YEAR_MEMORY_DAYS (8 weeks) gave, there is no reading that week: REV12
      is unknown and the reason names the year that was left out. Only earlier reports are used for this.
-  3. REV13 = that year's revenue growth estimate minus the estimate for the SAME calendar year 13 weeks
-     earlier.
-  4. "13 weeks earlier": each report date is first moved to the Friday of its week, so a report dated
+  3. REV12 = that year's revenue growth estimate minus the estimate for the SAME calendar year 12 weeks
+     earlier. (The spec's text calls it REV13 and says 13 weeks. The owner chose 12 weeks on 14 December
+     2026: spec Amendment 3 and card Q-34. The table printed in spec 5.4 was always made with 12.)
+  4. "12 weeks earlier": each report date is first moved to the Friday of its week, so a report dated
      Thursday in a holiday week is not off by one day. The earlier report is the nearest one that gives
-     the year and whose Friday is 91 days or more before the newest report's Friday, and at most 105 days
-     before it (13, 14 or 15 weeks). If there is no report in that window, REV13 is unknown.
+     the year and whose Friday is 84 days or more before the newest report's Friday, and at most 98 days
+     before it (12, 13 or 14 weeks). If there is no report in that window, REV12 is unknown.
   5. Calendar-year roll: when a report first gives a new latest year, no report in the window has that
-     year. REV13 is then unknown. It is never taken as zero, and no other year is used instead.
-     In the history the new year first appears between January and September, and REV13 is unknown for
-     about 13 weeks after that.
-  6. revenue_raised = REV13 >= RAISED_PTS (0.25 points). Unknown REV13 gives revenue_raised = None.
+     year. REV12 is then unknown. It is never taken as zero, and no other year is used instead.
+     In the history the new year first appears between January and September, and REV12 is unknown for
+     about 12 weeks after that.
+  6. revenue_raised = REV12 >= RAISED_PTS (0.25 points). Unknown REV12 gives revenue_raised = None.
   7. Age: a reading counts for MAX_AGE_DAYS (13) days after its report date. FactSet skips single weeks
      (holidays) and two or three weeks each August. With 13 days one skipped week never makes the signal
      unknown (the next report is due on day 14) and two skipped weeks do. The tracker and toprisk.py
      apply this limit; revenue_signal itself only returns age_days.
 Buckets (the rows of the 5.4 table): "Cut > 1 pt", "Cut 0.25-1 pt", "Flat (+-0.25)", "Raised 0.25-1 pt",
 "Raised > 1 pt". Edges: +0.25 is raised (the signal's own line), -0.25 is cut, +1.0 is "Raised 0.25-1",
--1.0 is "Cut 0.25-1". Estimates have one decimal; REV13 is rounded to two decimals before it is compared,
+-1.0 is "Cut 0.25-1". Estimates have one decimal; REV12 is rounded to two decimals before it is compared,
 which only removes floating-point noise (9.4 - 9.1 must count as 0.3).
 
-The table printed in spec 5.4 was NOT made with rule 4. It reproduces exactly with "the newest report that
-has the year and is 84 to 98 days older", which is 12 weeks when reports are weekly (see print_backtest
-and --spec-rule). The signal here keeps the 13 weeks that the spec's text names. The owner decides which
-of the two the spec should say (card Q-34).
+What the signal takes from the script behind the table printed in spec 5.4, and what it leaves (Q-34):
+  taken  the window of rule 4: 84 to 98 days between the Fridays of the two weeks, and the nearest report
+         in it that gives the year. Until 14 December 2026 the window was 91 to 105 days (--13-weeks).
+  left   three things that are not the 12-week rule (--spec-rule switches the last two on):
+         - the owner's readings of three reports (29 April 2022 not read, 9 September 2022 read as
+           CY 2022 = 10.8, 15 December 2022 not found). estimates.csv keeps its own readings.
+         - the reading following the report's own latest year when that steps back. Rule 2 stays.
+         - exactly -1.0 counted as "Cut > 1 pt". The edges above stay. This moves table rows only:
+           revenue_raised reads the 0.25 line and nothing else.
 """
 import argparse
 import csv
@@ -118,13 +125,15 @@ NO_CONFLICT_WORDS = "same values"   # wording of an agreeing second file in the 
 
 METHODS = ("pypdf", "pdftotext")    # the first is the primary extractor, the second the fallback and check
 
-WEEKS_BACK = 13
-MIN_DAYS_BACK = 7 * WEEKS_BACK      # 91
-MAX_DAYS_BACK = 7 * (WEEKS_BACK + 2)    # 105
+WEEKS_BACK = 12                     # owner decision of 14 December 2026 (was 13): spec Amendment 3, card Q-34
+MIN_DAYS_BACK = 7 * WEEKS_BACK      # 84
+MAX_DAYS_BACK = 7 * (WEEKS_BACK + 2)    # 98
 YEAR_MEMORY_DAYS = 56               # a report may not drop a year that a report of the last 8 weeks gave
 MAX_AGE_DAYS = 13                   # a reading older than this is unknown (tracker and toprisk.py), see below
-SPEC_MIN_DAYS_BACK = 84             # the rule that reproduces the table printed in spec 5.4 (--spec-rule)
-SPEC_MAX_DAYS_BACK = 98
+SPEC_MIN_DAYS_BACK = MIN_DAYS_BACK  # the window behind the table printed in spec 5.4: now the signal's own
+SPEC_MAX_DAYS_BACK = MAX_DAYS_BACK
+OLD_MIN_DAYS_BACK = 91              # the 13-week window the signal used until 14 December 2026 (--13-weeks)
+OLD_MAX_DAYS_BACK = 105
 RAISED_PTS = 0.25
 BIG_PTS = 1.0
 BUCKETS = ["Cut > 1 pt", "Cut 0.25-1 pt", "Flat (+-0.25)", "Raised 0.25-1 pt", "Raised > 1 pt"]
@@ -656,12 +665,12 @@ def load_estimates(folder=DEFAULT_DIR):
     return d.sort_values(["report_date", "cy"], kind="stable").reset_index(drop=True)
 
 
-def bucket(rev13, minus_one_is_big=False):
-    """The row of the spec 5.4 table for a 13-week change, or None when the change is unknown.
+def bucket(rev12, minus_one_is_big=False):
+    """The row of the spec 5.4 table for a 12-week change, or None when the change is unknown.
     minus_one_is_big: exactly -1.0 counts as "Cut > 1 pt" (the edge behind the table printed in the spec)."""
-    if rev13 is None or pd.isna(rev13):
+    if rev12 is None or pd.isna(rev12):
         return None
-    x = round(float(rev13), 2)                      # 9.4 - 9.1 is 0.3000000000000007 in floating point
+    x = round(float(rev12), 2)                      # 9.4 - 9.1 is 0.3000000000000007 in floating point
     if x < -BIG_PTS or (minus_one_is_big and x == -BIG_PTS):
         return BUCKETS[0]
     if x <= -RAISED_PTS:
@@ -674,20 +683,21 @@ def bucket(rev13, minus_one_is_big=False):
 
 
 READING_COLUMNS = ["calendar_year", "revenue_growth", "eps_growth", "compared_report_date",
-                   "revenue_growth_13w_earlier", "rev13", "bucket", "revenue_raised", "why_unknown"]
+                   "revenue_growth_12w_earlier", "rev12", "bucket", "revenue_raised", "why_unknown"]
 
 
 def weekly_readings(estimates, min_days=MIN_DAYS_BACK, max_days=MAX_DAYS_BACK, spec_rule=False):
     """One row per report date (the index): the reading of spec 5.4 as known at the close of that date.
 
     A row uses only reports dated on or before its own date, so cutting the history at any date leaves the
-    rows up to that date unchanged. Columns: READING_COLUMNS. rev13, bucket and revenue_raised are None
-    when REV13 is unknown; why_unknown then says why. When the report leaves out the year the reading is
+    rows up to that date unchanged. Columns: READING_COLUMNS. rev12, bucket and revenue_raised are None
+    when REV12 is unknown; why_unknown then says why. When the report leaves out the year the reading is
     on (rule 2 of the module text), revenue_growth and eps_growth are None as well.
 
-    spec_rule=True gives the rule behind the table printed in spec 5.4 instead (see print_backtest): the
-    reading follows the report's own latest year even when that steps back, and -1.0 is "Cut > 1 pt".
-    Use it with min_days=SPEC_MIN_DAYS_BACK and max_days=SPEC_MAX_DAYS_BACK."""
+    spec_rule=True adds the two habits of the script behind the table printed in spec 5.4 (see
+    print_backtest): the reading follows the report's own latest year even when that steps back, and -1.0
+    is "Cut > 1 pt". The window is the same. The signal does not use it.
+    min_days=OLD_MIN_DAYS_BACK, max_days=OLD_MAX_DAYS_BACK give the 13-week rule used until 14 December 2026."""
     by_date = {}
     for date, part in estimates.groupby("report_date"):
         by_date[date] = {int(cy): (float(e), float(r)) for cy, e, r in
@@ -704,7 +714,7 @@ def weekly_readings(estimates, min_days=MIN_DAYS_BACK, max_days=MAX_DAYS_BACK, s
                 if max(by_date[dates[j]]) > year:
                     year, gave_it = max(by_date[dates[j]]), dates[j]
         row = {"calendar_year": year, "revenue_growth": None, "eps_growth": None, "compared_report_date": None,
-               "revenue_growth_13w_earlier": None, "rev13": None, "bucket": None, "revenue_raised": None,
+               "revenue_growth_12w_earlier": None, "rev12": None, "bucket": None, "revenue_raised": None,
                "why_unknown": None}
         if year not in by_date[date]:
             row["why_unknown"] = (f"the report of {date.date()} leaves out CY {year}, which the report of "
@@ -732,10 +742,10 @@ def weekly_readings(estimates, min_days=MIN_DAYS_BACK, max_days=MAX_DAYS_BACK, s
         else:
             before = by_date[earlier][year][1]
             row["compared_report_date"] = earlier
-            row["revenue_growth_13w_earlier"] = before
-            row["rev13"] = round(rev - before, 2)
-            row["bucket"] = bucket(row["rev13"], minus_one_is_big=spec_rule)
-            row["revenue_raised"] = bool(row["rev13"] >= RAISED_PTS)
+            row["revenue_growth_12w_earlier"] = before
+            row["rev12"] = round(rev - before, 2)
+            row["bucket"] = bucket(row["rev12"], minus_one_is_big=spec_rule)
+            row["revenue_raised"] = bool(row["rev12"] >= RAISED_PTS)
         out.append(row)
     return pd.DataFrame(out, index=pd.DatetimeIndex(dates, name="report_date"), columns=READING_COLUMNS,
                         dtype=object)
@@ -745,7 +755,7 @@ def revenue_signal(estimates, as_of):
     """The reading of spec 5.4 as known at the close of as_of. A report dated after as_of is not read.
 
     Returns a dict: report_date, calendar_year, revenue_growth, eps_growth, compared_report_date,
-    revenue_growth_13w_earlier, rev13, bucket, revenue_raised (True, False, or None = unknown), why_unknown
+    revenue_growth_12w_earlier, rev12, bucket, revenue_raised (True, False, or None = unknown), why_unknown
     and age_days (as_of minus report date). Every value is None when no report is dated on or before as_of.
     The caller decides how old a report may be (the tracker: weekly_watch.FACTSET_MAX_AGE_DAYS)."""
     as_of = pd.Timestamp(as_of).normalize()
@@ -754,7 +764,8 @@ def revenue_signal(estimates, as_of):
     if known.empty:
         empty["why_unknown"] = f"no report dated on or before {as_of.date()}"
         return empty
-    # the newest report and the 105 days before it are all the reading needs (YEAR_MEMORY_DAYS is shorter)
+    # the newest report and the MAX_DAYS_BACK + 7 days before it are all the reading needs (YEAR_MEMORY_DAYS
+    # is shorter)
     newest = known["report_date"].max()
     window = known[known["report_date"] >= newest - pd.Timedelta(days=MAX_DAYS_BACK + 7)]
     last = weekly_readings(window).iloc[-1]
@@ -765,7 +776,7 @@ def revenue_signal(estimates, as_of):
 
 
 def raised_series(estimates, idx, max_age_days):
-    """revenue_raised on each day of idx as known at that close: True, False, or None when REV13 is unknown
+    """revenue_raised on each day of idx as known at that close: True, False, or None when REV12 is unknown
     or the newest report is more than max_age_days old. For the event study in toprisk.py."""
     readings = weekly_readings(estimates)
     out = pd.Series([None] * len(idx), index=idx, dtype=object)
@@ -797,12 +808,18 @@ def forward_outcomes(dates, closes, horizon=HORIZON_SESSIONS):
     return pd.DataFrame(rows, index=dates, columns=["ret", "low"])
 
 
-def backtest(estimates, closes, first="2018-09-01", last="2026-12-31", spec_rule=False):
-    """The spec 5.4 table: per REV13 bucket the number of weekly readings, the mean SPY return over the next
+def backtest(estimates, closes, first="2018-09-01", last="2026-12-31", spec_rule=False, weeks_13=False):
+    """The spec 5.4 table: per REV12 bucket the number of weekly readings, the mean SPY return over the next
     26 weeks and the share with a 10% drawdown within them. Returns (table, readings with outcomes).
-    spec_rule=True: the 84-to-98-day rule behind the table printed in the spec (see print_backtest)."""
+    The default is the signal's rule. spec_rule=True: the same window with the two habits of the script
+    behind the table printed in the spec. weeks_13=True: the 91-to-105-day rule used until 14 December 2026.
+    See print_backtest."""
+    if spec_rule and weeks_13:
+        raise ValueError("spec_rule and weeks_13 are two different tables: ask for one")
     if spec_rule:
         r = weekly_readings(estimates, SPEC_MIN_DAYS_BACK, SPEC_MAX_DAYS_BACK, spec_rule=True)
+    elif weeks_13:
+        r = weekly_readings(estimates, OLD_MIN_DAYS_BACK, OLD_MAX_DAYS_BACK)
     else:
         r = weekly_readings(estimates)
     r = r[(r.index >= pd.Timestamp(first)) & (r.index <= pd.Timestamp(last))]
@@ -812,7 +829,7 @@ def backtest(estimates, closes, first="2018-09-01", last="2026-12-31", spec_rule
     for name in BUCKETS:
         x = done[done["bucket"] == name]
         late = x[x.index >= pd.Timestamp("2021-07-01")]
-        rows.append({"REV13": name, "weeks": len(x),
+        rows.append({"REV12": name, "weeks": len(x),
                      "spy_next_26w_pct": round(x["ret"].mean() * 100, 1) if len(x) else None,
                      "p_10pct_drawdown": round((x["low"] <= DRAWDOWN).mean() * 100) if len(x) else None,
                      "weeks_since_mid_2021": len(late),
@@ -827,37 +844,43 @@ def load_spy(path=None, column="Close"):
     return d[column].dropna().sort_index()
 
 
-def print_backtest(folder, spy_path=None, column="Close", spec_rule=False):
-    """Print the table. The default is the rule of the module text (13 to 15 weeks, the signal's rule).
+def print_backtest(folder, spy_path=None, column="Close", spec_rule=False, weeks_13=False):
+    """Print the table. The default is the rule of the module text (12 to 14 weeks, the signal's rule).
 
-    spec_rule=True shows where the table printed in spec 5.4 comes from. That table was made with another
-    rule: the earlier report is the newest one that has the year and is 84 to 98 days older (12 weeks when
-    reports are weekly), the reading follows the report's own latest year, and exactly -1.0 is "Cut > 1 pt".
-    With that rule and the owner's own data the spec table comes out exactly (checked 14 December 2026;
-    the owner's data differ from estimates.csv in three reports: 29 April 2022 not read, 9 September 2022
-    read as CY 2022 = 10.8, 15 December 2022 not found). On estimates.csv a few readings move."""
+    spec_rule=True shows where the table printed in spec 5.4 comes from. The script behind it used the same
+    window (the nearest report that has the year, 84 to 98 days back between the Fridays of the two weeks)
+    and two habits the signal does not take: the reading follows the report's own latest year, and exactly
+    -1.0 is "Cut > 1 pt". With these and the owner's own readings (29 April 2022 not read, 9 September 2022
+    read as CY 2022 = 10.8, 15 December 2022 not found) the week counts and the drawdown shares of all five
+    rows of the spec's table come out (checked again on 15 December 2026 with data/SPY.csv; two of the five
+    mean returns came out 0.1 higher than printed). On estimates.csv a few readings move.
+
+    weeks_13=True prints the table of the rule the signal used until 14 December 2026 (91 to 105 days)."""
     est = load_estimates(folder)
-    table, r = backtest(est, load_spy(spy_path, column), spec_rule=spec_rule)
+    table, r = backtest(est, load_spy(spy_path, column), spec_rule=spec_rule, weeks_13=weeks_13)
     done = r[r["ret"].notna()]
     if spec_rule:
-        print(f"Rule behind the spec's table: earlier report {SPEC_MIN_DAYS_BACK} to {SPEC_MAX_DAYS_BACK} days "
-              f"back (12 weeks), the report's own latest year, -1.0 is 'Cut > 1 pt'. NOT the signal's rule.")
+        print(f"As the spec's table was made: earlier report {SPEC_MIN_DAYS_BACK} to {SPEC_MAX_DAYS_BACK} days "
+              f"back (12 to 14 weeks), the report's own latest year, -1.0 is 'Cut > 1 pt'. NOT the signal's rule.")
+    elif weeks_13:
+        print(f"The rule used until 14 December 2026: earlier report {OLD_MIN_DAYS_BACK} to {OLD_MAX_DAYS_BACK} "
+              f"days back (13 to 15 weeks). NOT the signal's rule.")
     else:
-        print(f"The signal's rule: earlier report {MIN_DAYS_BACK} to {MAX_DAYS_BACK} days back (13 to 15 weeks). "
-              f"The spec's table used 84 to 98 days: see --spec-rule.")
+        print(f"The signal's rule: earlier report {MIN_DAYS_BACK} to {MAX_DAYS_BACK} days back (12 to 14 weeks). "
+              f"The old 13-week table: --13-weeks. The table as the spec's script made it: --spec-rule.")
     print(f"Weekly reports {r.index[0].date()} to {r.index[-1].date()}: {len(r)} "
           f"(spec: 380). With a full 26-week outcome: {len(done)}. SPY column: {column}.")
-    print(f"REV13 known: {int(r['rev13'].notna().sum())} readings; with an outcome: "
-          f"{int(done['rev13'].notna().sum())} (spec table total: {sum(v[0] for v in SPEC_TABLE.values())}).")
-    print(f"{'REV13':<18}{'weeks':>6}{'spec':>6}{'next 26w':>10}{'spec':>7}{'P(dd10)':>9}{'spec':>6}"
+    print(f"REV12 known: {int(r['rev12'].notna().sum())} readings; with an outcome: "
+          f"{int(done['rev12'].notna().sum())} (spec table total: {sum(v[0] for v in SPEC_TABLE.values())}).")
+    print(f"{'REV12':<18}{'weeks':>6}{'spec':>6}{'next 26w':>10}{'spec':>7}{'P(dd10)':>9}{'spec':>6}"
           f"{'  since mid-2021 (weeks, return, P)':<36}")
     for _, row in table.iterrows():
-        spec = SPEC_TABLE[row["REV13"]]
-        print(f"{row['REV13']:<18}{row['weeks']:>6}{spec[0]:>6}{row['spy_next_26w_pct']:>+9.1f}%{spec[1]:>+6.1f}%"
+        spec = SPEC_TABLE[row["REV12"]]
+        print(f"{row['REV12']:<18}{row['weeks']:>6}{spec[0]:>6}{row['spy_next_26w_pct']:>+9.1f}%{spec[1]:>+6.1f}%"
               f"{row['p_10pct_drawdown']:>8.0f}%{spec[2]:>5}%"
               f"  {row['weeks_since_mid_2021']}, {row['since_mid_2021_pct']}, {row['since_mid_2021_p_dd']}")
-    unknown = done[done["rev13"].isna()]
-    print(f"REV13 unknown, with an outcome: {len(unknown)} readings, mean next 26w "
+    unknown = done[done["rev12"].isna()]
+    print(f"REV12 unknown, with an outcome: {len(unknown)} readings, mean next 26w "
           f"{unknown['ret'].mean() * 100:+.1f}%")
     left_out = int(r["revenue_growth"].isna().sum())
     if left_out:
@@ -873,10 +896,10 @@ def reading_text(sig):
                 f"({sig['why_unknown']}); revenue_raised unknown")
     text = (f"report {sig['report_date'].date()}: CY {sig['calendar_year']} revenue {sig['revenue_growth']:+.1f}%, "
             f"earnings {sig['eps_growth']:+.1f}%")
-    if sig["rev13"] is None:
-        return text + f"; REV13 unknown ({sig['why_unknown']}); revenue_raised unknown"
-    return text + (f"; {sig['revenue_growth_13w_earlier']:.1f}% on {sig['compared_report_date'].date()}, "
-                   f"REV13 {sig['rev13']:+.1f} pt: {sig['bucket']}; revenue_raised {sig['revenue_raised']}")
+    if sig["rev12"] is None:
+        return text + f"; REV12 unknown ({sig['why_unknown']}); revenue_raised unknown"
+    return text + (f"; {sig['revenue_growth_12w_earlier']:.1f}% on {sig['compared_report_date'].date()}, "
+                   f"REV12 {sig['rev12']:+.1f} pt: {sig['bucket']}; revenue_raised {sig['revenue_raised']}")
 
 
 def main(argv=None):
@@ -888,7 +911,10 @@ def main(argv=None):
     ap.add_argument("--spy", default=None, help="SPY price file for --backtest (default: data/SPY.csv)")
     ap.add_argument("--adjusted", action="store_true", help="--backtest on the dividend-adjusted close")
     ap.add_argument("--spec-rule", action="store_true",
-                    help="--backtest with the 84-to-98-day rule that the table printed in spec 5.4 was made with")
+                    help="--backtest as the table printed in spec 5.4 was made: the signal's window, plus the "
+                         "report's own latest year and -1.0 as 'Cut > 1 pt'")
+    ap.add_argument("--13-weeks", dest="weeks_13", action="store_true",
+                    help="--backtest with the 91-to-105-day rule the signal used until 14 December 2026")
     ap.add_argument("--compare", default=None, metavar="DIR", help="compare the text extractors on the PDFs in DIR")
     a = ap.parse_args(argv)
     if a.compare:
@@ -899,7 +925,9 @@ def main(argv=None):
         print(f"{sum(r['agree'] for r in rows)} of {len(rows)} reports: both extractors give the same values")
         return 0
     if a.backtest:
-        print_backtest(a.dir, a.spy, "Adj Close" if a.adjusted else "Close", a.spec_rule)
+        if a.spec_rule and a.weeks_13:
+            ap.error("--spec-rule and --13-weeks are two different tables: ask for one")
+        print_backtest(a.dir, a.spy, "Adj Close" if a.adjusted else "Close", a.spec_rule, a.weeks_13)
         return 0
     est = load_estimates(a.dir)
     as_of = pd.Timestamp(a.as_of) if a.as_of else pd.Timestamp.today().normalize()

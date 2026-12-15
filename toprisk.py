@@ -8,16 +8,16 @@ Score (0-8, spec 5.1) counts divergences, active only while SPY is within 5% of 
   6 defensive  : rotation flag on (cyclicals/defensives below 200-day)
   7 late_cycle : real-time Sahm indicator up 0.15+ over 63 trading days
   8 revenue_raised : FactSet next-year revenue growth estimate up 0.25 pt or more against the same calendar
-                 year 13 weeks earlier (revenue_estimates.py, spec 5.4; added 14 December 2026)
+                 year 12 weeks earlier (revenue_estimates.py, spec 5.4 and Amendment 3; added 14 December 2026)
 High top-risk = score >= 3.  All data known at the close; trades lag two closes as in the engine.
 
     python toprisk.py [--revised-nfci] [--no-revenue]
 
-The eighth signal exists only from the first day a 13-week change can be computed from
-data/factset/estimates.csv (December 2018; the estimates start in September 2018). Before that day it is
+The eighth signal exists only from the first day a 12-week change can be computed from
+data/factset/estimates.csv (30 November 2018; the estimates start in September 2018). Before that day it is
 not counted, so the score there is the 7-signal score and revenue_raised is UNVALIDATED before then: the
 2007 to 2018 tops in the event study say nothing about it (spec checklist, last item). On a later day
-with no usable estimate (unknown 13-week change, or a newest report more than 13 days old) the
+with no usable estimate (unknown 12-week change, or a newest report more than 13 days old) the
 signal counts as off, as the hedging signal does. Without a usable estimates file the score has 7 signals and
 the output says so. --no-revenue gives the 7-signal score throughout: the study behind spec section 8.
 
