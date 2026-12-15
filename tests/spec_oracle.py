@@ -3,13 +3,22 @@
 It reads a data folder itself and imports nothing from the repo. The rules are plain loops over the days;
 pandas is used only to read files and for rolling means, medians, minima and maxima.
 Where the spec leaves a choice, the default of .planning/OPEN-QUESTIONS.md is used:
-  Q-01 the balance-sheet series for fed_easing is an argument (the backtest default is WALCL)
+  Q-01 the balance-sheet series for fed_easing is an argument (WSHOSHO since Amendment 2; WALCL before it)
   Q-08 a re-entry holds the floor on the fire day and the 40 days after it
   Q-10 a blank reverse-repo value is carried forward; only dates before the first value count as 0
   Q-11 the VIX median and the credit average are rolled on trading days
 Amendment 1 (13 December 2026): the finance flag uses the NFCI as published at the time. nfci="point_in_time"
 reads vintage/NFCI.csv; nfci="revised" is section 4.1 as first written, on today's revised history.
+Amendment 2 (14 December 2026), from its text:
+  Q-01 fed_easing reads WSHOSHO
+  Q-09 trend, the 20-day low, realized volatility, rotation and breadth use the price close (signal_column
+       "Close"); the returns use the dividend-adjusted close (price_column "Adj Close")
+  Q-13 a Sahm value counts from the close of the day it was published: the day in vintage/SAHMREALTIME_dates.csv,
+       or for a month before that file's first month the jobs-report day of events.json that falls in the next
+       calendar month; a month in neither counts from 36 days after the 1st. sahm="lag36" is the rule before.
 """
+import datetime
+import json
 import math
 import os
 
@@ -80,6 +89,46 @@ def finance_as_published(folder, revised, days):
     return pd.Series(out, days)
 
 
+def sahm_as_published(folder, days):
+    """Amendment 2, from its text: each Sahm value from the close of its publication day."""
+    published = {}                                  # observation month "YYYY-MM-01" -> publication day
+    with open(os.path.join(folder, "vintage", "SAHMREALTIME_dates.csv")) as f:
+        lines = f.read().split()
+    for line in lines[1:]:
+        day, month = line.split(",")
+        published[month] = day
+    first_alfred_month = min(published)
+    jobs = json.load(open(os.path.join(folder, "events.json")))["jobs"]
+    per_calendar_month = {}
+    for day in jobs:
+        per_calendar_month.setdefault(day[:7], []).append(day)
+    for calendar_month, found in per_calendar_month.items():
+        if len(found) != 1:
+            continue
+        year, month = int(calendar_month[:4]), int(calendar_month[5:])
+        year, month = (year - 1, 12) if month == 1 else (year, month - 1)
+        reported = "%04d-%02d-01" % (year, month)
+        if reported < first_alfred_month:
+            published[reported] = found[0]
+    d = fred_rows(folder, "SAHMREALTIME")
+    known = []                                      # (day the value counts from, observation date, value)
+    for date, value in zip(d["date"], d["value"]):
+        key = date.strftime("%Y-%m-%d")
+        if key in published:
+            start = datetime.date.fromisoformat(published[key])
+        else:
+            start = date.date() + datetime.timedelta(days=36)
+        known.append((start, date.date(), value))
+    known.sort()
+    out = []
+    position = -1
+    for day in days:
+        while position + 1 < len(known) and known[position + 1][0] <= day.date():
+            position += 1
+        out.append(np.nan if position < 0 else known[position][2])
+    return pd.Series(out, days)
+
+
 def base_exposure(n, nfast, calm):
     """Section 4.3, copied from the spec."""
     if nfast == 0:
@@ -91,17 +140,26 @@ def base_exposure(n, nfast, calm):
     return 0.00
 
 
-def run(folder, calm=2.0, vol_exit=True, fed_series="WALCL", price_column="Adj Close", nfci="point_in_time"):
-    spy = closes(folder, "SPY", price_column)
-    days = spy.index
+def run(folder, calm=2.0, vol_exit=True, fed_series="WSHOSHO", price_column="Adj Close", nfci="point_in_time",
+        signal_column="Close", sahm="published"):
+    """price_column: the closes the returns are taken from. signal_column: the closes the signals are worked
+    out on (Amendment 2: "Close"; before it "Adj Close")."""
+    spy_total = closes(folder, "SPY", price_column)
+    days = spy_total.index
     size = len(days)
-    sectors = pd.DataFrame({t: closes(folder, t, price_column).reindex(days) for t in SECTORS})
+    spy = closes(folder, "SPY", signal_column).reindex(days)
+    sectors = pd.DataFrame({t: closes(folder, t, signal_column).reindex(days) for t in SECTORS})
 
     baa = daily(folder, "BAA10Y", days)
     vix = daily(folder, "VIXCLS", days)
     dff = daily(folder, "DFF", days)
     dgs2 = daily(folder, "DGS2", days)
-    sahm = daily(folder, "SAHMREALTIME", days)
+    if sahm == "published":
+        sahm = sahm_as_published(folder, days)
+    elif sahm == "lag36":
+        sahm = daily(folder, "SAHMREALTIME", days)
+    else:
+        raise ValueError(sahm)
 
     # finance: on the weekly rows, then aligned
     w = fred_rows(folder, "NFCI")
@@ -138,8 +196,9 @@ def run(folder, calm=2.0, vol_exit=True, fed_series="WALCL", price_column="Adj C
     vix_median = vix.rolling(252).median()
     spy_mean = spy.rolling(200).mean()
     ratio_mean = ratio.rolling(200).mean()
-    spy_ret = spy / spy.shift(1) - 1
-    rv10 = spy_ret.rolling(10).std() * math.sqrt(252)
+    spy_ret = spy_total / spy_total.shift(1) - 1
+    signal_ret = spy / spy.shift(1) - 1
+    rv10 = signal_ret.rolling(10).std() * math.sqrt(252)
     rv_median = rv10.rolling(252).median()
     vix_high = vix.rolling(20).max()
     baa_high = baa.rolling(20).max()
@@ -225,7 +284,7 @@ def run(folder, calm=2.0, vol_exit=True, fed_series="WALCL", price_column="Adj C
         r = pos * spy_ret.iloc[k] + max(1 - pos, 0) * rate / 252 - max(pos - 1, 0) * (rate + 0.015) / 252
         strat.append(r - change * 0.0002)
     out["held"] = position
-    out["spy"] = spy
+    out["spy"] = spy_total
     out["spy_ret"] = spy_ret
     out["strat_ret"] = strat
     out["core_liq_13w"] = core13

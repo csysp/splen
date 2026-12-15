@@ -243,10 +243,11 @@ def test_the_default_rules_use_the_point_in_time_flag(inputs, vintages, syntheti
 
 
 def test_without_the_vintage_file_the_default_fails_and_names_the_command(inputs, synthetic_dir, tmp_path):
-    """No silent fall-back to revised data. The revised rule still runs, and never opens data/vintage/."""
+    """No silent fall-back to revised data. The revised rule still runs, and never opens the NFCI vintage file.
+    (The vintage folder also holds the Sahm publication days since Amendment 2, so only the NFCI file goes.)"""
     folder = str(tmp_path / "data")
     shutil.copytree(synthetic_dir, folder)
-    shutil.rmtree(os.path.join(folder, "vintage"))
+    os.remove(strategy.vintage_path(folder))
     with pytest.raises(FileNotFoundError, match="python fetch_data.py --vintage"):
         strategy.build(P, folder)
     with pytest.raises(FileNotFoundError, match="python fetch_data.py --vintage"):

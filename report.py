@@ -3,9 +3,16 @@
     python report.py                          # current spec rules: 200% on zero-flag days, volatility exit on
     python report.py --green 1.3 --no-volexit # the earlier 130% rules
     python report.py --revised-nfci           # the rule before Amendment 1: today's revised NFCI history
+    python report.py --before-amendment-2     # the three inputs before Amendment 2, all at once; or one at a time:
+    python report.py --walcl                  #   fed_easing from total Fed assets (WALCL), not WSHOSHO
+    python report.py --total-return-signals   #   signals on dividend-adjusted closes, not price closes
+    python report.py --sahm-lag36             #   Sahm known 36 days after the 1st, not from its publication day
 
 Since Amendment 1 (13 December 2026) the finance flag reads the NFCI as published at the time from
 2011-05-25 on (data/vintage/NFCI.csv), and today's revised history before that date.
+Since Amendment 2 (14 December 2026) fed_easing reads WSHOSHO, the signals (trend, 20-day low, realized
+volatility, rotation, breadth) use price closes, and each Sahm value counts from its publication day.
+Returns, equity and the SPY benchmark are total-return, as before.
 
 Sharpe is shown raw (as in the build record) and excess of cash (fed funds). The matched benchmarks
 are constant SPY/cash mixes at the strategy's average exposure and at its volatility.
@@ -55,15 +62,38 @@ def drift_ret(pos, spy, dff, spread=MARGIN_SPREAD):
     return pd.Series(out, pos.index), pd.Series(lev, pos.index)
 
 
+def sahm_coverage_text():
+    """One sentence on where the Sahm publication days come from and which months fall back to the fixed lag."""
+    table = strategy.sahm_publication_table()
+    months = strategy.fred_raw(strategy.SAHM_SERIES)["date"]
+    first, last = table["observation_date"].min(), table["observation_date"].max()
+    return (f"Sahm known from its publication day for {first:%Y-%m} to {last:%Y-%m} "
+            f"({int((table['source'] == 'jobs report').sum())} months from jobs-report days, "
+            f"{int((table['source'] == 'ALFRED').sum())} from ALFRED); the {int((months < first).sum())} months "
+            f"before and the {int((months > last).sum())} months after count from 36 days after the 1st")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--green", type=float, default=2.0, help="exposure on zero-flag days (default 2.0, spec D5)")
     ap.add_argument("--no-volexit", action="store_true", help="turn the volatility exit (spec D6) off")
     ap.add_argument("--revised-nfci", action="store_true",
                     help="finance flag from today's revised NFCI history (the rule before Amendment 1)")
+    ap.add_argument("--walcl", action="store_true",
+                    help="fed_easing from total Fed assets, WALCL (the backtest before Amendment 2)")
+    ap.add_argument("--total-return-signals", action="store_true",
+                    help="signals on dividend-adjusted closes (the backtest before Amendment 2)")
+    ap.add_argument("--sahm-lag36", action="store_true",
+                    help="Sahm known 36 days after the 1st of its month (the rule before Amendment 2)")
+    ap.add_argument("--before-amendment-2", action="store_true", help="the three options above together")
     a = ap.parse_args()
     nfci = "revised" if a.revised_nfci else strategy.Params().nfci_source
-    df = ref.build(final=True, calm=a.green, volexit=not a.no_volexit, nfci=nfci).loc["2005-01-01":]
+    old = a.before_amendment_2
+    fed_series = "WALCL" if a.walcl or old else RULES.fed_easing_series
+    signals = "total_return" if a.total_return_signals or old else RULES.signal_prices
+    sahm = "lag36" if a.sahm_lag36 or old else RULES.sahm_dates
+    df = ref.build(final=True, calm=a.green, volexit=not a.no_volexit, nfci=nfci, fed_series=fed_series,
+                   signals=signals, sahm=sahm).loc["2005-01-01":]
     idx = df.index
     dff = strategy.asof(strategy.fred_raw("DFF"), idx) / 100; rf = dff / DAYS
     spy = df["spy_ret"]
@@ -79,6 +109,10 @@ def main():
         series["strategy, margin at fed funds + 3%"] = model_ret(held, spy, dff, 0.03)
     print(f"{idx[0].date()} to {idx[-1].date()}, {len(df)} days; exposure on zero-flag days = {a.green:.0%}; volatility exit {'off' if a.no_volexit else 'on'}; "
           f"NFCI {'revised history (before Amendment 1)' if a.revised_nfci else 'as published at the time from 2011-05-25'}")
+    print(f"fed_easing series {fed_series}; signals on {'dividend-adjusted' if signals == 'total_return' else 'price'} closes; "
+          + ("Sahm known 36 days after the 1st" if sahm == "lag36" else sahm_coverage_text())
+          + ("" if (fed_series, signals, sahm) == (RULES.fed_easing_series, RULES.signal_prices, RULES.sahm_dates)
+             else "  [NOT the current rules: an input from before Amendment 2]"))
     rows = {(nm, lab): st(r.loc[sl], rf) for nm, sl in PERIODS for lab, r in series.items()}
     print(pd.DataFrame(rows).T.round(2).to_string())
     yrs = len(df) / DAYS

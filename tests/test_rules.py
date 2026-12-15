@@ -62,8 +62,10 @@ def test_params_are_the_spec_numbers():
         vol_exit_on=True, vol_exit_window=10, vol_exit_mult=2.0, vol_exit_median_window=252,
         crush_ratio=0.7, crush_window=20, crush_min_high=25.0, breadth_window=10, breadth_high=0.8, breadth_low=0.2,
         credit_turn_window=20, credit_turn_drop=0.15, fed_funds_drop=-0.25, fed_funds_window=21,
-        fed_easing_series="WALCL", fed_assets_weeks=4, fed_assets_rise=0.03,
+        fed_easing_series="WSHOSHO",                  # Amendment 2 (14 December 2026), Q-01
+        fed_assets_weeks=4, fed_assets_rise=0.03,
         gate_yield_drop=-0.25, gate_yield_window=21, gate_sahm_max=0.30, gate_yield_leg_on=True,
+        sahm_dates="published", signal_prices="price",     # Amendment 2, Q-13 and Q-09
         override_min_stress=2, override_min_recovery=2, override_days=40, override_low_window=20, override_floor=1.00,
         execution_lag=2, margin_spread=0.015, cost=0.0002)
     assert dataclasses.asdict(S.Params()) == expected
@@ -589,3 +591,146 @@ def test_asof_uses_a_value_only_from_its_public_date():
     got = S.asof(raw, idx)
     assert np.isnan(got.iloc[0])
     assert list(got.iloc[1:]) == [1.0, 1.0, 2.0, 2.0]
+
+
+# ------------------------------------------------------------------ Amendment 2 (Q-09): the closes behind the signals
+def test_signals_follow_signal_spy_and_returns_follow_spy():
+    """Trend, realized volatility and the 20-day low read Inputs.signal_spy when it is given. The return reads
+    Inputs.spy. Here the return closes rise 0.1% a day and the signal closes fall 0.1% a day."""
+    size = 300
+    idx = days(size)
+    rising = pd.Series(100 * 1.001 ** np.arange(size), idx)
+    falling = pd.Series(100 * 0.999 ** np.arange(size), idx)
+    inp = calm_inputs(size, spy=rising, signal_spy=falling)
+    assert S.signal_closes(inp) is falling
+    assert S.signal_closes(calm_inputs(size, spy=rising)) is rising        # no signal closes: the return closes
+    df = S.run(inp, P)
+    assert df["trend"].iloc[-1]                                           # the signal close is below its 200-day mean
+    assert not S.run(calm_inputs(size, spy=rising), P)["trend"].iloc[-1]
+    assert df["spy_ret"].iloc[-1] == pytest.approx(0.001, abs=1e-12)      # the return is the rising one
+    assert df["spy"].equals(rising)
+    assert S.new_low(falling, P).iloc[-1] and not S.new_low(rising, P).iloc[-1]
+
+
+def test_the_volatility_exit_reads_the_signal_closes():
+    size = 300
+    idx = days(size)
+    flat = pd.Series(100.0 + 0.01 * np.arange(size), idx)
+    shaken = flat.copy()
+    shaken.iloc[-6:] = [100, 90, 100, 90, 100, 90]
+    assert S.run(calm_inputs(size, spy=flat, signal_spy=shaken), P)["vol_exit"].iloc[-1]
+    assert not S.run(calm_inputs(size, spy=shaken, signal_spy=flat), P)["vol_exit"].iloc[-1]
+
+
+# ------------------------------------------------------------------ Amendment 2 (Q-13): Sahm publication days
+def sahm_table(rows):
+    return pd.DataFrame([(pd.Timestamp(m), pd.Timestamp(d), "ALFRED") for m, d in rows],
+                        columns=["observation_date", "publication_date", "source"])
+
+
+def test_a_sahm_value_counts_from_its_publication_day_or_from_36_days_after_the_first():
+    table = sahm_table([("2024-09-01", "2024-10-25"), ("2024-10-01", "2024-11-01")])
+    months = pd.to_datetime(["2024-08-01", "2024-09-01", "2024-10-01", "2024-11-01"])
+    got, dated = S.sahm_public_days(months, table)
+    # August and November are not in the table: 1st + 36 days
+    assert [str(d.date()) for d in got] == ["2024-09-06", "2024-10-25", "2024-11-01", "2024-12-07"]
+    assert list(dated) == [False, True, True, False]
+
+
+def test_a_sahm_value_is_used_on_its_publication_day_and_not_the_session_before():
+    """September's value came out 18 days after its 36-day date. It counts from the close of that day."""
+    table = sahm_table([("2024-09-01", "2024-10-25"), ("2024-10-01", "2024-11-01")])
+    raw = pd.DataFrame({"date": pd.to_datetime(["2024-08-01", "2024-09-01", "2024-10-01"]), "v": [0.1, 0.5, 0.2]})
+    idx = pd.bdate_range("2024-09-02", "2024-11-08")
+    got = S.asof(S.sahm_rows_as_published(raw, table), idx)
+    assert np.isnan(got.loc["2024-09-05"]) and got.loc["2024-09-06"] == 0.1        # August: the fixed lag
+    assert got.loc["2024-10-07"] == 0.1 and got.loc["2024-10-24"] == 0.1          # not on the 36-day date
+    assert got.loc["2024-10-25"] == 0.5                                           # the publication day itself
+    assert got.loc["2024-10-31"] == 0.5 and got.loc["2024-11-01"] == 0.2
+    raw["public"] = raw["date"] + pd.Timedelta(days=36)
+    assert S.asof(raw, idx).loc["2024-10-07"] == 0.5                              # the rule before: 18 days early
+
+
+def test_two_sahm_months_published_on_one_day_give_the_later_month():
+    table = sahm_table([("2025-09-01", "2025-11-20"), ("2025-10-01", "2025-11-20")])
+    raw = pd.DataFrame({"date": pd.to_datetime(["2025-08-01", "2025-09-01", "2025-10-01"]), "v": [0.1, 0.2, 0.3]})
+    got = S.asof(S.sahm_rows_as_published(raw, table), pd.bdate_range("2025-11-17", "2025-11-21"))
+    assert got.loc["2025-11-19"] == 0.1 and got.loc["2025-11-20"] == 0.3
+
+
+def write_sahm_sources(folder, alfred_rows, jobs):
+    import json
+    import os
+    os.makedirs(os.path.join(folder, "vintage"), exist_ok=True)
+    with open(os.path.join(folder, "vintage", "SAHMREALTIME_dates.csv"), "w") as f:
+        f.write("publication_date,observation_date\n" + "".join(f"{d},{m}\n" for d, m in alfred_rows))
+    with open(os.path.join(folder, "events.json"), "w") as f:
+        json.dump({"jobs": jobs}, f)
+
+
+def test_sahm_publication_table_takes_alfred_first_and_the_jobs_days_before_it(tmp_path):
+    folder = str(tmp_path)
+    write_sahm_sources(folder, [("2020-03-06", "2020-02-01"), ("2020-04-20", "2020-03-01")],
+                       ["2019-12-06", "2020-01-10", "2020-02-07", "2020-03-06", "2020-04-03", "2020-05-08"])
+    table = S.sahm_publication_table(folder)
+    got = [(str(m.date()), str(d.date()), s) for m, d, s in table.itertuples(index=False)]
+    assert got == [("2019-11-01", "2019-12-06", "jobs report"),      # the report of a month is for the month before
+                   ("2019-12-01", "2020-01-10", "jobs report"),
+                   ("2020-01-01", "2020-02-07", "jobs report"),
+                   ("2020-02-01", "2020-03-06", "ALFRED"),
+                   ("2020-03-01", "2020-04-20", "ALFRED")]             # not 2020-04-03: ALFRED wins
+    # April 2020 is after the ALFRED file's last month and is not taken from the jobs list (2020-05-08)
+    days, dated = S.sahm_public_days(pd.to_datetime(["2020-03-01", "2020-04-01", "2019-10-01"]), table)
+    assert [str(d.date()) for d in days] == ["2020-04-20", "2020-05-07", "2019-11-06"]
+    assert list(dated) == [True, False, False]
+    cut = S.sahm_publication_table(folder, today="2020-03-06")       # the tracker's run date
+    assert str(cut["publication_date"].max().date()) == "2020-03-06" and len(cut) == 4
+
+
+def test_a_calendar_month_with_two_jobs_reports_is_not_mapped(tmp_path):
+    folder = str(tmp_path)
+    write_sahm_sources(folder, [("2021-01-08", "2020-12-01")], ["2020-10-02", "2020-11-06", "2020-11-27"])
+    table = S.sahm_publication_table(folder)
+    assert [str(m.date()) for m in table["observation_date"]] == ["2020-09-01", "2020-12-01"]
+
+
+def test_sahm_sources_that_cannot_be_right_are_errors(tmp_path):
+    import os
+    folder = str(tmp_path)
+    with pytest.raises(FileNotFoundError, match="python fetch_data.py --vintage"):
+        S.sahm_publication_table(folder)
+    write_sahm_sources(folder, [("2020-03-06", "2020-02-01")], ["2020-02-07"])
+    os.remove(os.path.join(folder, "events.json"))
+    with pytest.raises(FileNotFoundError, match="events.json"):
+        S.sahm_publication_table(folder)
+    write_sahm_sources(folder, [("2020-02-20", "2020-02-01")], ["2020-02-07"])      # dated inside its own month
+    with pytest.raises(ValueError, match="before the month was over"):
+        S.sahm_publication_table(folder)
+    write_sahm_sources(folder, [("2020-03-06", "2020-02-01"), ("2020-03-13", "2020-02-01")], ["2020-02-07"])
+    with pytest.raises(ValueError, match="two rows for one observation month"):
+        S.sahm_publication_table(folder)
+    write_sahm_sources(folder, [("2020-03-06", "February")], ["2020-02-07"])
+    with pytest.raises(ValueError, match="cannot be read"):
+        S.sahm_publication_table(folder)
+    with open(os.path.join(folder, "vintage", "SAHMREALTIME_dates.csv"), "w") as f:
+        f.write("date,value\n2020-03-06,1\n")
+    with pytest.raises(ValueError, match="not a publication-date file"):
+        S.sahm_publication_table(folder)
+
+
+def test_without_the_publication_days_the_default_fails_and_the_fixed_lag_still_runs(tmp_path):
+    """No silent fall-back to the 36-day lag for the whole history."""
+    import os
+    import shutil
+    import synthetic
+    folder = str(tmp_path / "data")
+    synthetic.write_dataset(folder)
+    whole = S.build(S.Params(sahm_dates="lag36"), folder)
+    os.remove(S.sahm_dates_path(folder))
+    with pytest.raises(FileNotFoundError, match="python fetch_data.py --vintage"):
+        S.load_inputs(S.Params(), folder)
+    pd.testing.assert_frame_equal(S.build(S.Params(sahm_dates="lag36"), folder), whole)
+    shutil.rmtree(os.path.join(folder, "vintage"))
+    with pytest.raises(FileNotFoundError):
+        S.build(S.Params(sahm_dates="lag36"), folder)                  # the NFCI vintages are still needed
+    S.build(S.Params(sahm_dates="lag36", nfci_source="revised"), folder)

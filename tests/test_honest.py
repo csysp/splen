@@ -363,9 +363,59 @@ def test_sahm_is_known_from_the_jobs_report_day(market, synthetic_dir):
     assert inputs.sahm.loc["2025-11-19"] == value.loc["2025-08-01"]       # nothing came out during the shutdown
     assert inputs.sahm.loc["2025-11-20"] == value.loc["2025-10-01"]       # September and October on one day
     assert not inputs.sahm.equals(market.inputs.sahm)
+    # the lag table is taken from the publication days the baseline reads (Amendment 2); in the synthetic data
+    # September 2024 came out 18 days after its 36-day date and every other month between 8 days before it
+    # and 1 day after it (the first Friday of the next month)
     lag = H.sahm_lag_days(market)
-    assert lag.loc["2025-09-01"] == 44                        # 2025-11-20 against 2025-10-07
-    assert lag.drop(pd.Timestamp("2025-09-01")).abs().max() <= 15
+    assert lag.loc["2024-09-01"] == 18
+    others = lag.drop(pd.Timestamp("2024-09-01"))
+    assert others.max() == 1 and others.min() == -8 and len(lag) > 80
+
+
+def test_the_baseline_sahm_is_the_published_one_and_the_variant_is_the_fixed_lag(market, synthetic_dir):
+    """Amendment 2 (Q-13): the baseline counts each value from its publication day; the variant row is the
+    rule before, 36 days after the 1st."""
+    assert H.RULES.sahm_dates == "published"
+    raw = strategy.fred_raw("SAHMREALTIME", data_dir=synthetic_dir)
+    old = H.sahm_lag36_inputs(market)
+    assert old.sahm.equals(strategy.asof(raw, market.inputs.spy.index))
+    assert old.sahm.equals(strategy.load_inputs(strategy.Params(sahm_dates="lag36"), synthetic_dir).sahm)
+    assert not old.sahm.equals(market.inputs.sahm)
+    value = raw.set_index("date")["v"]
+    assert market.inputs.sahm.loc["2024-10-24"] == value.loc["2024-08-01"]      # published on 25 October
+    assert market.inputs.sahm.loc["2024-10-25"] == value.loc["2024-09-01"]
+    assert old.sahm.loc["2024-10-07"] == value.loc["2024-09-01"]               # the fixed lag: 18 days early
+    cover = H.sahm_coverage(market)
+    assert str(cover["first"].date()) == synthetic.FIRST_JOBS_MONTH
+    assert str(cover["first_alfred"].date()) == synthetic.FIRST_ALFRED_MONTH
+    assert cover["after"] == 0 and cover["before"] == cover["undated"] > 200
+
+
+def test_amendment_2_variants_are_the_inputs_as_they_were(market, synthetic_dir):
+    """Each row of the Amendment 2 section is the baseline with one input, or all three, put back."""
+    assert (H.RULES.fed_easing_series, H.RULES.signal_prices, H.RULES.sahm_dates) == ("WSHOSHO", "price", "published")
+    assert H.BEFORE_AMENDMENT_2 == dict(fed_easing_series="WALCL", signal_prices="total_return", sahm_dates="lag36")
+    for key, value in H.BEFORE_AMENDMENT_2.items():
+        assert getattr(H.RULES_BEFORE, key) == value
+    frames = H.amendment_2_frames(market)
+    assert list(frames)[-1] == "all three as before Amendment 2" and len(frames) == 4
+    for label, old in H.A2_VARIANTS.items():
+        want = strategy.build(dataclasses.replace(H.RULES, **old), synthetic_dir)
+        assert frames[label].equals(want), label
+    cases = H.amendment_2_cases(market, frames)
+    assert list(cases)[0] == H.A2_BASELINE and cases[H.A2_BASELINE].equals(H.baseline_return(market))
+    for label, frame in frames.items():
+        assert cases[label].equals(frame["strat_ret"].loc[market.index])
+    realistic = H.amendment_2_cases(market, frames, H.REALISTIC)
+    assert realistic[H.A2_BASELINE].equals(H.case_return(market, H.REALISTIC))
+    label = "fed_easing from WALCL (before Amendment 2)"
+    assert realistic[label].equals(H.case_return(market, H.REALISTIC, frames[label]["target"]))
+    table = H.amendment_2_changed_table(market, frames).set_index("case")
+    assert table.loc[label, "days a stress flag differs"] == 0           # fed_easing is a recovery flag
+    assert table.loc[label, "days target differs"] > 0
+    assert table.loc["signals on dividend-adjusted closes (before Amendment 2)", "days a stress flag differs"] > 0
+    assert table.loc[H.SAHM_LAG36_LABEL, "days a stress flag differs"] == 0
+    assert (table["baseline fires"] == int(market.frame.loc[market.index, "reentry_fired"].sum())).all()
 
 
 def test_data_cases_only_change_what_they_say(market):
@@ -373,7 +423,7 @@ def test_data_cases_only_change_what_they_say(market):
     assert list(cases)[0] == "baseline data handling"
     assert cases["baseline data handling"].equals(H.baseline_return(market))
     table = H.changed_days_table(market, frames).set_index("case")
-    sahm_row = table.loc["Sahm value known on the jobs-report day"]
+    sahm_row = table.loc[H.SAHM_LAG36_LABEL]
     assert sahm_row["days liquidity flag differs"] == 0       # the Sahm value is not in the liquidity flag
     rrp_frame = frames["reverse-repo blanks counted as zero"]
     for flag in ["credit", "finance", "vol", "trend", "rotation"]:
@@ -486,38 +536,64 @@ def test_output_has_the_nfci_section_and_the_variant_rows(market):
     combined = [s for s in parts if s.title == "i. Combined cases"][0]
     for label in H.NFCI_LABELS.values():                    # the other flags are quoted in one note each
         assert any(label in note and "realistic margin account" in note for note in combined.notes)
-    assert "Amendment 1" in parts[0].notes[2]
+    assert "Amendment 1" in parts[0].notes[2] and "Amendment 2" in parts[0].notes[3]
+    titles = [s.title for s in parts]
+    for title in ["Amendment 2 inputs (Q-01, Q-09, Q-13): spec 4.8 account",
+                  "Amendment 2 inputs: realistic margin account",
+                  "Amendment 2 inputs: days changed against the baseline"]:
+        assert title in titles
+    a2 = parts[titles.index("Amendment 2 inputs (Q-01, Q-09, Q-13): spec 4.8 account")]
+    assert list(dict.fromkeys(a2.table["case"])) == [H.A2_BASELINE] + list(H.A2_VARIANTS)
 
 
 def test_real_data_baseline_row_and_nfci_variant_rows(real_dir):
-    """The baseline row on the real data is the amended 15.25 / -22.87; the revised row is the 15.83 / -20.68
-    reported before Amendment 1."""
+    """The baseline row on the real data is 14.82 / -22.16 since Amendment 2. With the three inputs as before
+    it, the row is the 15.25 / -22.87 of Amendment 1. The revised-NFCI row, 15.83 / -20.68 before Amendment 2,
+    is 15.35 / -20.23 on the new inputs."""
     if not os.path.exists(strategy.vintage_path(real_dir)):
         pytest.skip("data/vintage/NFCI.csv not present")
     m = H.load_market(real_dir)
     if str(m.index[-1].date()) != "2026-12-11":
         pytest.skip("the real data is not the set the reported figures were made on")
     row = H.summary({"baseline": H.baseline_return(m)}, m).iloc[0]
-    assert round(row["return %/yr"], 2) == 15.25
-    assert round(row["max drawdown %"], 2) == -22.87
-    assert round(row["Sharpe excess"], 2) == 0.81
+    assert round(row["return %/yr"], 2) == 14.82
+    assert round(row["max drawdown %"], 2) == -22.16
+    assert round(row["Sharpe excess"], 2) == 0.78
+    a2_frames = H.amendment_2_frames(m)
+    a2 = H.summary(H.amendment_2_cases(m, a2_frames), m).set_index(["case", "period"])
+    want = {"fed_easing from WALCL (before Amendment 2)": (14.86, -22.16),
+            "signals on dividend-adjusted closes (before Amendment 2)": (15.13, -22.87),
+            H.SAHM_LAG36_LABEL: (14.82, -22.16),
+            "all three as before Amendment 2": (15.25, -22.87)}
+    for label, (ret, drawdown) in want.items():
+        got = a2.loc[(label, "2005-end")]
+        assert (round(got["return %/yr"], 2), round(got["max drawdown %"], 2)) == (ret, drawdown), label
+    realistic = H.summary(H.amendment_2_cases(m, a2_frames, H.REALISTIC), m).set_index(["case", "period"])
+    assert round(realistic.loc[(H.A2_BASELINE, "2005-end"), "return %/yr"], 2) == 13.23
+    assert round(realistic.loc[("all three as before Amendment 2", "2005-end"), "return %/yr"], 2) == 13.66
+    changed = H.amendment_2_changed_table(m, a2_frames).set_index("case")
+    assert list(changed["days target differs"]) == [18, 132, 0, 143]
+    assert list(changed["re-entry fires"]) == [28, 30, 34, 26] and (changed["baseline fires"] == 34).all()
+    assert changed.loc[H.SAHM_LAG36_LABEL, "days re-entry gate differs"] == 0
+    lag = H.sahm_lag_days(m)
+    assert (int((lag > 0).sum()), int((lag == 0).sum()), int((lag < 0).sum()), int(lag.max())) == (52, 36, 175, 44)
     first = H.first_vintage_day(m)
     assert str(first.date()) == "2011-05-25"
     flags = H.nfci_variant_flags(m)
     cases, frames = H.nfci_choice_cases(m, flags)
     table = H.summary(cases, m, periods=H.NFCI_PERIODS).set_index(["case", "period"])
     revised = table.loc[(H.NFCI_LABELS["revised"], "2005-end")]
-    assert round(revised["return %/yr"], 2) == 15.83 and round(revised["max drawdown %"], 2) == -20.68
+    assert round(revised["return %/yr"], 2) == 15.35 and round(revised["max drawdown %"], 2) == -20.23
     assert revised["d return"] > 0
     since = "first vintage-end"
     assert table.loc[(H.NFCI_LABELS["frozen"], since), "d return"] == 0     # identical from the first vintage on
     changed = H.nfci_changed_table(m, frames).set_index(["case", "period"])
     assert changed.loc[(H.NFCI_LABELS["revised"], "2005-end"), "days flag differs"] == 418
     combined = H.summary(H.combined_cases(m), m).set_index(["case", "period"])
-    assert round(combined.loc[("realistic margin account", "2005-end"), "return %/yr"], 2) == 13.66
-    assert round(combined.loc[("pessimistic", "2005-end"), "max drawdown %"], 2) == -26.10
+    assert round(combined.loc[("realistic margin account", "2005-end"), "return %/yr"], 2) == 13.23
+    assert round(combined.loc[("pessimistic", "2005-end"), "max drawdown %"], 2) == -25.23
     paper = H.paper_record(m).set_index(["part", "case"])
-    assert round(paper.loc[("replay", H.CURRENT_LABEL), "value $"]) == 100_662
+    assert round(paper.loc[("replay", H.CURRENT_LABEL), "value $"]) == 99_437
     assert round(paper.loc[("replay", H.BEFORE_LABEL), "value $"]) == 90_540
 
 
@@ -616,7 +692,8 @@ def test_paper_record_replay_and_empty_forward(market):
     assert (replay["sessions"] == len(days)).all()
     current = replay.loc[H.CURRENT_LABEL]
     assert current["value $"] == pytest.approx(H.PAPER_CAPITAL * total(market.frame["strat_ret"].loc[days]), abs=1e-6)
-    old = strategy.build(strategy.Params(calm_exposure=1.3, vol_exit_on=False, nfci_source="revised"), market.data_dir)
+    old = strategy.build(strategy.Params(calm_exposure=1.3, vol_exit_on=False, nfci_source="revised",
+                                         **H.BEFORE_AMENDMENT_2), market.data_dir)
     then = replay.loc[H.BEFORE_LABEL]
     assert then["value $"] == pytest.approx(H.PAPER_CAPITAL * total(old["strat_ret"].loc[days]), abs=1e-6)
     spy = replay.loc["SPY buy and hold"]

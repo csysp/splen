@@ -10,8 +10,10 @@ import strategy as S
 import synthetic
 from helpers import assert_matches_oracle, csv_files
 
-VARIANTS = [(2.0, True, "WALCL"), (2.0, False, "WALCL"), (1.3, True, "WALCL"), (1.3, False, "WALCL"),
-            (2.0, True, "WSHOSHO")]
+VARIANTS = [(2.0, True, "WSHOSHO"), (2.0, False, "WSHOSHO"), (1.3, True, "WSHOSHO"), (1.3, False, "WSHOSHO"),
+            (2.0, True, "WALCL")]
+# the two other inputs of Amendment 2, each as before it and both together with WALCL
+OLD_INPUTS = [("WSHOSHO", "total_return", "published"), ("WSHOSHO", "price", "lag36"), ("WALCL", "total_return", "lag36")]
 
 
 def test_dataset_layout(synthetic_dir):
@@ -32,7 +34,12 @@ def test_dataset_is_deterministic(synthetic_dir, tmp_path):
     again = str(tmp_path / "again")
     synthetic.write_dataset(again)
     names = csv_files(synthetic_dir)
-    assert synthetic.VINTAGE_FILE in names and len(names) == len(os.listdir(synthetic_dir))   # one subfolder
+    assert synthetic.VINTAGE_FILE in names and synthetic.SAHM_DATES_FILE in names
+    top = os.listdir(synthetic_dir)
+    assert sorted(n for n in top if not n.endswith(".csv")) == ["events.json", "factset", "vintage"]
+    assert len(names) == len(top) - 3 + 3        # vintage/ holds two of the files, factset/ one
+    assert open(os.path.join(synthetic_dir, synthetic.EVENTS_FILE)).read() == \
+        open(os.path.join(again, synthetic.EVENTS_FILE)).read()
     for name in names:
         assert open(os.path.join(synthetic_dir, name)).read() == open(os.path.join(again, name)).read(), name
 
@@ -79,7 +86,8 @@ def test_every_rule_occurs(synthetic_frame):
 
 def test_fed_series_choice_matters_on_this_data(synthetic_dir, synthetic_frame):
     """Q-01: WALCL and WSHOSHO give different fed_easing days here, so a mix-up would be seen."""
-    other = S.build(S.Params(fed_easing_series="WSHOSHO"), synthetic_dir)
+    assert S.Params().fed_easing_series == "WSHOSHO"
+    other = S.build(S.Params(fed_easing_series="WALCL"), synthetic_dir)
     assert (other["rec_fed_easing"] != synthetic_frame["rec_fed_easing"]).sum() >= 10
     assert not other["target"].equals(synthetic_frame["target"])
 
@@ -88,6 +96,21 @@ def test_fed_series_choice_matters_on_this_data(synthetic_dir, synthetic_frame):
 @pytest.mark.parametrize("calm, vol_exit, series", VARIANTS)
 def test_strategy_matches_the_spec_oracle(synthetic_dir, calm, vol_exit, series, nfci):
     assert_matches_oracle(synthetic_dir, calm, vol_exit, series, nfci)
+
+
+@pytest.mark.parametrize("series, signals, sahm", OLD_INPUTS)
+def test_strategy_matches_the_spec_oracle_with_inputs_from_before_amendment_2(synthetic_dir, series, signals, sahm):
+    assert_matches_oracle(synthetic_dir, 2.0, True, series, signals=signals, sahm=sahm)
+
+
+def test_price_basis_and_sahm_days_matter_on_this_data(synthetic_dir, synthetic_frame):
+    """Q-09 and Q-13: each of the two inputs changes the result here, so a mix-up would be seen."""
+    adjusted = S.build(S.Params(signal_prices="total_return"), synthetic_dir)
+    assert (adjusted[S.FLAGS] != synthetic_frame[S.FLAGS]).any(axis=1).sum() >= 10
+    assert not adjusted["target"].equals(synthetic_frame["target"])
+    new = S.load_inputs(S.Params(), synthetic_dir).sahm
+    old = S.load_inputs(S.Params(sahm_dates="lag36"), synthetic_dir).sahm
+    assert (new != old).sum() >= 50
 
 
 def test_run_is_deterministic_and_does_not_change_its_inputs(synthetic_dir):

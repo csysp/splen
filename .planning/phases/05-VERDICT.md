@@ -102,3 +102,12 @@ The one candidate adds 0.059 Sharpe and 1.12 drawdown points (spec), 0.083 and 2
 ## Re-run
 
 `python robust_params.py --markdown`, `robust_ablation.py`, `robust_bootstrap.py`, `robust_history.py`, `robust_tail.py` (same flag) each print their results file. Seeds are fixed and printed. Run times are about 135 s, 265 s, 545 s, 4 s and 590 s.
+
+## Owner decision, 14 December 2026 (card Q-27)
+
+This note was added after the verdict. Nothing above it was changed.
+
+- The "reduce" verdict stays on file as written.
+- The owner chose not to adopt a blanket cap. 200% stays the rule on days with no flag on (spec D5).
+- 130% exists only as the judgment prompt of spec D11. When the top-risk score is 3 or more, the tracker prints the prompt. The owner may then choose 130%. It is not automatic, and the tracker's target stays 200%.
+- The numbers above were measured before Amendment 2 of 14 December 2026 (baseline 15.25% a year). They have not been run again on the new default.

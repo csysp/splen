@@ -8,6 +8,8 @@ Usage: python weekly_watch.py PRICE_DIR [PREV_DATE] [options]
   --vintage-dir D  folder that holds NFCI.csv, the NFCI as published on each release date (ALFRED vintages).
                 Default: D/vintage when --fred-dir D is given, otherwise data/vintage next to this file.
                 The tracker only reads the file. Refresh it first with: python fetch_data.py --vintage
+                The same folder holds SAHMREALTIME_dates.csv, the day each Sahm value was published (Amendment 2).
+                fetch_data.py --vintage keeps both files current.
   --revised-nfci  build the finance flag from today's revised NFCI history (the rule before Amendment 1,
                 13 December 2026). The vintage file is then not read. For comparison only; the output says so.
   --no-cboe     skip the Cboe put/call download (institutional hedging is then not available)
@@ -19,29 +21,51 @@ Usage: python weekly_watch.py PRICE_DIR [PREV_DATE] [options]
   --close-is-final  the session of the run date has closed: a price row dated on the run date is its final
                 close. Without this option such a row is refused, because a bar fetched during market
                 hours is not a close.
-  --allow-stale print the signal even when an input check fails; the failures go to "warnings"
 
 Prints one JSON object. The trading rules are strategy.py (spec section 4); nothing in this file decides
-exposure. The tracker differs from the backtest only in its inputs:
-  prices       raw closes from PRICE_DIR, so returns exclude dividends (OPEN-QUESTIONS Q-09)
+exposure. Since Amendment 2 (14 December 2026) every rule input has the same basis as in the backtest:
+  signals      trend, the 20-day low, realized volatility, rotation and breadth use price closes, here and in
+               the backtest (Q-09)
+  fed easing   securities held outright, WSHOSHO, here and in the backtest (Q-01)
+  Sahm         each value counts from the close of the day it was published (ALFRED vintage dates in
+               SAHMREALTIME_dates.csv, the jobs-report days of events.json for months before August 2019),
+               here and in the backtest (Q-13). A month in neither source counts from 36 days after the 1st;
+               the output then carries a warning.
+What still differs from the backtest:
+  returns      PRICE_DIR has price closes only, so the tracker's returns exclude dividends. The backtest's
+               returns, equity and benchmark are total-return.
 The finance flag is built as in the backtest (Amendment 1): on each day it is the section 4.1 rule inside the
 latest NFCI release dated on or before that day, read from the vintage file. A past flag therefore does not
 change between runs when the Chicago Fed re-estimates the history. Days before the first vintage (2011-05-25)
 use the revised FRED series; a normal price window of 320 days never reaches them.
-  fed easing   securities held outright, WSHOSHO (Q-01)
   VIX median and credit average are rolled on FRED's own rows, not on trading days (Q-11)
 
-Fail closed: if an input is missing, stale, too short, has holes or holds a value that cannot be right, the
-output is {"error": ..., "problems": [...]} with no target, and the exit status is 1. The same holds for a
-PREV_DATE that is not a date and for any error inside the tracker. The checks:
-  prices   no row dated on the run date (unless --close-is-final) or on a weekend; SPY has a close for every
-           session but at most one before the run date; no gap of more than 4 calendar days between SPY rows;
+Fail closed (the stale-data protocol of 14 December 2026, Q-19, written down in docs/STALE-DATA-PROTOCOL.md):
+if a rule input is missing, old, frozen, too short, has holes or holds a value that cannot be right, the output
+is {"status": "no_signal", "error": ..., "problems": [...], "instruction": ..., "protocol": ...}. It has no
+target and no order, the exit status is 1, and "instruction" is always: Hold the current position. Do not
+trade on old data. Fix the data and run again. The same holds for a PREV_DATE that is not a date and for any
+error inside the tracker. No option prints a target from inputs that failed a check. The checks:
+  prices   no row dated on the run date (unless --close-is-final) or on a weekend; the last SPY row is the last
+           session that has closed, by the session calendar (market_sessions; limit MAX_MISSED["prices"] = 0);
+           no gap of more than 4 calendar days between SPY rows;
            no sector or RSP row on a date SPY lacks; no blank close; no one-day move beyond 25%;
            enough rows for every figure printed
-  FRED     at most MAX_MISSED observations that should be public are absent; values inside FRED_RANGE;
-           enough history for the rolling windows
+  FRED     a rule series holds every observation the rules read at the last close (observation date + its lag
+           of strategy.FRED_LAG_DAYS on or before the last session; limit MAX_MISSED, 0 for every series but
+           RRPONTSYD); values inside FRED_RANGE; enough history for the rolling windows. The series of the
+           regime gauge keep their earlier limits (REGIME_MAX_MISSED, counted to the run date).
+  Sahm     a month with a publication day on file has its value; a value has its publication day; the newest
+           value is not older than the longest wait on record (SAHM_MAX_WAIT_DAYS)
+  frozen   no run of identical closes or values of FROZEN_RUN or more in the price window (SPY, the sectors,
+           VIXCLS, BAA10Y, DGS2); the newest price bar does not repeat the bar before it in open, high, low,
+           close and volume (when the file has those columns)
+  download a live run (run date = today) needs data/manifest.json to show that every rule input was fetched
+  age      after the last close and at most 24 hours before the run. A run with --today in the past is a
+           replay: the check is skipped and "data_checks" says so. In a live run a row dated after the run
+           date is a failed check.
   vintages the newest NFCI release in the vintage file (dated on or before the run date) is not behind: no
-           weekly observation that should be public is absent from it (the weekly limit of MAX_MISSED);
+           week that was public NFCI_RELEASE_LAG_DAYS (6) days before the last close is absent from it;
            no release is missing inside the price window (two releases more than MAX_RELEASE_GAP_DAYS apart,
            or a release whose last week is more than 7 days after the one before; the three weeks the
            Chicago Fed skipped, KNOWN_SKIPPED_RELEASES, are allowed);
@@ -56,15 +80,15 @@ unknown (null, or left out for 'narrow'), never as false. The FactSet estimates 
 newest report dated on or before the last close is more than FACTSET_MAX_AGE_DAYS before the run date.
 "top_risk.score" counts the signals that are on, and "signals_evaluated" says out of how many.
 
-A missing or unreadable file, fewer than 64 price rows, a close that is not positive and a date with two
-different values are errors even with --allow-stale. For the vintage file "unreadable" includes a value that
-is not a number, two rows for one release and observation date, a release whose observation dates are not
-7 days apart, and a last line that is cut off.
+For the vintage file "unreadable" includes a value that is not a number, two rows for one release and
+observation date, a release whose observation dates are not 7 days apart, and a last line that is cut off.
+The tracker keeps no count of no-signal runs in a row: there is no ledger yet (phase 6 builds it).
 
 Execution: signal at close t, trade at close t+1.
 """
 import argparse
 import dataclasses
+import datetime
 import io
 import json
 import math
@@ -74,12 +98,15 @@ import sys
 
 import numpy as np
 import pandas as pd
+from dateutil.easter import easter
+from pandas.tseries.holiday import USFederalHolidayCalendar
 
 import revenue_estimates as RE       # context only: feeds top_risk, never the target
 import strategy as S
 
-# 200% on zero flags, the volatility exit and point-in-time NFCI (Amendment 1) are the defaults
-PARAMS = S.Params(fed_easing_series="WSHOSHO")
+# 200% on zero flags, the volatility exit, point-in-time NFCI (Amendment 1), WSHOSHO, price closes for the
+# signals and Sahm publication days (Amendment 2) are the defaults: the tracker runs the backtest's rules as they are
+PARAMS = S.Params()
 
 LIVE_START = pd.Timestamp("2026-05-31")   # paper run starts with the 1 June 2026 session
 RULES_ADOPTED = "2026-12-13"              # 200% and the volatility exit were adopted on this date (Q-05)
@@ -98,13 +125,42 @@ FREQUENCY = {"BAA10Y": "daily", "VIXCLS": "daily", "RRPONTSYD": "daily", "DFF": 
              "T5YIE": "daily",
              "NFCI": "weekly", "WSHOSHO": "weekly", "WTREGEN": "weekly", "WALCL": "weekly", "ICSA": "weekly",
              "SAHMREALTIME": "monthly", "CFNAI": "monthly", "INDPRO": "monthly", "CPILFESL": "monthly"}
-# Staleness limits. Prices: sessions (weekdays) after the last close that should already have a close.
-# FRED: observations after the file's last one that should already be public (observation date + lag <= run date).
-#   prices   1 = one market holiday
-#   daily    1 = FRED often adds Friday's value only on Monday
-#   weekly   0
-#   monthly  1 = the release day moves by a week or more around the fixed lag
-MAX_MISSED = {"prices": 1, "daily": 1, "weekly": 0, "monthly": 1}
+# ---- Stale-data protocol (Q-19, 14 December 2026). The table and the evidence: docs/STALE-DATA-PROTOCOL.md
+PROTOCOL_DOC = "docs/STALE-DATA-PROTOCOL.md"
+NO_SIGNAL_INSTRUCTION = "Hold the current position. Do not trade on old data. Fix the data and run again."
+# Staleness limits for the rule inputs: how many observations that the rules read at the last close may be absent.
+#   prices   sessions of the calendar (market_sessions) after the last SPY row that have closed
+#   FRED     observations after the file's last one with observation date + strategy.FRED_LAG_DAYS on or before
+#            the last session, counted on the days the series is published for (OBSERVATION_DAYS)
+# Zero everywhere but RRPONTSYD: since 23 September 2013 that series has no value on 7 business days that no
+# holiday rule explains (the Thursday before Good Friday in 2014 to 2019, and 4 December 2018). With 0 the
+# tracker would have stopped at the next close after each of them.
+MAX_MISSED = {"prices": 0, "BAA10Y": 0, "VIXCLS": 0, "DGS2": 0, "DFF": 0, "RRPONTSYD": 1,
+              "WSHOSHO": 0, "WTREGEN": 0, "WALCL": 0, "NFCI": 0, "SAHMREALTIME": 0}
+# The regime gauge is context. Its series keep the limits they had before the protocol, counted to the run date:
+#   daily 1 = FRED often adds Friday's value only on Monday; monthly 1 = the release day moves around the lag
+REGIME_MAX_MISSED = {"daily": 1, "weekly": 0, "monthly": 1}
+# The days a daily rule series has a value for. "market": the sessions of the stock market. "fed": weekdays
+# that are not a federal holiday or Good Friday. A value on another day is never asked for.
+OBSERVATION_DAYS = {"VIXCLS": "market", "BAA10Y": "fed", "DGS2": "fed", "DFF": "fed", "RRPONTSYD": "fed"}
+# Weekdays on which the New York Stock Exchange was shut outside its holiday rules. With them market_sessions
+# gives the dates of data/SPY.csv exactly, 29 January 1993 to 11 December 2026 (8,526 sessions).
+SPECIAL_CLOSURES = ["1994-04-27", "2001-09-11", "2001-09-12", "2001-09-13", "2001-09-14", "2004-06-11",
+                    "2007-01-02", "2012-10-29", "2012-10-30", "2018-12-05", "2025-01-09"]
+# The Chicago Fed publishes the NFCI of a week ending Friday on the next Wednesday, or on Thursday (117 of the
+# 808 releases on file). A week is asked for only once that Thursday has passed.
+NFCI_RELEASE_LAG_DAYS = 6
+# Sahm: the longest wait on record from the 1st of the next month to the day a month's value was published
+# (September 2025, published 20 November 2025, in a government shutdown). 260 of 263 waits are 0 to 10 days.
+SAHM_MAX_WAIT_DAYS = 50
+# Frozen feed: a run of this many identical values in a row stops the tracker. Each is the longest run in the
+# whole history of data/ plus 2 (prices 3 since 1993, VIXCLS 3 since 1990, BAA10Y 7 since 1986, DGS2 8 since
+# 1976). DFF and RRPONTSYD are left out: they stand still for months (420 and 22 values in a row). Weekly and
+# monthly series are covered by the staleness limits.
+FROZEN_RUN = {"prices": 5, "VIXCLS": 5, "BAA10Y": 9, "DGS2": 10}
+BAR_COLUMNS = ["open", "high", "low", "close", "volume"]
+MAX_DOWNLOAD_AGE_HOURS = 24               # live run: every rule input was fetched at most this long before the run
+MARKET_CLOSE = ("16:00", "America/New_York")
 # NFCI releases come 6 to 8 days apart (Wednesday, or Thursday in a holiday week). A larger gap inside the
 # price window means a release is missing from the file, unless the later release is one of the three that
 # followed a week the Chicago Fed skipped (ALFRED lists no release in those weeks).
@@ -118,6 +174,10 @@ WEEK_ROWS = 5                             # days in the "week" block of the outp
 # Top-risk signals of spec 5.1, in the order of its table.
 TOP_RISK_SIGNALS = ["narrow", "breadth", "credit", "vol_w_price", "complacent", "defensive", "late_cycle",
                     "revenue_raised"]
+# Spec D11 (owner, 14 December 2026, Q-27): a score of 3 or more is a judgment prompt. The owner may then choose
+# 130% instead of 200%. It is not automatic and the tracker's target does not change.
+D11_SCORE = 3
+D11_EXPOSURE_PCT = 130
 # FactSet estimates (context only). The report is dated Friday. On the Saturday run the newest report is 1 day
 # old, and 8 days old after a week in which FactSet published nothing (that happens in holiday weeks, see
 # data/factset/missing.csv). The next report is then due on day 14. 13 days lets one such week pass on any
@@ -198,6 +258,21 @@ def read_closes(folder, t, adjusted=False):
             return None
         col = found[0]
     return pd.DataFrame({"date": pd.to_datetime(d[dc]).values, "close": pd.to_numeric(d[col], errors="coerce").values})
+
+
+def read_bars(folder, t):
+    """Every row of one ticker's file with its columns as they are (names in lower case, the date as `date`),
+    in date order. None when there is no file or it cannot be read this way."""
+    p = os.path.join(folder, f"{t}.csv")
+    try:
+        txt = open(p).read()
+        d = pd.read_csv(io.StringIO(txt), sep=";" if ";" in txt.splitlines()[0] else ",")
+        d.columns = [c.strip().lower().replace(" ", "_") for c in d.columns]
+        d = d.rename(columns={"datetime" if "datetime" in d.columns else "date": "date"})
+        d["date"] = pd.to_datetime(d["date"])
+        return d.sort_values("date", kind="stable")
+    except Exception:
+        return None
 
 
 def clean_closes(rows):
@@ -316,10 +391,25 @@ def rolled_on_fred_rows(d, window, how, idx):
     return rolled.reindex(s.index.union(idx)).ffill().reindex(idx)
 
 
-def build_inputs(spy, sectors, D, p, fred_row_windows=True, vintages=None):
+def sahm_as_known(d, p, sahm_table):
+    """The Sahm rows with the day each value became known, by the rule of the backtest (strategy.py)."""
+    if p.sahm_dates == "lag36":
+        return d
+    if p.sahm_dates != "published":
+        raise ValueError(f"sahm_dates must be one of {S.SAHM_DATE_CHOICES}, not {p.sahm_dates!r}")
+    if sahm_table is None:
+        raise ValueError(f"the Sahm value needs its publication days ({S.VINTAGE_COMMAND})")
+    return S.sahm_rows_as_published(d, sahm_table)
+
+
+def build_inputs(spy, sectors, D, p, fred_row_windows=True, vintages=None, sahm_table=None, return_spy=None):
     """Align the FRED series to SPY's trading days, each value as known at that close.
 
-    vintages: rows of read_vintages. They are needed when p.nfci_source is "point_in_time" (the default)."""
+    spy, sectors: the closes the signals are worked out on (the tracker has price closes).
+    vintages: rows of read_vintages. They are needed when p.nfci_source is "point_in_time" (the default).
+    sahm_table: strategy.sahm_publication_table. It is needed when p.sahm_dates is "published" (the default).
+    return_spy: other SPY closes to take the returns from (the tests pass the dividend-adjusted closes to
+    compare with the backtest). None, the tracker's case: the returns come from spy."""
     idx = spy.index
     nfci = D["NFCI"].copy()
     nfci["flag"] = S.nfci_weekly_flag(nfci["value"], p)
@@ -336,7 +426,7 @@ def build_inputs(spy, sectors, D, p, fred_row_windows=True, vintages=None):
     tga = asof(D["WTREGEN"], idx) / 1e6               # millions -> trillions
     rrp = asof(D["RRPONTSYD"], idx).fillna(0) / 1e3   # billions -> trillions; 0 before the series starts
     inp = S.Inputs(
-        spy=spy,
+        spy=spy if return_spy is None else return_spy,
         sectors=sectors,
         baa=asof(D["BAA10Y"], idx),
         vix=asof(D["VIXCLS"], idx),
@@ -345,7 +435,8 @@ def build_inputs(spy, sectors, D, p, fred_row_windows=True, vintages=None):
         dff=asof(D["DFF"], idx),
         fed_assets_change=asof(assets, idx, "chg"),
         dgs2=asof(D["DGS2"], idx),
-        sahm=asof(D["SAHMREALTIME"], idx),
+        sahm=asof(sahm_as_known(D[S.SAHM_SERIES], p, sahm_table), idx),
+        signal_spy=None if return_spy is None else spy,
     )
     if fred_row_windows:
         inp.vix_median = rolled_on_fred_rows(D["VIXCLS"], p.vix_window, "median", idx)
@@ -353,10 +444,40 @@ def build_inputs(spy, sectors, D, p, fred_row_windows=True, vintages=None):
     return inp
 
 
-def signal_frame(spy, sectors, D, p=PARAMS, fred_row_windows=True, vintages=None):
+def signal_frame(spy, sectors, D, p=PARAMS, fred_row_windows=True, vintages=None, sahm_table=None,
+                 return_spy=None):
     """Inputs and the day-by-day result of strategy.run on the tracker's data."""
-    inp = build_inputs(spy, sectors, D, p, fred_row_windows, vintages)
+    inp = build_inputs(spy, sectors, D, p, fred_row_windows, vintages, sahm_table, return_spy)
     return inp, S.run(inp, p)
+
+
+def sahm_fallback_warnings(d, sahm_table, idx):
+    """A warning when a Sahm value that counts inside the price window has no publication day in the table and
+    so counts from 36 days after the 1st of its month (strategy.sahm_public_days). sahm_table None: no table
+    is in use (the 36-day rule was asked for) and there is nothing to say."""
+    if sahm_table is None:
+        return []
+    rows = S.sahm_rows_as_published(d, sahm_table)
+    current = rows[rows["public"] <= idx[0]]["date"].max()          # the value in force on the first day
+    used = rows[(rows["date"] >= current) | (rows["public"] >= idx[0])] if pd.notna(current) else rows
+    undated = used[~used["dated_by_table"]]
+    if undated.empty:
+        return []
+    lag = S.FRED_LAG_DAYS[S.SAHM_SERIES]
+    first = sahm_table["observation_date"].min() if len(sahm_table) else pd.NaT
+    old = undated[undated["date"] < first] if pd.notna(first) else undated.iloc[:0]
+    new = undated.drop(old.index)
+    out = []
+    if len(new):
+        months = ", ".join(f"{m:%Y-%m}" for m in new["date"].iloc[-3:])
+        out.append(f"Sahm: {len(new)} of the monthly values inside the price window have no publication day on "
+                   f"file (the last: {months}); they count from {lag} days after the 1st of their month. "
+                   f"Refresh the file with: {S.VINTAGE_COMMAND}")
+    if len(old):
+        out.append(f"Sahm: the price window reaches back before {first:%Y-%m}, the first month with a publication "
+                   f"day on file; the {len(old)} earlier monthly values count from {lag} days after the 1st of "
+                   f"their month (a price window of 320 days never reaches them)")
+    return out
 
 
 # ------------------------------------------------------------------ fail-closed checks
@@ -386,12 +507,74 @@ def fred_rows_needed(p):
     return need
 
 
+def market_holidays(year):
+    """The holidays of the New York Stock Exchange in one year, by its rules: a holiday on a Sunday is kept on
+    Monday, one on a Saturday on Friday (New Year's Day on a Saturday is not kept at all)."""
+    def kept(month, day, saturday_to_friday=True):
+        d = pd.Timestamp(year, month, day)
+        if d.dayofweek == 5:
+            return d - pd.Timedelta(days=1) if saturday_to_friday else None
+        return d + pd.Timedelta(days=1) if d.dayofweek == 6 else d
+
+    def nth(month, weekday, n):
+        d = pd.Timestamp(year, month, 1)
+        return d + pd.Timedelta(days=(weekday - d.dayofweek) % 7 + 7 * (n - 1))
+
+    end_of_may = pd.Timestamp(year, 5, 31)
+    days = [kept(1, 1, saturday_to_friday=False),
+            nth(1, 0, 3) if year >= 1998 else None,                         # Martin Luther King Day
+            nth(2, 0, 3),                                                   # Presidents' Day
+            pd.Timestamp(easter(year)) - pd.Timedelta(days=2),              # Good Friday
+            end_of_may - pd.Timedelta(days=end_of_may.dayofweek),           # Memorial Day
+            kept(6, 19) if year >= 2022 else None,                          # Juneteenth
+            kept(7, 4), nth(9, 0, 1), nth(11, 3, 4), kept(12, 25)]
+    return [d for d in days if d is not None]
+
+
+def market_sessions(first, last):
+    """The session calendar: the days from first to last on which the stock market is open. Weekdays without
+    the exchange holidays and SPECIAL_CLOSURES."""
+    first, last = pd.Timestamp(first), pd.Timestamp(last)
+    shut = [d for year in range(first.year, last.year + 1) for d in market_holidays(year)]
+    return pd.bdate_range(first, last).difference(pd.DatetimeIndex(shut)).difference(pd.to_datetime(SPECIAL_CLOSURES))
+
+
+def fed_business_days(first, last):
+    """The days from first to last a daily Federal Reserve or Treasury series has a value for: weekdays that
+    are not a federal holiday, Good Friday or one of SPECIAL_CLOSURES."""
+    first, last = pd.Timestamp(first), pd.Timestamp(last)
+    shut = USFederalHolidayCalendar().holidays(first, last)
+    good_friday = [pd.Timestamp(easter(year)) - pd.Timedelta(days=2) for year in range(first.year, last.year + 1)]
+    return (pd.bdate_range(first, last).difference(shut).difference(pd.DatetimeIndex(good_friday))
+            .difference(pd.to_datetime(SPECIAL_CLOSURES)))
+
+
+def last_session(today, close_is_final):
+    """The last session that has closed by the run: the last one before the run date, or the run date itself
+    when it is a session and its close is final."""
+    end = today if close_is_final else today - pd.Timedelta(days=1)
+    return market_sessions(end - pd.Timedelta(days=14), end)[-1]
+
+
 def sessions_missed(last, today, close_is_final):
-    """Weekdays after the last close that should already have a close: those before the run date, and the
-    run date itself when its session has closed."""
-    first = last + pd.Timedelta(days=1)
-    end = today + pd.Timedelta(days=1) if close_is_final else today
-    return max(0, int(np.busday_count(first.date(), end.date())))
+    """Sessions of the calendar after the last close that should already have a close: those before the run
+    date, and the run date itself when its session has closed."""
+    end = today if close_is_final else today - pd.Timedelta(days=1)
+    return len(market_sessions(last + pd.Timedelta(days=1), end))
+
+
+def rule_observations_missed(s, last, last_close, lag_days=None):
+    """Observations of rule series s after `last` that the rules read at the close of last_close
+    (observation date + lag on or before that day). A daily series is counted on its OBSERVATION_DAYS."""
+    due = last_close - pd.Timedelta(days=S.FRED_LAG_DAYS[s] if lag_days is None else lag_days)
+    if due <= last:
+        return 0
+    if FREQUENCY[s] == "daily":
+        days = market_sessions if OBSERVATION_DAYS[s] == "market" else fed_business_days
+        return len(days(last + pd.Timedelta(days=1), due))
+    if FREQUENCY[s] == "weekly":
+        return (due - last).days // 7
+    raise ValueError(f"{s}: the monthly Sahm series is checked against its publication days (check_sahm)")
 
 
 def observations_missed(s, last, today, closed):
@@ -407,20 +590,33 @@ def observations_missed(s, last, today, closed):
     return (newest_public.year - last.year) * 12 + newest_public.month - last.month    # dated the 1st of a month
 
 
-def check_fred(D, today, idx, p, revised_nfci_unused=False):
+def check_fred(D, today, idx, p, revised_nfci_unused=False, last_close=None):
     """revised_nfci_unused: the finance flag of every day of idx comes from the vintage file, so an old revised
-    NFCI series cannot change the output; its staleness is then not a problem (its range is still checked)."""
+    NFCI series cannot change the output; its staleness is then not a problem (its range is still checked).
+    last_close: the last session that has closed by the run (last_session); None: the last SPY row.
+    The Sahm series is not checked for staleness here: check_sahm does it against the publication days."""
     problems = []
     need_rows = fred_rows_needed(p)
     first_needed = idx[-min(len(idx), rows_for_output(p))]
     closed = pd.bdate_range(idx[0], idx[-1]).difference(idx)
+    if last_close is None:
+        last_close = idx[-1]
     for s, d in D.items():
         freq = FREQUENCY[s]
         last = d["date"].iloc[-1]
-        missed = observations_missed(s, last, today, closed)
-        if missed > MAX_MISSED[freq] and not (s == S.VINTAGE_SERIES and revised_nfci_unused):
+        if s in REGIME_LAGS:                               # context: the limits from before the protocol
+            missed, limit, by = observations_missed(s, last, today, closed), REGIME_MAX_MISSED[freq], "by the run date"
+        elif s == S.SAHM_SERIES:
+            missed, limit, by = 0, 0, ""
+        else:
+            missed, limit = rule_observations_missed(s, last, last_close), MAX_MISSED[s]
+            by = f"at the close of {last_close.date()}"
+        if missed > limit and not (s == S.VINTAGE_SERIES and revised_nfci_unused):
             problems.append(f"FRED {s}: last value is for {last.date()}; {missed} later {freq} observations "
-                            f"should be public by the run date (limit: {MAX_MISSED[freq]})")
+                            f"should be public {by} (limit: {limit})")
+        if s in FROZEN_RUN:
+            values = d[d["date"] >= first_needed].set_index("date")["value"]
+            problems += frozen_run(f"FRED {s}", values, FROZEN_RUN[s], "values")
         have = int((d["public"] <= first_needed).sum())
         if have < need_rows.get(s, 0) and not (s == S.VINTAGE_SERIES and revised_nfci_unused):
             problems.append(f"FRED {s}: {have} rows before {first_needed.date()}, {need_rows[s]} needed")
@@ -430,6 +626,117 @@ def check_fred(D, today, idx, p, revised_nfci_unused=False):
             if len(odd):
                 problems.append(f"FRED {s}: value {odd['value'].iloc[-1]:g} on {odd['date'].iloc[-1].date()} is not "
                                 f"between {low:g} and {high:g} ({len(odd)} such rows)")
+    return problems
+
+
+def frozen_run(name, values, limit, what):
+    """A problem when `values` (in date order) holds `limit` or more identical values in a row: the mark of a
+    feed that stopped updating and repeats its last number."""
+    if len(values) < limit:
+        return []
+    run = values.groupby((values != values.shift()).cumsum()).cumcount() + 1
+    if run.max() < limit:
+        return []
+    end = run.idxmax()
+    start = values.index[values.index.get_loc(end) - int(run.max()) + 1]
+    return [f"{name}: {int(run.max())} identical {what} in a row ({values[end]:g}, {start.date()} to {end.date()}); "
+            f"real data has never repeated {limit} times, so the feed is taken as frozen"]
+
+
+def repeated_bar(t, bars):
+    """A problem when the newest bar of a price file equals the bar before it in open, high, low, close and
+    volume. bars: the file's rows on or before the run date, or None. A file without those five columns
+    cannot be checked this way and gives no problem."""
+    if bars is None or not all(c in bars.columns for c in BAR_COLUMNS):
+        return []
+    bars = bars.drop_duplicates("date", keep="last")       # the same date twice is not a repeated bar
+    if len(bars) < 2:
+        return []
+    last, before = bars.iloc[-1], bars.iloc[-2]
+    if not all(float(last[c]) == float(before[c]) for c in BAR_COLUMNS):
+        return []
+    return [f"{t}: the bar of {last['date'].date()} equals the bar of {before['date'].date()} in open, high, low, "
+            f"close and volume; that has never happened in the history on file, so the feed is taken as frozen"]
+
+
+def check_sahm(d, table, last_close):
+    """The Sahm series against its publication days (Q-13, Q-19). d: the FRED rows that were public by the run
+    date. table: strategy.sahm_publication_table up to the run date."""
+    problems = []
+    name = f"FRED {S.SAHM_SERIES}"
+    newest = d["date"].max()
+    published = table[(table["publication_date"] <= last_close) & (table["observation_date"] > newest)]
+    if len(published):
+        r = published.iloc[-1]
+        problems.append(f"{name}: last value is for {newest.date()}; the value for {r['observation_date']:%Y-%m} "
+                        f"was published on {r['publication_date'].date()} ({len(published)} months missing, "
+                        f"limit: {MAX_MISSED[S.SAHM_SERIES]})")
+    if len(table):
+        _, dated = S.sahm_public_days(d["date"], table)
+        undated = d[~dated & (d["date"] > table["observation_date"].min())]
+        if len(undated):
+            problems.append(f"{name}: the value for {undated['date'].iloc[-1]:%Y-%m} has no publication day on file "
+                            f"({len(undated)} such months); the file of publication days is behind. "
+                            f"Refresh it with: {S.VINTAGE_COMMAND}")
+    due = newest + pd.offsets.MonthBegin(2) + pd.Timedelta(days=SAHM_MAX_WAIT_DAYS)
+    if last_close > due:
+        problems.append(f"{name}: last value is for {newest.date()}; the next month's value was due by {due.date()} "
+                        f"at the latest ({SAHM_MAX_WAIT_DAYS} days after the month ended is the longest wait on record)")
+    return problems
+
+
+def utc(text):
+    """A time as a UTC timestamp; a time without a zone is taken as UTC."""
+    t = pd.Timestamp(text)
+    return t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+
+
+def check_download_age(sources, now, last_close):
+    """Live run only. sources: (name, folder of manifest.json, file path relative to it) for every rule input
+    read from disk. Each must have been fetched after the close of last_close and at most
+    MAX_DOWNLOAD_AGE_HOURS before `now`, by the manifest fetch_data.py writes ("checked": the time the source
+    was last asked; "downloaded" in a manifest written before the protocol)."""
+    problems = []
+    hour, zone = MARKET_CLOSE
+    close = pd.Timestamp(f"{last_close:%Y-%m-%d} {hour}", tz=zone).tz_convert("UTC")
+    oldest = now - pd.Timedelta(hours=MAX_DOWNLOAD_AGE_HOURS)
+    by_folder = {}
+    for name, folder, rel in sources:
+        by_folder.setdefault(folder, []).append((name, rel))
+    for folder, wanted in by_folder.items():
+        path = os.path.join(folder, "manifest.json")
+        names = ", ".join(n for n, _ in wanted)
+        if not os.path.exists(path):
+            problems.append(f"download age: {path} not found, so the fetch time of {len(wanted)} rule inputs is not "
+                            f"on record ({names}). Fetch them with fetch_data.py, which writes the manifest")
+            continue
+        try:
+            entries = {e["file"].replace(os.sep, "/"): e for e in json.load(open(path))["files"]}
+        except (ValueError, KeyError, TypeError):
+            problems.append(f"download age: {path} could not be read ({names})")
+            continue
+        unknown, early, old = [], [], []
+        for name, rel in wanted:
+            e = entries.get(rel.replace(os.sep, "/"), {})
+            try:
+                when = utc(e.get("checked") or e["downloaded"])
+            except (KeyError, ValueError, TypeError):
+                unknown.append(name)
+                continue
+            if when > now:
+                unknown.append(f"{name} (fetch time {when:%Y-%m-%d %H:%M} UTC is after the run)")
+            elif when <= close:
+                early.append(f"{name} ({when:%Y-%m-%d %H:%M})")
+            elif when < oldest:
+                old.append(f"{name} ({when:%Y-%m-%d %H:%M})")
+        if unknown:
+            problems.append(f"download age: {path} has no usable fetch time for {', '.join(unknown)}")
+        if early:
+            problems.append(f"download age: fetched before the close of {last_close.date()} "
+                            f"({close:%Y-%m-%d %H:%M} UTC): {', '.join(early)}")
+        if old:
+            problems.append(f"download age: fetched more than {MAX_DOWNLOAD_AGE_HOURS} hours before the run "
+                            f"({now:%Y-%m-%d %H:%M} UTC): {', '.join(old)}")
     return problems
 
 
@@ -458,22 +765,25 @@ def missing_releases(vintages, idx):
             f"release. Refresh the file with: {S.VINTAGE_COMMAND}"]
 
 
-def check_vintages(vintages, today, idx, p, path=None):
+def check_vintages(vintages, today, idx, p, path=None, last_close=None):
     """The NFCI vintage file: current, without a hole, long enough, plausible, covering the days the output
-    needs, and (path given, manifest there) the file that fetch_data.py recorded."""
+    needs, and (path given, manifest there) the file that fetch_data.py recorded.
+    last_close: the last session that has closed by the run (last_session); None: the last SPY row."""
     problems = []
     name = f"{S.VINTAGE_SERIES} vintages"
     newest = vintages["vintage_date"].max()
     latest = vintages[vintages["vintage_date"] == newest]
     last = latest["observation_date"].max()
-    missed = observations_missed(S.VINTAGE_SERIES, last, today, None)
-    limit = MAX_MISSED[FREQUENCY[S.VINTAGE_SERIES]]
+    if last_close is None:
+        last_close = idx[-1]
+    missed = rule_observations_missed(S.VINTAGE_SERIES, last, last_close, NFCI_RELEASE_LAG_DAYS)
+    limit = MAX_MISSED[S.VINTAGE_SERIES]
     if missed > limit:
         problems.append(f"{name}: the newest release in the file is dated {newest.date()} and ends with the week of "
-                        f"{last.date()}; {missed} later weekly observations should be public by the run date "
-                        f"(limit: {limit}). Refresh the file with: {S.VINTAGE_COMMAND} . If that adds nothing and "
-                        f"the Chicago Fed has published this week (it publishes on Wednesday, on Thursday in a "
-                        f"holiday week), the file is damaged: {VINTAGE_REPAIR_COMMAND}")
+                        f"{last.date()}; {missed} later weekly observations should be public at the close of "
+                        f"{last_close.date()} (limit: {limit}). Refresh the file with: {S.VINTAGE_COMMAND} . If "
+                        f"that adds nothing and the Chicago Fed has published this week (it publishes on "
+                        f"Wednesday, on Thursday in a holiday week), the file is damaged: {VINTAGE_REPAIR_COMMAND}")
     problems += missing_releases(vintages, idx)
     if path is not None:
         changed = S.vintage_manifest_problem(path)
@@ -543,6 +853,9 @@ def check_prices(spy, sectors, today, p, close_is_final=False):
     if missed > MAX_MISSED["prices"]:
         problems.append(f"SPY: last close is {last.date()}; {missed} later sessions should have a close by the "
                         f"run date (limit: {MAX_MISSED['prices']})")
+    if not len(market_sessions(last, last)):
+        problems.append(f"SPY: the last row is dated {last.date()}, which is not a session of the calendar "
+                        f"(a market holiday)")
     if len(idx) < need:
         problems.append(f"SPY: {len(idx)} rows, {need} needed for the figures of the output")
     gap = window.to_series().diff().dt.days
@@ -557,6 +870,7 @@ def check_prices(spy, sectors, today, p, close_is_final=False):
             day = move.idxmax()
             problems.append(f"{t}: the close moved {move[day] * 100:.0f}% on {day.date()} "
                             f"(limit for one day: {MAX_DAILY_MOVE * 100:.0f}%)")
+        problems += frozen_run(t, s[s.index >= window[0]], FROZEN_RUN["prices"], "closes")
     for t in SECT:
         s = sectors[t].dropna()
         if s.empty or s.index[-1] != last:
@@ -579,6 +893,35 @@ def check_dates_against_spy(t, closes, spy, need):
     if len(extra):
         return [f"{t}: {len(extra)} rows on dates for which SPY has no row, the last is {extra[-1].date()}"]
     return []
+
+
+def check_inputs(rows, closes, D, vintages, sahm_table, today, p, close_is_final=False, bars=None,
+                 vintage_path=None):
+    """Every check of the stale-data protocol that needs no clock: prices, FRED, Sahm, vintages, frozen feeds.
+    The inputs are those of run(), already cut at the run date. Returns (problems, last_close); last_close is
+    the last session that has closed by the run, by the calendar, and every input is held against that day."""
+    spy = closes["SPY"]
+    idx = spy.index
+    C = pd.DataFrame({t: closes[t] for t in SECT}).reindex(idx)
+    problems = []
+    for t in rows:
+        problems += check_price_rows(t, rows[t], today, close_is_final)
+    for t in rows:
+        if t != "SPY":
+            problems += check_dates_against_spy(t, closes[t], spy, rows_for_output(p))
+    problems += check_prices(spy, C, today, p, close_is_final)
+    for t in ["SPY"] + SECT:
+        found = None if bars is None else bars.get(t)
+        problems += repeated_bar(t, None if found is None else found[found["date"] <= today])
+    last_close = last_session(today, close_is_final)
+    # the revised NFCI series stands in only on days before the first release
+    revised_nfci_unused = vintages is not None and idx[0] >= vintages["vintage_date"].min()
+    problems += check_fred(D, today, idx, p, revised_nfci_unused, last_close)
+    if sahm_table is not None:
+        problems += check_sahm(D[S.SAHM_SERIES], sahm_table, last_close)
+    if vintages is not None:
+        problems += check_vintages(vintages, today, idx, p, vintage_path, last_close)
+    return problems, last_close
 
 
 def window_warnings(idx, since, p):
@@ -658,7 +1001,10 @@ def missing_values(obj, path=""):
 
 
 def fail(problems):
-    out = {"error": "input check failed: no signal printed", "problems": problems}
+    """The no-signal output of the stale-data protocol: no target, no order, the failed checks in plain words
+    and the standing instruction."""
+    out = {"status": "no_signal", "error": "input check failed: no signal printed", "problems": problems,
+           "instruction": NO_SIGNAL_INSTRUCTION, "protocol": PROTOCOL_DOC}
     print(json.dumps(out, indent=1, allow_nan=False))
     sys.exit(1)
 
@@ -813,22 +1159,43 @@ def parse_date(text, name):
     return day.normalize()
 
 
-def main(folder, since=None, fred_dir=None, use_cboe=True, today=None, allow_stale=False, p=PARAMS,
-         close_is_final=False, vintage_dir=None, factset_dir=None, use_factset=True):
-    """Print the tracker's JSON. Whatever goes wrong, the output is the documented error with exit status 1."""
+def d11_prompt(target_pct, top, p):
+    """The judgment prompt of spec D11 (Q-27), or None. It is there only when the target is the calm-day
+    exposure of 200% and the top-risk score is 3 or more. It is words for the owner: it changes no number."""
+    calm = pct(p.calm_exposure)
+    if target_pct != calm or target_pct != 200 or top["score"] < D11_SCORE:
+        return None
+    return {"score": top["score"], "threshold": D11_SCORE, "signals_evaluated": top["signals_evaluated"],
+            "signals_defined": top["signals_defined"], "tracker_target_pct": target_pct,
+            "exposure_you_may_choose_pct": D11_EXPOSURE_PCT, "automatic": False,
+            "message": f"Judgment prompt (spec D11): the top-risk score is {top['score']}, which is {D11_SCORE} or "
+                       f"more. You may choose to hold {D11_EXPOSURE_PCT}% instead of {target_pct}%, and to add no "
+                       f"new money. This is your decision. It is not automatic. The tracker's target stays "
+                       f"{target_pct}%."}
+
+
+def main(folder, since=None, fred_dir=None, use_cboe=True, today=None, p=PARAMS,
+         close_is_final=False, vintage_dir=None, factset_dir=None, use_factset=True, now=None):
+    """Print the tracker's JSON. Whatever goes wrong, the output is the documented no-signal JSON with exit
+    status 1. now: the time of the run (UTC); None: the clock. The tests set it."""
     try:
-        run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final, vintage_dir,
-            factset_dir, use_factset)
+        run(folder, since, fred_dir, use_cboe, today, p, close_is_final, vintage_dir,
+            factset_dir, use_factset, now)
     except Exception as e:
         fail([f"the tracker stopped on an error it does not handle ({type(e).__name__}: {e})"])
 
 
-def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final, vintage_dir=None,
-        factset_dir=None, use_factset=True):
-    today = pd.Timestamp.today().normalize() if today is None else parse_date(today, "the run date")
+def run(folder, since, fred_dir, use_cboe, today, p, close_is_final, vintage_dir=None,
+        factset_dir=None, use_factset=True, now=None):
+    # the clock: a run date on or after the current date is a live run, an earlier one is a replay
+    now = pd.Timestamp.now(tz="UTC") if now is None else utc(now)
+    current_date = now.tz_convert(datetime.datetime.now().astimezone().tzinfo).tz_localize(None).normalize()
+    today = current_date if today is None else parse_date(today, "the run date")
+    live = today >= current_date
     if since is not None:
         since = parse_date(since, "PREV_DATE")
     warnings = []
+    after_run_date = []                                    # inputs with rows dated after the run date
 
     # 1. read everything; anything missing, unreadable or corrupt stops the run
     fatal = []
@@ -836,6 +1203,8 @@ def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final
     for s in list(LAGS) + [x for x in [p.fed_easing_series] if x not in LAGS]:
         try:
             d = fred(s, fred_dir)
+            if (d["date"] > today).any():
+                after_run_date.append(f"FRED {s}")
             D[s] = d[d["date"] <= today]
             if D[s].empty:
                 raise ValueError("no rows")
@@ -847,11 +1216,30 @@ def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final
             vintage_dir = default_vintage_dir(fred_dir)
         try:
             vintages = read_vintages(vintage_dir, today)
+            if len(read_vintages(vintage_dir)) > len(vintages):
+                after_run_date.append("NFCI vintages")
         except Exception as e:
             fatal.append(f"NFCI vintages: could not be read ({type(e).__name__}: {e})")
     else:
         warnings.append("finance flag built from today's revised NFCI history (--revised-nfci), not from the "
                         "NFCI as published at the time: this is not the rule in force since Amendment 1")
+    sahm_table = None
+    if p.sahm_dates == "published":
+        try:
+            sahm_dir = vintage_dir or default_vintage_dir(fred_dir)
+            sahm_table = S.sahm_publication_table(fred_dir, sahm_dir, today)
+            # a replay: a value that was published after the run date was not known on it and is not read
+            later = S.sahm_publication_table(fred_dir, sahm_dir)
+            later = later[later["publication_date"] > today]
+            if len(later):
+                after_run_date.append("Sahm publication days")
+            if S.SAHM_SERIES in D:
+                D[S.SAHM_SERIES] = D[S.SAHM_SERIES][~D[S.SAHM_SERIES]["date"].isin(later["observation_date"])]
+        except Exception as e:
+            fatal.append(f"Sahm publication days: could not be read ({type(e).__name__}: {e})")
+    else:
+        warnings.append("Sahm values counted from 36 days after the 1st of their month, not from their "
+                        "publication day: this is not the rule in force since Amendment 2")
     rows = {}                                              # rows on or before the run date, as they are in the file
     for t in ["SPY"] + SECT + ["RSP"]:
         optional = t == "RSP"                              # context only: without it 'narrow' is left out
@@ -864,6 +1252,8 @@ def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final
                 fatal.append(f"{t}: price file could not be read ({type(e).__name__}: {e})")
             continue
         if found is not None:
+            if (found["date"] > today).any() and not optional:
+                after_run_date.append(t)
             found = found[found["date"] <= today]
         if found is None or found["close"].notna().sum() == 0:
             if optional:
@@ -886,27 +1276,41 @@ def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final
     rsp = closes.get("RSP")
 
     # 2. every input must be final, complete, current, plausible and long enough
-    problems = []
-    for t in rows:
-        problems += check_price_rows(t, rows[t], today, close_is_final)
-    for t in rows:
-        if t != "SPY":
-            problems += check_dates_against_spy(t, closes[t], spy, rows_for_output(p))
-    problems += check_prices(spy, C, today, p, close_is_final)
-    # the revised NFCI series stands in only on days before the first release
-    revised_nfci_unused = vintages is not None and idx[0] >= vintages["vintage_date"].min()
-    problems += check_fred(D, today, idx, p, revised_nfci_unused)
-    if vintages is not None:
-        problems += check_vintages(vintages, today, idx, p,
-                                   os.path.join(vintage_dir, f"{S.VINTAGE_SERIES}.csv"))
+    bars = {t: read_bars(folder, t) for t in ["SPY"] + SECT}
+    vintage_path = None if vintages is None else os.path.join(vintage_dir, f"{S.VINTAGE_SERIES}.csv")
+    problems, last_close = check_inputs(rows, closes, D, vintages, sahm_table, today, p, close_is_final, bars,
+                                        vintage_path)
+    # download age and dates after the run date: a live run only (a replay reads files fetched later on purpose)
+    checks = {"protocol": PROTOCOL_DOC, "run_date": str(today.date()), "run_mode": "live" if live else "replay",
+              "last_session_closed": str(last_close.date())}
+    if live:
+        if after_run_date:
+            problems.append(f"rows dated after the run date {today.date()} in: {', '.join(after_run_date)}; "
+                            f"the clock or the files are wrong")
+        sources = [(f"{t}.csv", folder, f"{t}.csv") for t in ["SPY"] + SECT]
+        if fred_dir is not None:                           # otherwise the tracker has just downloaded them itself
+            sources += [(f"fred_{s}.csv", fred_dir, f"fred_{s}.csv") for s in D if s not in REGIME_LAGS]
+        if vintages is not None:
+            sources.append(("NFCI vintages", os.path.dirname(os.path.abspath(vintage_dir)),
+                            f"vintage/{S.VINTAGE_SERIES}.csv"))
+        if sahm_table is not None:
+            sources.append(("Sahm publication days", os.path.dirname(os.path.abspath(sahm_dir)),
+                            f"vintage/{S.SAHM_DATES_FILE}"))
+        problems += check_download_age(sources, now, last_close)
+        checks["run_time_utc"] = f"{now:%Y-%m-%dT%H:%M:%SZ}"
+        checks["download_age"] = (f"checked: every rule input read from disk was fetched after the close of "
+                                  f"{last_close.date()} and at most {MAX_DOWNLOAD_AGE_HOURS} hours before the run")
+    else:
+        checks["download_age"] = (f"not checked: the run date {today.date()} is in the past, so this is a replay "
+                                  f"and not a signal to trade on")
     if len(idx) < CONTEXT_ROWS:
         fail(problems + [f"SPY: {len(idx)} rows; nothing can be computed on fewer than {CONTEXT_ROWS}"])
-    if problems and not allow_stale:
+    if problems:
         fail(problems)
-    warnings += problems
 
     # 3. the rules (strategy.py)
-    inp, df = signal_frame(spy, C, D, p, vintages=vintages)
+    inp, df = signal_frame(spy, C, D, p, vintages=vintages, sahm_table=sahm_table)
+    warnings += sahm_fallback_warnings(D[S.SAHM_SERIES], sahm_table, idx)
     exp = df["target"]
     pos = df["held"]              # target from two closes earlier: the position that earned today's return
     n6 = df["n"]
@@ -946,8 +1350,14 @@ def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final
                   "fred": {s: str(D[s]["date"].iloc[-1].date()) for s in D},
                   "cboe": None if cboe_last is None else str(cboe_last.date())}
     data_as_of["prices"]["SPY"] = str(idx[-1].date())
+    if rsp is not None:
+        data_as_of["prices"]["RSP"] = str(rsp.index[-1].date())
+    data_as_of["nfci_vintage_last_week"] = (None if vintages is None else str(
+        vintages[vintages["vintage_date"] == vintages["vintage_date"].max()]["observation_date"].max().date()))
     data_as_of["nfci_vintage"] = None if vintages is None else str(vintages["vintage_date"].max().date())
     data_as_of["factset"] = revenue["report_date"]
+    data_as_of["sahm_publication_days"] = (None if sahm_table is None or sahm_table.empty
+                                           else str(sahm_table["publication_date"].max().date()))
 
     since_out = None
     if since is not None:
@@ -960,6 +1370,7 @@ def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final
                      "exposure_changes": changes}
 
     out = {
+        "status": "ok",
         "as_of_close": str(idx[-1].date()),
         "target_exposure_pct": target_now,
         "held_today_pct": pct(pos.iloc[-1]),
@@ -993,18 +1404,19 @@ def run(folder, since, fred_dir, use_cboe, today, allow_stale, p, close_is_final
         "since_last_row": since_out,
         "regime": regime_output(D, today),
         "data_as_of": data_as_of,
+        "data_checks": checks,
         "rules": dataclasses.asdict(p),
         "warnings": warnings,
     }
+    prompt = d11_prompt(target_now, top, p)                # context only: after every rule field is set
+    if prompt is not None:
+        out["d11_judgment_prompt"] = prompt
 
     # 6. a number that could not be computed is a failed check, not a blank in the report
     blanks = missing_values(out)
     blanks += [k for k in ("target_exposure_pct", "position_after_this_close_pct") if out[k] is None]
     if blanks:
-        text = [f"output value {b} could not be computed (input too short or missing)" for b in blanks]
-        if not allow_stale:
-            fail(text)
-        warnings += text
+        fail([f"output value {b} could not be computed (input too short or missing)" for b in blanks])
     print(json.dumps(out, indent=1, default=str, allow_nan=False))
 
 
@@ -1026,13 +1438,12 @@ def parse_args(argv):
     ap.add_argument("--today", default=None, help="run date, YYYY-MM-DD")
     ap.add_argument("--close-is-final", action="store_true",
                     help="the session of the run date has closed: accept a price row dated on the run date")
-    ap.add_argument("--allow-stale", action="store_true", help="print the signal even if an input check fails")
     return ap.parse_args(argv)
 
 
 if __name__ == "__main__":
     a = parse_args(sys.argv[1:])
     rules = dataclasses.replace(PARAMS, nfci_source="revised") if a.revised_nfci else PARAMS
-    main(a.folder, a.since, fred_dir=a.fred_dir, use_cboe=not a.no_cboe, today=a.today, allow_stale=a.allow_stale,
+    main(a.folder, a.since, fred_dir=a.fred_dir, use_cboe=not a.no_cboe, today=a.today,
          p=rules, close_is_final=a.close_is_final, vintage_dir=a.vintage_dir, factset_dir=a.factset_dir,
          use_factset=not a.no_factset)

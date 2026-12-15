@@ -4,7 +4,9 @@ Everything that was not yet public at a cutoff date is replaced by noise: price 
 FRED values whose observation date + spec lag is after the cutoff, and every NFCI release (vintage) dated after
 the cutoff. Every signal, target and return on or before
 the cutoff must stay exactly the same. The lags used to decide what is "future" are the spec's table
-(tests/synthetic.py), not the code's.
+(tests/synthetic.py), not the code's. Since Amendment 2 a Sahm value is "future" until the day it was published
+(tests/synthetic.sahm_known_from reads the folder's publication days itself); the last tests of this file are
+about that rule.
 """
 import dataclasses
 import os
@@ -22,8 +24,8 @@ from helpers import cut_folder, tracker_frame
 CUTOFFS = ["2019-12-31", "2020-03-13", "2021-09-29", "2023-09-25", "2025-04-17", "2026-06-01", "2026-12-04"]
 REAL_CUTOFFS = ["2008-10-10", "2020-03-23", "2026-06-01"]
 MODES = ["noise", "high", "low"]
-VARIANTS = [S.Params(), S.Params(calm_exposure=1.3, vol_exit_on=False), S.Params(fed_easing_series="WSHOSHO"),
-            S.Params(nfci_source="revised")]
+VARIANTS = [S.Params(), S.Params(calm_exposure=1.3, vol_exit_on=False), S.Params(fed_easing_series="WALCL"),
+            S.Params(nfci_source="revised"), S.Params(signal_prices="total_return")]
 
 
 def assert_inputs_unchanged(full, scrambled, cutoff):
@@ -165,3 +167,88 @@ def test_real_data_tracker_does_not_look_ahead(real_dir, tmp_path, mode):
     scrambled_dir = str(tmp_path / "scrambled")
     synthetic.scramble(real_dir, scrambled_dir, cutoff, seed=5, mode=mode)
     check_tracker(real_dir, scrambled_dir, cutoff)
+
+
+# ------------------------------------------------------------------ Amendment 2 (Q-13): Sahm publication days
+# In the synthetic data the September 2024 value was published on 2024-10-25, 18 days after its 36-day date
+# (2024-10-07). Every other month from June 2018 on was published on the first Friday of the next month,
+# which lies between 8 days before its 36-day date and 1 day after it.
+LATE_MONTH_CUTOFFS = ["2024-10-07", "2024-10-15", "2024-10-24"]     # past the 36-day date, not yet published
+DAY_BEFORE_PUBLICATION = ["2023-10-05", "2024-10-24", "2025-05-01", "2026-06-04"]    # Thursdays
+
+
+@pytest.mark.filterwarnings("ignore:overflow")
+@pytest.mark.parametrize("cutoff", LATE_MONTH_CUTOFFS)
+def test_a_sahm_value_is_not_used_before_its_publication_day(synthetic_dir, tmp_path, cutoff):
+    """A value that the 36-day rule would already read, but that was not yet published at the cutoff, is
+    replaced by noise. The backtest and the tracker must not see it."""
+    scrambled_dir = str(tmp_path / "scrambled")
+    assert synthetic.scramble(synthetic_dir, scrambled_dir, cutoff, seed=7) > 0
+    late = pd.Timestamp("2024-09-01")
+    assert str(synthetic.sahm_known_from(synthetic_dir, [late])[0].date()) == "2024-10-25"
+    assert late + pd.Timedelta(days=synthetic.SAHM_LAG_DAYS) <= pd.Timestamp(cutoff)
+    check_backtest(synthetic_dir, scrambled_dir, cutoff, VARIANTS[:1])
+    check_tracker(synthetic_dir, scrambled_dir, cutoff)
+    # the value in use at the cutoff is August's, in the full run and in the scrambled one
+    full = S.load_inputs(S.Params(), synthetic_dir).sahm
+    august = S.fred_raw("SAHMREALTIME", data_dir=synthetic_dir).set_index("date")["v"].loc["2024-08-01"]
+    assert full.loc[cutoff] == august
+
+
+@pytest.mark.filterwarnings("ignore:overflow")
+def test_the_rule_before_amendment_2_did_read_that_value_early(synthetic_dir, tmp_path):
+    """The same scramble catches the fixed 36-day lag: it reads the September 2024 value from 2024-10-07."""
+    cutoff = LATE_MONTH_CUTOFFS[1]
+    scrambled_dir = str(tmp_path / "scrambled")
+    synthetic.scramble(synthetic_dir, scrambled_dir, cutoff, seed=7)
+    with pytest.raises(AssertionError, match="sahm"):
+        check_backtest(synthetic_dir, scrambled_dir, cutoff, [S.Params(sahm_dates="lag36")])
+
+
+@pytest.mark.filterwarnings("ignore:overflow")
+@pytest.mark.parametrize("cutoff", ["2020-03-13", "2023-09-25", "2026-06-01"])
+def test_the_fixed_lag_switch_does_not_look_past_its_own_lag(synthetic_dir, tmp_path, cutoff):
+    """The non-default switch sahm_dates="lag36" against a scramble that takes the 36-day lag as the truth."""
+    scrambled_dir = str(tmp_path / "scrambled")
+    synthetic.scramble(synthetic_dir, scrambled_dir, cutoff, seed=7, sahm_published=False)
+    check_backtest(synthetic_dir, scrambled_dir, cutoff, [S.Params(sahm_dates="lag36")])
+
+
+@pytest.mark.filterwarnings("ignore:overflow")
+def test_the_test_catches_a_sahm_value_read_a_day_early(synthetic_dir, tmp_path, monkeypatch):
+    """Each value used from the close before its publication day: the checks must then fail on every cutoff
+    that is the day before a publication day, for the backtest and for the tracker."""
+    real = S.sahm_public_days
+
+    def one_day_early(dates, table, lag_days=None):
+        days, dated = real(dates, table, lag_days)
+        return days - pd.Timedelta(days=1), dated
+    monkeypatch.setattr(S, "sahm_public_days", one_day_early)
+    for cutoff in DAY_BEFORE_PUBLICATION:
+        scrambled_dir = str(tmp_path / cutoff)
+        synthetic.scramble(synthetic_dir, scrambled_dir, cutoff, seed=7, only=["SAHMREALTIME"])
+        for p in (S.Params(),):
+            with pytest.raises(AssertionError, match="sahm"):
+                assert_inputs_unchanged(S.load_inputs(p, synthetic_dir), S.load_inputs(p, scrambled_dir), cutoff)
+        with pytest.raises(AssertionError, match="sahm"):
+            assert_inputs_unchanged(tracker_frame(synthetic_dir)[0], tracker_frame(scrambled_dir)[0], cutoff)
+
+
+def test_months_outside_the_table_fall_back_to_the_fixed_lag(synthetic_dir, copy_of_synthetic):
+    """Before the table's first month and after its last one a value counts from 36 days after the 1st.
+    Here the table is cut after the value published on 2026-11-06, so November 2026 has no day on file."""
+    full = S.load_inputs(S.Params(), synthetic_dir).sahm
+    lagged = S.load_inputs(S.Params(sahm_dates="lag36"), synthetic_dir).sahm
+    first = pd.Timestamp(synthetic.FIRST_JOBS_MONTH)                     # 2018-06: published 2018-07-06
+    assert full.loc[:"2018-07-05"].equals(lagged.loc[:"2018-07-05"])      # before the table: the fixed lag
+    assert not full.loc["2018-07-06":].equals(lagged.loc["2018-07-06":])
+    path = S.sahm_dates_path(copy_of_synthetic)
+    d = pd.read_csv(path)
+    d[d["publication_date"] <= "2026-11-06"].to_csv(path, index=False)
+    cut = S.load_inputs(S.Params(), copy_of_synthetic).sahm
+    v = S.fred_raw("SAHMREALTIME", data_dir=synthetic_dir).set_index("date")["v"]
+    assert cut.loc[:"2026-12-03"].equals(full.loc[:"2026-12-03"])
+    # November's value: published Friday 2026-12-04 in the full table; without it, 1 November + 36 days = 7 December
+    assert full.loc["2026-12-04"] == v.loc["2026-11-01"] and cut.loc["2026-12-04"] == v.loc["2026-10-01"]
+    assert cut.loc["2026-12-07"] == v.loc["2026-11-01"]
+    assert first == pd.Timestamp("2018-06-01")

@@ -15,8 +15,12 @@ import spec_oracle
 import synthetic
 
 
-def tracker_frame(folder, p=ww.PARAMS, adjusted=False, fred_row_windows=True, today=None):
-    """Inputs and day-by-day result of the tracker's rule run on one folder, read the way weekly_watch.main reads."""
+def tracker_frame(folder, p=ww.PARAMS, adjusted=False, fred_row_windows=True, today=None, total_returns=False):
+    """Inputs and day-by-day result of the tracker's rule run on one folder, read the way weekly_watch.main reads.
+
+    adjusted=True: every close the tracker reads is the dividend-adjusted one (signals and returns).
+    total_returns=True: the signals stay on the closes the tracker reads and only the returns are taken from
+    the dividend-adjusted SPY closes, as the backtest does since Amendment 2."""
     series = list(ww.LAGS)
     if p.fed_easing_series not in series:
         series.append(p.fed_easing_series)
@@ -29,12 +33,25 @@ def tracker_frame(folder, p=ww.PARAMS, adjusted=False, fred_row_windows=True, to
     vintages = None
     if p.nfci_source == "point_in_time":
         vintages = ww.read_vintages(ww.default_vintage_dir(folder), today)
-    return ww.signal_frame(spy, sectors, fred, p, fred_row_windows, vintages)
+    sahm_table = None
+    if p.sahm_dates == "published":
+        sahm_table = S.sahm_publication_table(folder, today=today)
+    return_spy = None
+    if total_returns:
+        return_spy = ww.load_px(folder, "SPY", adjusted=True).reindex(spy.index)
+    return ww.signal_frame(spy, sectors, fred, p, fred_row_windows, vintages, sahm_table, return_spy)
+
+
+REPLAY_CLOCK = "2027-06-01T12:00:00Z"    # a time after every run date of the tests: their runs are replays
 
 
 def run_tracker(folder, since=synthetic.PREV_DATE, today=synthetic.TODAY, fred_dir=None, **options):
-    """Call weekly_watch.main offline. Returns (exit status, parsed JSON output)."""
+    """Call weekly_watch.main offline. Returns (exit status, parsed JSON output).
+
+    The clock is set to REPLAY_CLOCK unless now= is given, so the run is a replay whatever the day the tests
+    run on (a live run also checks the download times in manifest.json; tests/test_tracker.py covers that)."""
     options.setdefault("use_cboe", False)
+    options.setdefault("now", REPLAY_CLOCK)
     text = io.StringIO()
     status = 0
     with contextlib.redirect_stdout(text):
@@ -70,10 +87,10 @@ def add_price_row(folder, ticker, date, factor=1.0):
 
 
 def csv_files(folder):
-    """Every csv of a data folder, the NFCI vintage file and the FactSet estimates in their subfolders
-    included, as relative paths."""
+    """Every csv of a data folder, the NFCI vintage file, the Sahm publication days and the FactSet estimates
+    in their subfolders included, as relative paths."""
     names = sorted(n for n in os.listdir(folder) if n.endswith(".csv"))
-    for extra in (synthetic.VINTAGE_FILE, synthetic.FACTSET_FILE):
+    for extra in (synthetic.VINTAGE_FILE, synthetic.SAHM_DATES_FILE, synthetic.FACTSET_FILE):
         if os.path.exists(os.path.join(folder, extra)):
             names.append(extra)
     return names
@@ -81,14 +98,22 @@ def csv_files(folder):
 
 def cut_folder(folder, date):
     """Drop from every csv the rows dated after `date`. The first column is the date; in the vintage file it
-    is the release date, so later releases are dropped whole, and in the FactSet file the report date."""
+    is the release date, so later releases are dropped whole, in the Sahm file the publication day, and in the
+    FactSet file the report date."""
     for name in csv_files(folder):
         cut_csv(os.path.join(folder, name), lambda dates: dates <= pd.Timestamp(date))
+    # a Sahm value is in FRED's file only from its publication day: drop the months published after `date`
+    sahm_dates = os.path.join(folder, synthetic.SAHM_DATES_FILE)
+    sahm = os.path.join(folder, f"fred_{S.SAHM_SERIES}.csv")
+    if os.path.exists(sahm_dates) and os.path.exists(sahm):
+        published = pd.to_datetime(pd.read_csv(sahm_dates)["observation_date"])
+        if len(published):
+            cut_csv(sahm, lambda dates: dates <= published.max())
 
 
 def folder_as_of(src, dst, date):
     """Copy a data folder keeping only rows dated on or before `date` (the files as they were that day)."""
-    for name in csv_files(src):
+    for name in csv_files(src) + [n for n in [synthetic.EVENTS_FILE] if os.path.exists(os.path.join(src, n))]:
         os.makedirs(os.path.dirname(os.path.join(dst, name)), exist_ok=True)
         shutil.copy(os.path.join(src, name), os.path.join(dst, name))
     cut_folder(dst, date)
@@ -100,10 +125,12 @@ EXACT = ["credit", "finance", "vol", "trend", "rotation", "liquidity", "n", "nfa
          "rec_fed_easing"]
 
 
-def assert_matches_oracle(folder, calm, vol_exit, series, nfci="point_in_time"):
-    p = S.Params(calm_exposure=calm, vol_exit_on=vol_exit, fed_easing_series=series, nfci_source=nfci)
+def assert_matches_oracle(folder, calm, vol_exit, series, nfci="point_in_time", signals="price", sahm="published"):
+    p = S.Params(calm_exposure=calm, vol_exit_on=vol_exit, fed_easing_series=series, nfci_source=nfci,
+                 signal_prices=signals, sahm_dates=sahm)
     got = S.build(p, folder)
-    want = spec_oracle.run(folder, calm, vol_exit, series, nfci=nfci)
+    want = spec_oracle.run(folder, calm, vol_exit, series, nfci=nfci, sahm=sahm,
+                           signal_column={"price": "Close", "total_return": "Adj Close"}[signals])
     assert got.index.equals(want.index)
     for col in EXACT:
         different = got.index[got[col].values != want[col].values]

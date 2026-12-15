@@ -13,6 +13,10 @@ at the time (data/vintage/NFCI.csv, from 2011-05-25; today's revised history bef
 the amendment, revised NFCI on every day, is now a variant row. Without the vintage file nothing runs: the error
 names the command that makes it (python fetch_data.py --vintage).
 
+Since Amendment 2 (14 December 2026, Q-01, Q-09, Q-13) the baseline reads WSHOSHO for the fed_easing flag, works
+out its signals on price closes, and counts each Sahm value from the day it was published. The three inputs as they
+were before (WALCL, dividend-adjusted closes, the fixed 36-day lag) are variant rows, one at a time and together.
+
 Not modelled: capital-gains tax, CAD/USD, and a 2x daily ETF (the owner chose margin for now).
 
 Parts of this file:
@@ -52,8 +56,11 @@ MAX_EXTRA_DELAY = 5
 PAPER_START = pd.Timestamp("2026-06-01")
 RULES_ADOPTED = pd.Timestamp("2026-12-13")     # 200%, the volatility exit (D5, D6) and point-in-time NFCI
 PAPER_CAPITAL = 100_000.0                      # (Amendment 1) were all adopted on this day
-RULES_BEFORE = dataclasses.replace(RULES, calm_exposure=1.3, vol_exit_on=False, nfci_source="revised")
-BEFORE_LABEL = "rules in force at the time (130%, no volatility exit, revised NFCI)"
+# the three inputs as they were before Amendment 2 (14 December 2026)
+BEFORE_AMENDMENT_2 = dict(fed_easing_series="WALCL", signal_prices="total_return", sahm_dates="lag36")
+RULES_BEFORE = dataclasses.replace(RULES, calm_exposure=1.3, vol_exit_on=False, nfci_source="revised",
+                                   **BEFORE_AMENDMENT_2)
+BEFORE_LABEL = "rules in force at the time (130%, no volatility exit, revised NFCI, inputs before Amendment 2)"
 CURRENT_LABEL = "current rules (200%, volatility exit, NFCI as published), spec 4.8 account"
 
 NOT_MODELLED = ("Not modelled: capital-gains tax, CAD/USD exchange-rate moves, and a 2x daily ETF "
@@ -420,19 +427,29 @@ def jobs_report_date(month):
 
 
 def sahm_on_report_date_inputs(market):
-    """Inputs with each Sahm value known from the close of its jobs-report day, not 36 days after the 1st."""
+    """Inputs with each Sahm value known from the close of its jobs-report day by the calendar rule above, not
+    from the table of publication days the baseline reads since Amendment 2. A second route to the same days:
+    tests/test_honest.py checks that the two agree."""
     raw = strategy.fred_raw("SAHMREALTIME", data_dir=market.data_dir)
     raw["public"] = [jobs_report_date(d) for d in raw["date"]]
     sahm = strategy.asof(raw, market.inputs.spy.index)
     return dataclasses.replace(market.inputs, sahm=sahm)
 
 
+def sahm_lag36_inputs(market):
+    """Inputs with each Sahm value known 36 days after the 1st of its month: the rule before Amendment 2."""
+    raw = strategy.fred_raw(strategy.SAHM_SERIES, data_dir=market.data_dir)
+    return dataclasses.replace(market.inputs, sahm=strategy.asof(raw, market.inputs.spy.index))
+
+
 def sahm_lag_days(market):
-    """Per month from the start of the measured days: jobs-report day minus (the 1st + 36 days), in days."""
-    raw = strategy.fred_raw("SAHMREALTIME", data_dir=market.data_dir)
+    """Per month from the start of the measured days that has a publication day on file: that day minus
+    (the 1st + 36 days), in days. Positive = the 36-day rule read the value before it was published."""
+    raw = strategy.fred_raw(strategy.SAHM_SERIES, data_dir=market.data_dir)
     raw = raw[raw["date"] >= market.index[0] - pd.Timedelta(days=62)]
-    actual = pd.DatetimeIndex([jobs_report_date(d) for d in raw["date"]])
-    return pd.Series((actual - pd.DatetimeIndex(raw["public"])).days, pd.DatetimeIndex(raw["date"]))
+    actual, dated = strategy.sahm_public_days(raw["date"], strategy.sahm_publication_table(market.data_dir))
+    lag = pd.Series((actual - pd.DatetimeIndex(raw["public"])).days, pd.DatetimeIndex(raw["date"]))
+    return lag[dated]
 
 
 def rerun(market, inputs):
@@ -440,11 +457,14 @@ def rerun(market, inputs):
     return strategy.run(inputs, RULES)
 
 
+SAHM_LAG36_LABEL = "Sahm value known 36 days after the 1st (before Amendment 2)"
+
+
 def data_cases(market):
     cases = {"baseline data handling": baseline_return(market)}
     frames = {}
     frames["reverse-repo blanks counted as zero"] = rerun(market, rrp_blank_as_zero_inputs(market))
-    frames["Sahm value known on the jobs-report day"] = rerun(market, sahm_on_report_date_inputs(market))
+    frames[SAHM_LAG36_LABEL] = rerun(market, sahm_lag36_inputs(market))
     for label, frame in frames.items():
         cases[label] = frame["strat_ret"].loc[market.index]
     return cases, frames
@@ -463,6 +483,65 @@ def changed_days_table(market, frames):
                      "re-entry fires": int(f["reentry_fired"].sum()),
                      "baseline fires": int(base["reentry_fired"].sum())})
     return pd.DataFrame(rows)
+
+
+# ------------------------------------------------------------------ Amendment 2 inputs (Q-01, Q-09, Q-13)
+A2_BASELINE = "baseline: WSHOSHO, price-close signals, Sahm from its publication day"
+A2_VARIANTS = {
+    "fed_easing from WALCL (before Amendment 2)": dict(fed_easing_series="WALCL"),
+    "signals on dividend-adjusted closes (before Amendment 2)": dict(signal_prices="total_return"),
+    SAHM_LAG36_LABEL: dict(sahm_dates="lag36"),
+    "all three as before Amendment 2": BEFORE_AMENDMENT_2,
+}
+
+
+def amendment_2_frames(market):
+    """strategy.build with one input, or all three, as before Amendment 2. {label: frame}"""
+    return {label: strategy.build(dataclasses.replace(RULES, **old), market.data_dir)
+            for label, old in A2_VARIANTS.items()}
+
+
+def amendment_2_cases(market, frames, account=None):
+    """The baseline and each variant, on the spec 4.8 account (account None) or on another account."""
+    if account is None:
+        cases = {A2_BASELINE: baseline_return(market)}
+        cases.update({label: f["strat_ret"].loc[market.index] for label, f in frames.items()})
+        return cases
+    cases = {A2_BASELINE: case_return(market, account)}
+    cases.update({label: case_return(market, account, f["target"]) for label, f in frames.items()})
+    return cases
+
+
+def amendment_2_changed_table(market, frames):
+    """How many measured days each variant differs from the baseline."""
+    rows = []
+    base = market.frame.loc[market.index]
+    for label, frame in frames.items():
+        f = frame.loc[market.index]
+        rows.append({"case": label,
+                     "days a stress flag differs": int((f[strategy.FLAGS] != base[strategy.FLAGS]).any(axis=1).sum()),
+                     "days volatility exit differs": int((f["vol_exit"] != base["vol_exit"]).sum()),
+                     "days re-entry gate differs": int((f["gate"] != base["gate"]).sum()),
+                     "days target differs": int((f["target"] != base["target"]).sum()),
+                     "re-entry fires": int(f["reentry_fired"].sum()),
+                     "baseline fires": int(base["reentry_fired"].sum()),
+                     "cancels": int(f["reentry_cancelled"].sum()),
+                     "baseline cancels": int(base["reentry_cancelled"].sum())})
+    return pd.DataFrame(rows)
+
+
+def sahm_coverage(market):
+    """Counts for the notes: months of the Sahm file by where their publication day comes from."""
+    table = strategy.sahm_publication_table(market.data_dir)
+    months = strategy.fred_raw(strategy.SAHM_SERIES, data_dir=market.data_dir)["date"]
+    _, dated = strategy.sahm_public_days(months, table)
+    return {"first": table["observation_date"].min(), "last": table["observation_date"].max(),
+            "alfred": int((table["source"] == strategy.SAHM_SOURCES[0]).sum()),
+            "jobs": int((table["source"] == strategy.SAHM_SOURCES[1]).sum()),
+            "first_alfred": table.loc[table["source"] == strategy.SAHM_SOURCES[0], "observation_date"].min(),
+            "before": int((months < table["observation_date"].min()).sum()),
+            "after": int((months > table["observation_date"].max()).sum()),
+            "undated": int((~dated).sum())}
 
 
 # ------------------------------------------------------------------ NFCI source (HON-01, Amendment 1)
@@ -638,8 +717,7 @@ def step_by_step_cases(market):
 # ------------------------------------------------------------------ j. paper record (HON-08, Q-05)
 def paper_record(market, start=PAPER_START, adopted=RULES_ADOPTED, capital=PAPER_CAPITAL):
     """The paper run in two parts: replay (start to the day the rules were adopted) and forward (after it)."""
-    revised = vintage.revised_flag(market.inputs.spy.index, RULES_BEFORE, market.data_dir)
-    before = strategy.run(vintage.with_flag(market.inputs, revised), RULES_BEFORE)
+    before = strategy.build(RULES_BEFORE, market.data_dir)
     series = {CURRENT_LABEL: market.frame["strat_ret"],
               BEFORE_LABEL: before["strat_ret"],
               "current rules, realistic margin account": case_return(market, REALISTIC),
@@ -760,6 +838,10 @@ def sections(market):
         "Since Amendment 1 (13 December 2026) the baseline's finance flag reads the NFCI as it was published at "
         "the time (ALFRED vintages) from the first vintage on, and today's revised history before it. The rule "
         "before the amendment, revised NFCI on every day, is a variant row in the NFCI section.",
+        "Since Amendment 2 (14 December 2026) the baseline reads WSHOSHO for the fed_easing flag, works out its "
+        "signals (trend, 20-day low, realized volatility, rotation, breadth) on price closes, and counts each Sahm "
+        "value from the day it was published. Returns are total-return, as before. The three inputs as they were "
+        "before are variant rows in the Amendment 2 section.",
         "Every other row changes the account or the data, never a rule. Columns starting with d are the row minus "
         "the baseline for the same period. Sharpe excess = mean return above fed funds / volatility.",
         NOT_MODELLED]))
@@ -811,24 +893,45 @@ def sections(market):
 
     data, frames = data_cases(market)
     lag = sahm_lag_days(market)
-    sahm_inputs = sahm_on_report_date_inputs(market)
-    low_before = (market.inputs.sahm < RULES.gate_sahm_max).loc[idx]
-    low_after = (sahm_inputs.sahm < RULES.gate_sahm_max).loc[idx]
-    pivot_before = strategy.yield_pivot(market.inputs, RULES).loc[idx]
-    pivot_after = strategy.yield_pivot(sahm_inputs, RULES).loc[idx]
+    cover = sahm_coverage(market)
+    sahm_old = sahm_lag36_inputs(market)
+    low_now = (market.inputs.sahm < RULES.gate_sahm_max).loc[idx]
+    low_old = (sahm_old.sahm < RULES.gate_sahm_max).loc[idx]
+    pivot_now = strategy.yield_pivot(market.inputs, RULES).loc[idx]
+    pivot_old = strategy.yield_pivot(sahm_old, RULES).loc[idx]
     out.append(Section("g. Data handling (HON-07, Q-10, Q-13)", [
         "Reverse repo: the baseline carries the last value over a blank; the spec says a missing value counts as 0.",
-        "Sahm: the baseline makes each value known 36 days after the 1st of its month. Here it is known at the "
-        "close of the jobs-report day: the third Friday after the week holding the 12th (the first Friday of the "
-        "next month in most months), a week later when that Friday is 1 to 3 January, the Thursday when it is the "
-        "4 July holiday, and the actual day for the six reports moved by the 2013 and 2025-26 shutdowns.",
-        f"Against the jobs-report day, the 36-day rule is early in {int((lag > 0).sum())} of {len(lag)} months "
+        "Sahm: since Amendment 2 the baseline counts each value from the close of the day it was published. "
+        f"For the months {cover['first_alfred']:%Y-%m} to {cover['last']:%Y-%m} ({cover['alfred']} months) that day "
+        "is the ALFRED vintage date on which the value first appeared. For "
+        f"{cover['first']:%Y-%m} up to that ({cover['jobs']} months) it is the jobs-report day in data/events.json. "
+        f"The {cover['before']} months of the file before {cover['first']:%Y-%m} and the {cover['after']} months "
+        f"after {cover['last']:%Y-%m} have no day on file and count from 36 days after the 1st of the month.",
+        "The variant row is the rule before the amendment: every value known 36 days after the 1st.",
+        f"Against the publication day, the 36-day rule was early in {int((lag > 0).sum())} of {len(lag)} months "
         f"(by up to {int(lag.max())} days), on the day in {int((lag == 0).sum())}, and late in {int((lag < 0).sum())}.",
-        f"With the report day, 'Sahm below {RULES.gate_sahm_max:.2f}' reads differently on "
-        f"{int((low_before != low_after).sum())} days and the yield-pivot leg of the gate on "
-        f"{int((pivot_before != pivot_after).sum())} days; the table below shows what reaches the gate and the target."],
+        f"With the 36-day rule, 'Sahm below {RULES.gate_sahm_max:.2f}' reads differently on "
+        f"{int((low_now != low_old).sum())} days and the yield-pivot leg of the gate on "
+        f"{int((pivot_now != pivot_old).sum())} days; the table below shows what reaches the gate and the target."],
         summary(data, market, base)))
     out.append(Section("g. Days the data variants change", [], changed_days_table(market, frames)))
+
+    a2_frames = amendment_2_frames(market)
+    out.append(Section("Amendment 2 inputs (Q-01, Q-09, Q-13): spec 4.8 account", [
+        "Decided by the owner on 14 December 2026. Each row puts one input back to what it was before the "
+        "amendment; the last row puts all three back, which is the baseline of 13 December 2026.",
+        "Q-01: the fed_easing recovery flag reads securities held outright (WSHOSHO), not total assets (WALCL).",
+        "Q-09: trend, the 20-day low, realized volatility, the rotation ratio and breadth are worked out on price "
+        "closes, as the tracker does, not on dividend-adjusted closes. Returns and the benchmark stay total-return.",
+        "Q-13: each Sahm value counts from the day it was published, not from 36 days after the 1st (section g)."],
+        summary(amendment_2_cases(market, a2_frames), market, base)))
+    realistic_base = case_return(market, REALISTIC)
+    out.append(Section("Amendment 2 inputs: realistic margin account", [
+        "The same rows on the realistic margin account of section i. Columns starting with d are the row minus "
+        "the first row of this table."],
+        summary(amendment_2_cases(market, a2_frames, REALISTIC), market, realistic_base)))
+    out.append(Section("Amendment 2 inputs: days changed against the baseline", [],
+                       amendment_2_changed_table(market, a2_frames)))
 
     flags = nfci_variant_flags(market)
     first = first_vintage_day(market).date()
@@ -887,7 +990,8 @@ def sections(market):
     out.append(Section("j. Paper record in two parts (HON-08, Q-05)", [
         f"Replay = {PAPER_START.date()} to {RULES_ADOPTED.date()}: the current rules (200%, the volatility exit, "
         f"and the NFCI as published at the time) were adopted on {RULES_ADOPTED.date()}, after this period had "
-        "been seen, so it is not a track record.",
+        "been seen, so it is not a track record. The three inputs of Amendment 2 were adopted one day later, on "
+        "2026-12-14, also after this period had been seen.",
         f"Forward = sessions after {RULES_ADOPTED.date()}. This is the record that counts; it is empty until the "
         "first such session is in the data.",
         f"${PAPER_CAPITAL:,.0f} at the close before the first session of each part."],

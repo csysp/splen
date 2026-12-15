@@ -3,14 +3,22 @@
 Figures are from TRADING_ENGINE_MASTER_SPEC.md. Every figure is computed through 2026-12-11, the
 last day of the data the spec was written on, so newer downloads do not move the windows.
 
-Two sets of figures:
-  section 6 as first written   finance flag from today's revised NFCI history: ref.build(nfci="revised").
-                               The fixtures `frames` and `current`. Golden frames data/golden/ref_calm*_vx*.pkl.
-  Amendment 1 (13 Dec 2026)    finance flag from the NFCI as published at the time, the default: ref.build().
-                               The fixtures `amended_frames` and `amended`. Golden frames
+Three sets of figures. OLD = ref.BEFORE_AMENDMENT_2: WALCL, signals on dividend-adjusted closes, Sahm 36 days
+after the 1st.
+  section 6 as first written   finance flag from today's revised NFCI history, inputs as before Amendment 2:
+                               ref.build(nfci="revised", **OLD). The fixtures `frames` and `current`.
+                               Golden frames data/golden/ref_calm*_vx*.pkl.
+  Amendment 1 (13 Dec 2026)    finance flag from the NFCI as published at the time, inputs as before Amendment 2:
+                               ref.build(**OLD). The fixtures `amended_frames` and `amended`. Golden frames
                                data/golden/ref_pit_calm*_vx*.pkl. They were saved from the code BEFORE the
                                amendment (the baseline inputs with the flag of vintage.point_in_time_flag
-                               swapped in), so the new default is checked against an independent run.
+                               swapped in), so that path is checked against an independent run.
+  Amendment 2 (14 Dec 2026)    the default, ref.build(): WSHOSHO, signals on price closes, Sahm from its
+                               publication day. The fixtures `amended_2_frames` and `amended_2`. Golden frames
+                               data/golden/ref_a2_calm*_vx*.pkl. They were saved from the code of 14 December
+                               2026 after it matched tests/spec_oracle.py on every day, so they pin the result
+                               against later changes; the independent check is the oracle test in this file.
+Both older sets still reproduce bit for bit through the non-default switches.
 The amended tests are skipped when data/vintage/NFCI.csv is absent.
 """
 import os
@@ -24,6 +32,8 @@ import strategy as S
 from conftest import GOLDEN_DIR
 from helpers import assert_matches_oracle, tracker_frame
 
+OLD = ref.BEFORE_AMENDMENT_2
+OLD_PARAMS = dict(fed_easing_series="WALCL", signal_prices="total_return", sahm_dates="lag36")
 SPEC_END = "2026-12-11"
 RETURN_TOLERANCE = 0.2      # % a year (spec section 10: investigate anything larger)
 DRAWDOWN_TOLERANCE = 0.5    # points
@@ -46,6 +56,19 @@ AMENDED_PAPER_RUN = {  # month end -> portfolio ($100k)
     "2026-06-30": 100_725, "2026-07-31": 98_884, "2026-08-31": 104_676, "2026-09-30": 103_787,
     "2026-10-30": 104_208, "2026-11-30": 105_485, "2026-12-11": 100_662,
 }
+# Amendment 2: the same columns with WSHOSHO, price-close signals and Sahm publication days (measured 14 December
+# 2026 with /tmp/.../cards/a2_numbers.py; the figures are in the spec's Amendment 2 block)
+AMENDMENT_2 = {
+    (2.0, True): (14.82, 14.75, 0.82, 1.00, -22.16),
+    (2.0, False): (13.98, 15.40, 0.74, 0.99, -28.50),
+    (1.3, True): (12.51, 13.04, 0.84, 1.07, -20.91),
+    (1.3, False): (12.05, 13.86, 0.76, 1.08, -21.46),
+}
+AMENDED_2_PAPER_RUN = {  # month end -> portfolio ($100k)
+    "2026-06-30": 100_725, "2026-07-31": 98_810, "2026-08-31": 104_598, "2026-09-30": 102_524,
+    "2026-10-30": 102_940, "2026-11-30": 104_201, "2026-12-11": 99_437,
+}
+LAST_SESSIONS = 320         # the tracker's price window
 PAPER_RUN = {  # month end -> portfolio, SPY ($100k)
     "2026-06-30": (97_647, 98_968), "2026-07-31": (96_070, 99_003), "2026-08-31": (101_698, 101_656),
     "2026-09-30": (100_834, 101_321), "2026-10-30": (100_632, 100_403), "2026-11-30": (99_549, 97_373),
@@ -70,22 +93,48 @@ def max_drawdown(r):
 
 @pytest.fixture(scope="module")
 def frames(real_dir):
-    """Section 6 as first written: revised NFCI."""
+    """Section 6 as first written: revised NFCI, and the three inputs as before Amendment 2."""
     out = {}
     for calm, vol_exit in SECTION_6:
-        out[(calm, vol_exit)] = ref.build(True, calm, vol_exit, nfci="revised")
+        out[(calm, vol_exit)] = ref.build(True, calm, vol_exit, nfci="revised", **OLD)
     return out
 
 
 @pytest.fixture(scope="module")
 def amended_frames(real_dir):
-    """Amendment 1, the default: NFCI as published at the time."""
+    """Amendment 1 as it stood on 13 December: NFCI as published, the three inputs as before Amendment 2."""
     if not os.path.exists(S.vintage_path(real_dir)):
         pytest.skip("real vintages not present (data/vintage/NFCI.csv)")
     out = {}
     for calm, vol_exit in SECTION_6:
+        out[(calm, vol_exit)] = ref.build(True, calm, vol_exit, **OLD)
+    return out
+
+
+@pytest.fixture(scope="module")
+def amended_2_frames(real_dir):
+    """Amendment 2, the default: WSHOSHO, signals on price closes, Sahm from its publication day."""
+    for path in (S.vintage_path(real_dir), S.sahm_dates_path(real_dir)):
+        if not os.path.exists(path):
+            pytest.skip(f"not present: {path}")
+    out = {}
+    for calm, vol_exit in SECTION_6:
         out[(calm, vol_exit)] = ref.build(True, calm, vol_exit)
     return out
+
+
+@pytest.fixture(scope="module")
+def amended_2(amended_2_frames):
+    df = amended_2_frames[(2.0, True)]
+    if df.index[-1] < pd.Timestamp(SPEC_END):
+        pytest.skip(f"data ends {df.index[-1].date()}, before {SPEC_END}")
+    return df
+
+
+@pytest.fixture(scope="module")
+def full_default(real_dir, amended_2):
+    """Every column of the default run (vol_exit and gate among them), through SPEC_END."""
+    return S.build(S.Params(), real_dir).loc[:SPEC_END]
 
 
 @pytest.fixture(scope="module")
@@ -159,6 +208,204 @@ def test_amendment_1_paper_run_and_state(amended):
     assert str(amended.index[amended["reentry_fired"]][-1].date()) == "2026-11-30"
 
 
+# ------------------------------------------------------------------ Amendment 2 (14 December 2026)
+@pytest.mark.parametrize("calm, vol_exit", list(AMENDMENT_2))
+def test_amendment_2_row(amended_2_frames, amended_2, calm, vol_exit):
+    """The restated table of Amendment 2, to the two decimals it is quoted with."""
+    check_row(amended_2_frames[(calm, vol_exit)]["strat_ret"], AMENDMENT_2[(calm, vol_exit)], f"{calm} exit {vol_exit}",
+              return_tolerance=0.005, drawdown_tolerance=0.005, sharpe_tolerance=0.005, mid_tolerance=0.005)
+
+
+def test_amendment_2_headline_figures(amended_2, amended):
+    """Return, volatility, Sharpe above cash, worst drawdown and re-entry events of the restated headline row,
+    and what moved against the baseline of 13 December (Amendment 1)."""
+    df = amended_2.loc["2005-01-01":SPEC_END]
+    r = df["strat_ret"]
+    cash = S.asof(S.fred_raw("DFF"), df.index) / 100 / 252
+    assert cagr(r) == pytest.approx(14.82, abs=0.005)
+    assert r.std() * 252 ** 0.5 * 100 == pytest.approx(17.11, abs=0.005)
+    assert (r - cash).mean() / r.std() * 252 ** 0.5 == pytest.approx(0.78, abs=0.005)
+    assert max_drawdown(r) == pytest.approx(-22.16, abs=0.005)
+    assert df["reentry_fired"].sum() == 34 and df["reentry_cancelled"].sum() == 20
+    assert (df["reentry_fired"] & df["reentry_cancelled"]).sum() == 5       # cancel and fire on one day (Q-02)
+    assert (df["held"].diff().abs() > 1e-9).sum() / (len(df) / 252) == pytest.approx(25.7, abs=0.05)
+    old = amended.loc["2005-01-01":SPEC_END]
+    assert (df["target"] != old["target"]).sum() == 143
+    assert (df[S.FLAGS] != old[S.FLAGS]).any(axis=1).sum() == 268
+    assert (df["trend"] != old["trend"]).sum() == 116 and (df["rotation"] != old["rotation"]).sum() == 154
+    for flag in ["credit", "finance", "vol", "liquidity"]:                  # no price in these four
+        assert df[flag].equals(old[flag]), flag
+    assert df["spy_ret"].equals(old["spy_ret"]) and df["spy"].equals(old["spy"])      # returns stay total-return
+
+
+@pytest.mark.parametrize("change, row, fires, differs", [
+    (dict(fed_easing_series="WSHOSHO"), (15.13, 17.09, -22.87), 30, 11),
+    (dict(signal_prices="price"), (14.86, 17.06, -22.16), 28, 139),
+    (dict(sahm_dates="published"), (15.25, 17.04, -22.87), 26, 0),
+], ids=["Q-01", "Q-09", "Q-13"])
+def test_each_change_of_amendment_2_alone(real_dir, amended, change, row, fires, differs):
+    """One input changed and the other two left as before the amendment, against the baseline of 13 December:
+    return %/yr, volatility %, max drawdown %, re-entry fires, sessions on which the target differs."""
+    base = amended.loc["2005-01-01":SPEC_END]
+    df = S.build(S.Params(**dict(OLD_PARAMS, **change)), real_dir).loc["2005-01-01":SPEC_END]
+    r = df["strat_ret"]
+    got = (cagr(r), r.std() * 252 ** 0.5 * 100, max_drawdown(r))
+    assert got == pytest.approx(row, abs=0.005)
+    assert df["reentry_fired"].sum() == fires
+    assert (df["target"] != base["target"]).sum() == differs
+
+
+def test_amendment_2_paper_run_and_state(real_dir, amended_2, full_default):
+    """$100,000 from 1 June 2026 under Amendment 2: $99,437 on 2026-12-11, and the same position that day."""
+    live = amended_2.loc["2026-06-01":SPEC_END]
+    portfolio = 100_000 * (1 + live["strat_ret"]).cumprod()
+    for day, want in AMENDED_2_PAPER_RUN.items():
+        assert portfolio.loc[day] == pytest.approx(want, abs=1), day
+    assert (portfolio / portfolio.cummax() - 1).min() * 100 == pytest.approx(-7.18, abs=0.01)
+    row = amended_2.loc[SPEC_END]
+    assert [c for c in S.FLAGS if row[c]] == ["finance", "vol", "trend", "rotation"]
+    assert row["target"] == 1.0 and row["held"] == 1.0 and row["override_days_left"] > 0
+    assert str(amended_2.index[amended_2["reentry_fired"]][-1].date()) == "2026-11-30"
+    # the backtest's realized volatility is now the tracker's figure of spec section 6 (price closes)
+    signal = S.load_inputs(S.Params(), real_dir).signal_spy.loc[:SPEC_END]
+    rv10 = S.realized_volatility(signal.pct_change(), S.Params())
+    assert rv10.iloc[-1] * 100 == pytest.approx(18.4, abs=0.05)
+    assert S.volatility_exit_level(rv10, S.Params()).iloc[-1] * 100 == pytest.approx(23.8, abs=0.05)
+    assert not full_default["vol_exit"].iloc[-1]
+
+
+def test_the_default_reads_wshosho(real_dir):
+    """Q-01: the default's fed_easing input is the 4-week change of WSHOSHO, and it is not WALCL's."""
+    assert S.Params().fed_easing_series == "WSHOSHO"
+    inputs = S.load_inputs(S.Params(), real_dir)
+
+    def change(series):
+        rows = S.fred_raw(series, data_dir=real_dir).sort_values("date")
+        rows["chg"] = rows["v"].pct_change(4)
+        return S.asof(rows, inputs.spy.index, "chg")
+    assert inputs.fed_assets_change.equals(change("WSHOSHO"))
+    assert not inputs.fed_assets_change.equals(change("WALCL"))
+
+
+# ---- Q-09: the tracker and the backtest on the last 320 sessions
+PRICE_SIGNALS = ["trend", "rotation", "vol_exit", "rec_breadth", "reentry_cancelled"]
+
+
+def test_price_basis_signals_equal_the_trackers_on_the_last_320_sessions(real_dir, full_default):
+    """The tracker as it runs live (price closes from the folder, VIX median and credit average on FRED rows)
+    against the backtest: every signal that is worked out from prices is equal on each of the last 320
+    sessions, input and result."""
+    inputs, tracker = tracker_frame(real_dir, today=SPEC_END)
+    want = S.load_inputs(S.Params(), real_dir)
+    days = full_default.index[-LAST_SESSIONS:]
+    assert len(days) == LAST_SESSIONS and tracker.index[-1] == days[-1]
+    assert inputs.signal_spy is None                              # the tracker has one set of closes
+    assert (inputs.spy.loc[days].values == want.signal_spy.loc[days].values).all()
+    assert (inputs.sectors.loc[days].values == want.sectors.loc[days].values).all()
+    raw = pd.read_csv(os.path.join(real_dir, "SPY.csv"), parse_dates=[0], index_col=0)["Close"]
+    assert (want.signal_spy.loc[days].values == raw.loc[days].values).all()           # the price close itself
+    assert not want.signal_spy.loc[days].equals(want.spy.loc[days])                  # and not the adjusted one
+    for column in PRICE_SIGNALS:
+        assert (tracker.loc[days, column].values == full_default.loc[days, column].values).all(), column
+    p = S.Params()
+    for name, fn in [("200-day mean", lambda s: s.rolling(p.trend_window).mean()),
+                     ("20-day low", lambda s: s.rolling(p.override_low_window).min()),
+                     ("realized volatility", lambda s: S.realized_volatility(s.pct_change(), p))]:
+        assert (fn(inputs.spy).loc[days].values == fn(want.signal_spy).loc[days].values).all(), name
+
+
+def test_tracker_target_equals_the_backtest_on_the_last_320_sessions(real_dir, full_default):
+    """The tracker as it runs live gives the backtest's target on each of the last 320 sessions.
+
+    What still differs between the two is not a price basis: the tracker rolls the VIX median and the credit
+    average on FRED's own rows (Q-11). In this window that moves the vol flag on one day (2026-12-07), which
+    does not reach the target. With those two windows rolled on trading days every rule column is equal."""
+    days = full_default.index[-LAST_SESSIONS:]
+    _, tracker = tracker_frame(real_dir, today=SPEC_END)
+    assert (tracker.loc[days, "target"].values == full_default.loc[days, "target"].values).all()
+    assert (tracker.loc[days, "override_days_left"].values == full_default.loc[days, "override_days_left"].values).all()
+    rules = [c for c in full_default.columns if c not in ("spy", "spy_ret", "strat_ret", "held")]
+    differs = {c: int((tracker.loc[days, c].values != full_default.loc[days, c].values).sum()) for c in rules}
+    assert {c: n for c, n in differs.items() if n} == {"vol": 1, "n": 1, "nfast": 1}
+    _, same_windows = tracker_frame(real_dir, today=SPEC_END, fred_row_windows=False)
+    for c in rules + ["held"]:
+        a, b = same_windows.loc[days, c].values, full_default.loc[days, c].values
+        assert ((a == b) | (pd.isna(a) & pd.isna(b))).all(), c
+
+
+# ---- Q-13: the day a Sahm value counts from
+def test_sahm_publication_table_covers_2004_12_to_the_newest_month(real_dir, amended_2):
+    table = S.sahm_publication_table(real_dir)
+    assert list(table.columns) == ["observation_date", "publication_date", "source"]
+    jobs = table[table["source"] == "jobs report"]
+    alfred = table[table["source"] == "ALFRED"]
+    assert len(jobs) + len(alfred) == len(table)
+    assert str(jobs["observation_date"].min().date()) == "2004-12-01"
+    assert str(jobs["observation_date"].max().date()) == "2019-07-01" and len(jobs) == 176
+    assert str(alfred["observation_date"].min().date()) == "2019-08-01"
+    assert str(alfred["publication_date"].min().date()) == "2019-09-06" and len(alfred) >= 87
+    assert table["observation_date"].is_unique and table["observation_date"].is_monotonic_increasing
+    assert (table["publication_date"] >= table["observation_date"] + pd.offsets.MonthBegin(1)).all()
+    months = S.fred_raw("SAHMREALTIME", data_dir=real_dir)["date"]
+    months = months[months <= pd.Timestamp(SPEC_END)]
+    days, dated = S.sahm_public_days(months, table)
+    undated = months[~dated]
+    assert (undated < pd.Timestamp("2004-12-01")).all()           # no month after the table's end falls back
+    assert (days[~dated] == pd.DatetimeIndex(undated) + pd.Timedelta(days=36)).all()
+    # the shutdown months: nothing in October 2025, September's value on 20 November
+    late = table.set_index("observation_date")["publication_date"]
+    assert str(late.loc["2025-09-01"].date()) == "2025-11-20" and pd.Timestamp("2025-10-01") not in late.index
+    assert str(late.loc["2013-09-01"].date()) == "2013-10-22"
+
+
+def test_the_two_sahm_sources_and_the_calendar_rule_agree(real_dir, amended_2):
+    """Three routes to the publication day: ALFRED's vintage dates, the jobs list of events.json, and the BLS
+    calendar rule with the shutdown days (honest.jobs_report_date). They agree on every month they share."""
+    import honest
+    table = S.sahm_publication_table(real_dir)
+    for month, day in zip(table["observation_date"], table["publication_date"]):
+        assert honest.jobs_report_date(month) == day, month
+    jobs = S.jobs_report_days(S.events_path(real_dir)).set_index("observation_date")["publication_date"]
+    alfred = table[table["source"] == "ALFRED"].set_index("observation_date")["publication_date"]
+    shared = alfred.index.intersection(jobs.index)
+    # 85 of ALFRED's 87 months: events.json ends before the report of 4 December 2026, and its only day in
+    # November 2025 (the 20th) maps to October 2025 by the calendar, a month that has no Sahm value
+    assert len(shared) == len(alfred.loc[:SPEC_END]) - 2 and (alfred.loc[shared] == jobs.loc[shared]).all()
+
+
+def test_a_sahm_value_is_never_used_before_its_publication_day(real_dir, amended_2):
+    """On every session the Sahm value in the rule inputs belongs to a month that was already published, and
+    it is the newest such month. Checked from the two source files, apart from strategy.sahm_rows."""
+    inputs = S.load_inputs(S.Params(), real_dir)
+    raw = pd.read_csv(os.path.join(real_dir, "fred_SAHMREALTIME.csv"))
+    raw.columns = ["date", "v"]
+    raw["date"] = pd.to_datetime(raw["date"])
+    raw["v"] = pd.to_numeric(raw["v"], errors="coerce")
+    raw = raw.dropna()
+    table = S.sahm_publication_table(real_dir).set_index("observation_date")["publication_date"]
+    published = [table.get(d, d + pd.Timedelta(days=36)) for d in raw["date"]]
+    order = sorted(zip(published, raw["date"], raw["v"]))
+    days = inputs.sahm.loc["2005-01-01":SPEC_END]
+    position = -1
+    checked_first_days = 0
+    for day, value in days.items():
+        while position + 1 < len(order) and order[position + 1][0] <= day:
+            position += 1
+            checked_first_days += 1
+        assert order[position][0] <= day and value == order[position][2], day
+        if position + 1 < len(order):
+            assert order[position + 1][0] > day
+    assert checked_first_days >= 262
+    # one month by hand: September 2025 came out on 20 November 2025, 44 days after the 36-day date
+    v = raw.set_index("date")["v"]
+    assert inputs.sahm.loc["2025-11-19"] == v.loc["2025-08-01"] and inputs.sahm.loc["2025-11-20"] == v.loc["2025-09-01"]
+    old = S.load_inputs(S.Params(sahm_dates="lag36"), real_dir).sahm
+    assert old.loc["2025-10-07"] == v.loc["2025-09-01"]           # the rule before: 44 days early
+    assert (old.loc["2005-01-01":SPEC_END] != days).sum() == 331      # sessions on which the two inputs differ
+    assert S.build(S.Params(sahm_dates="lag36"), real_dir).loc["2005":SPEC_END, "target"].equals(
+        S.build(S.Params(), real_dir).loc["2005":SPEC_END, "target"])     # measured: no session's target moves
+
+
 def test_section_6_spy_row(current):
     check_row(current["spy_ret"], SPY_ROW, "SPY")
 
@@ -191,9 +438,9 @@ def test_state_at_close_2026_12_11(real_dir, current):
     assert row["core_liq_13w"] * 100 == pytest.approx(0.4, abs=0.05)
     assert row["target"] == 1.0 and row["override_days_left"] > 0
     assert str(current.index[current["reentry_fired"]][-1].date()) == "2026-11-30"
-    full = S.build(S.Params(nfci_source="revised"), real_dir)
+    full = S.build(S.Params(nfci_source="revised", **OLD_PARAMS), real_dir)
     assert not full.loc[SPEC_END, "vol_exit"]
-    # the spec quotes the tracker's volatility figures, which use raw closes (Q-09)
+    # the spec quotes the tracker's volatility figures, which use price closes (Q-09; the backtest's since Amendment 2)
     _, tracker = tracker_frame(real_dir, today=SPEC_END)
     rv10 = S.realized_volatility(tracker["spy_ret"], S.Params())
     assert rv10.iloc[-1] * 100 == pytest.approx(18.4, abs=0.05)
@@ -227,26 +474,49 @@ def test_amended_golden_frames_reproduce_exactly(amended_frames, calm, vol_exit)
     assert_equals_golden(amended_frames[(calm, vol_exit)], f"ref_pit_calm{calm}_vx{int(vol_exit)}.pkl")
 
 
-def test_the_two_sets_of_golden_frames_differ(real_dir):
-    names = [f"ref{kind}_calm2.0_vx1.pkl" for kind in ("", "_pit")]
+@pytest.mark.parametrize("calm, vol_exit", list(SECTION_6))
+def test_amendment_2_golden_frames_reproduce_exactly(amended_2_frames, calm, vol_exit):
+    """The default since Amendment 2 against the frames saved on 14 December 2026 (see the top of this file)."""
+    assert_equals_golden(amended_2_frames[(calm, vol_exit)], f"ref_a2_calm{calm}_vx{int(vol_exit)}.pkl")
+
+
+def test_the_three_sets_of_golden_frames_differ(real_dir):
+    names = [f"ref{kind}_calm2.0_vx1.pkl" for kind in ("", "_pit", "_a2")]
     if not all(os.path.exists(os.path.join(GOLDEN_DIR, n)) for n in names):
         pytest.skip("golden files not present")
-    old, new = (pd.read_pickle(os.path.join(GOLDEN_DIR, n)) for n in names)
+    old, new, newest = (pd.read_pickle(os.path.join(GOLDEN_DIR, n)) for n in names)
     assert not old["finance"].equals(new["finance"]) and not old["target"].equals(new["target"])
+    assert newest["finance"].equals(new["finance"]) and not newest["target"].equals(new["target"])
+    assert not newest["trend"].equals(new["trend"]) and newest["spy_ret"].equals(new["spy_ret"])
 
 
 @pytest.mark.parametrize("nfci", S.NFCI_SOURCES)
-@pytest.mark.parametrize("calm, vol_exit, series", [(2.0, True, "WALCL"), (1.3, False, "WALCL"), (2.0, True, "WSHOSHO")])
+@pytest.mark.parametrize("calm, vol_exit, series", [(2.0, True, "WSHOSHO"), (1.3, False, "WSHOSHO"), (2.0, True, "WALCL")])
 def test_strategy_matches_the_spec_oracle_on_real_data(real_dir, calm, vol_exit, series, nfci):
-    """Every day since 1993 against the second implementation in tests/spec_oracle.py."""
+    """Every day since 1993 against the second implementation in tests/spec_oracle.py, which was changed for
+    Amendment 2 on its own (it reads the price closes and the publication days itself)."""
     if nfci == "point_in_time" and not os.path.exists(S.vintage_path(real_dir)):
         pytest.skip("real vintages not present (data/vintage/NFCI.csv)")
     assert_matches_oracle(real_dir, calm, vol_exit, series, nfci)
 
 
+@pytest.mark.parametrize("series, signals, sahm, nfci", [
+    ("WALCL", "total_return", "lag36", "revised"),            # section 6 as first written
+    ("WALCL", "total_return", "lag36", "point_in_time"),      # Amendment 1 as it stood
+    ("WSHOSHO", "total_return", "published", "point_in_time"),
+    ("WSHOSHO", "price", "lag36", "point_in_time"),
+], ids=["section-6", "amendment-1", "total-return-signals", "sahm-lag36"])
+def test_the_older_inputs_match_the_spec_oracle_on_real_data(real_dir, series, signals, sahm, nfci):
+    """The non-default switches against the oracle's own switches."""
+    if not os.path.exists(S.vintage_path(real_dir)):
+        pytest.skip("real vintages not present (data/vintage/NFCI.csv)")
+    assert_matches_oracle(real_dir, 2.0, True, series, nfci, signals=signals, sahm=sahm)
+
+
 def test_wshosho_variant_differs_as_recorded(real_dir, current):
     """Q-01: with WSHOSHO the backtest gives 15.59%/yr and -21.96% and 30 fires, not the spec's figures."""
-    df = S.build(S.Params(fed_easing_series="WSHOSHO", nfci_source="revised"), real_dir).loc["2005-01-01":SPEC_END]
+    df = S.build(S.Params(**dict(OLD_PARAMS, fed_easing_series="WSHOSHO", nfci_source="revised")),
+                 real_dir).loc["2005-01-01":SPEC_END]
     assert cagr(df["strat_ret"]) == pytest.approx(15.59, abs=0.05)
     assert max_drawdown(df["strat_ret"]) == pytest.approx(-21.96, abs=0.05)
     assert df["reentry_fired"].sum() == 30
@@ -254,8 +524,9 @@ def test_wshosho_variant_differs_as_recorded(real_dir, current):
 
 
 def test_wshosho_variant_under_amendment_1(real_dir, amended):
-    """Q-01 with the NFCI as published at the time: 15.13%/yr, -22.87%, 30 fires."""
-    df = S.build(S.Params(fed_easing_series="WSHOSHO"), real_dir).loc["2005-01-01":SPEC_END]
+    """Q-01 alone with the NFCI as published at the time (the other two inputs as before Amendment 2):
+    15.13%/yr, -22.87%, 30 fires."""
+    df = S.build(S.Params(**dict(OLD_PARAMS, fed_easing_series="WSHOSHO")), real_dir).loc["2005-01-01":SPEC_END]
     assert cagr(df["strat_ret"]) == pytest.approx(15.13, abs=0.05)
     assert max_drawdown(df["strat_ret"]) == pytest.approx(-22.87, abs=0.05)
     assert df["reentry_fired"].sum() == 30
@@ -263,19 +534,20 @@ def test_wshosho_variant_under_amendment_1(real_dir, amended):
 
 @pytest.mark.parametrize("nfci", S.NFCI_SOURCES)
 def test_tracker_target_equals_backtest_at_spec_end(real_dir, nfci):
-    """The tracker's own inputs (WSHOSHO, FRED-row windows) on the full real history, under Amendment 1 (the
-    tracker's default) and under the rule before it.
+    """The tracker's own inputs (price closes, FRED-row windows) on the full real history, under Amendment 1 (the
+    tracker's default) and under the NFCI rule before it.
 
-    On dividend-adjusted closes its target equals the backtest's on every day of the paper run. On raw closes
-    (the live setting, known gap Q-09) some days differ, but the position on 2026-12-11 is the same."""
+    Since Amendment 2 the tracker reads the same rule inputs as the backtest, so its target equals the backtest's
+    on every day of the paper run as it runs live, not only when it is handed dividend-adjusted closes."""
     if nfci == "point_in_time" and not os.path.exists(S.vintage_path(real_dir)):
         pytest.skip("real vintages not present (data/vintage/NFCI.csv)")
     import dataclasses
     import weekly_watch as ww
-    assert ww.PARAMS.nfci_source == "point_in_time"
+    assert ww.PARAMS.nfci_source == "point_in_time" and ww.PARAMS == S.Params()
     p = dataclasses.replace(ww.PARAMS, nfci_source=nfci)
     want = ref.build(nfci=nfci).loc["2026-06-01":SPEC_END, "target"]
-    _, adjusted = tracker_frame(real_dir, p, adjusted=True, today=SPEC_END)
-    assert (adjusted.loc["2026-06-01":, "target"].values == want.values).all()
-    _, raw = tracker_frame(real_dir, p, today=SPEC_END)
-    assert raw["target"].iloc[-1] == want.iloc[-1] == 1.0
+    _, with_total_returns = tracker_frame(real_dir, p, total_returns=True, today=SPEC_END)
+    assert (with_total_returns.loc["2026-06-01":, "target"].values == want.values).all()
+    _, live = tracker_frame(real_dir, p, today=SPEC_END)
+    assert (live.loc["2026-06-01":, "target"].values == want.values).all()
+    assert live["target"].iloc[-1] == want.iloc[-1] == 1.0

@@ -2,7 +2,7 @@
 
 The fake curl is a small Python script placed first on PATH. It serves a made-up daily history
 from Twelve Data's URL, a three-row series from FRED's, Cboe daily files, and ALFRED's list of
-vintage dates with the history as known on each. A JSON file in its
+vintage dates with the history as known on each (weekly for NFCI, monthly for SAHMREALTIME). A JSON file in its
 folder tells it which request to break. It logs its arguments, so the tests can check that the
 key is never on a command line."""
 import datetime
@@ -28,6 +28,11 @@ LAST_BAR = "2026-12-11"
 
 # 14 Wednesdays: more than one call of 12 dates. The list is served newest first, as a page might.
 VINTAGE_DATES = [str(d.date()) for d in pd.date_range("2026-09-09", periods=14, freq="7D")][::-1]
+
+# Sahm publication days as the fake ALFRED lists them: the jobs-report days. None in October 2026, so the
+# November vintage is the first to show two months (September and October).
+SAHM_DATES = ["2026-06-05", "2026-07-02", "2026-08-07", "2026-09-04", "2026-11-06", "2026-12-04"]
+SAHM_FILE = "vintage/SAHMREALTIME_dates.csv"
 
 FAKE_CURL = r'''
 import datetime, json, os, sys, urllib.parse
@@ -71,9 +76,21 @@ if "api.twelvedata.com" in url:
             print(json.dumps({"code": 400, "status": "error",
                               "message": "No data is available on the specified dates. Try setting different start/end dates."}))
 elif "alfred.stlouisfed.org/series/downloaddata" in url:
-    options = "".join('<option value="%s">%s</option>\n' % (d, d) for d in plan["vintage_dates"])
+    listed = plan["sahm_dates"] if query["seid"] == "SAHMREALTIME" else plan["vintage_dates"]
+    options = "".join('<option value="%s">%s</option>\n' % (d, d) for d in listed)
     print('<p>Last observation: 2026-12-04</p><select id="form_selected_vintage_dates" multiple="multiple">\n'
           + options + '</select><select id="form_file_type"><option value="2026-01-01">x</option></select>')
+elif "alfred.stlouisfed.org/graph/alfredgraph.csv" in url and query["id"].startswith("SAHMREALTIME"):
+    # the history as known on each requested date: every month from January 2026 to the month before it
+    dates = query["vintage_date"].split(",")
+    if plan.get("sahm_fail"):
+        sys.stderr.write("curl: (22) The requested URL returned error: 500\n")
+        sys.exit(22)
+    day_of_month = plan.get("sahm_day_of_month", "01")
+    months = ["2026-%02d-%s" % (m, day_of_month) for m in range(1, 13)]
+    print(",".join(["observation_date"] + ["SAHMREALTIME_" + d.replace("-", "") for d in dates]))
+    for month in months:
+        print(",".join([month] + ["0.%02d" % int(month[5:7]) if month[:7] < d[:7] else "" for d in dates]))
 elif "alfred.stlouisfed.org/graph/alfredgraph.csv" in url:
     # the history as known on each requested date: ten Fridays ending at least five days before it, restated every time
     dates = query["vintage_date"].split(",")
@@ -151,7 +168,8 @@ class Fake:
         self.plan()
 
     def plan(self, **changes):
-        plan = {"key": KEY, "rows": ROWS, "last_bar": LAST_BAR, "vintage_dates": VINTAGE_DATES}
+        plan = {"key": KEY, "rows": ROWS, "last_bar": LAST_BAR, "vintage_dates": VINTAGE_DATES,
+                "sahm_dates": SAHM_DATES}
         plan.update(changes)
         with open(os.path.join(self.bin, "plan.json"), "w") as f:
             json.dump(plan, f)
@@ -225,6 +243,7 @@ def test_paged_download_writes_the_full_history_and_a_manifest(fake):
     assert m["SPY.csv"]["rows"] == ROWS and m["SPY.csv"]["last"] == LAST_BAR
     assert m["SPY.csv"]["dropped_unfinished_bar"] is None
     assert m["fred_DFF.csv"]["rows"] == 3 and m["fred_DFF.csv"]["downloaded"] == NOW
+    assert m["fred_DFF.csv"]["checked"] == NOW and m["SPY.csv"]["checked"] == NOW      # the tracker's download age
     assert not os.path.exists(fake.path(".incoming"))
 
 
@@ -367,7 +386,7 @@ def test_vintages_are_written_as_one_tidy_file_with_a_manifest_entry(fake):
     one = d[d["vintage_date"] == "2026-12-09"]
     assert one["observation_date"].iloc[-1] == "2026-12-04" and one["observation_date"].is_monotonic_increasing
     assert d["value"].str.fullmatch(r"-?\d+\.\d\d").all()                   # the text as served, not a float
-    graph_calls = [c[-1] for c in fake.calls() if "alfredgraph.csv" in c[-1]]
+    graph_calls = [c[-1] for c in fake.calls() if "alfredgraph.csv" in c[-1] and "id=NFCI" in c[-1]]
     assert len(graph_calls) == 2                                           # 12 dates, then 2
     assert all(call.count("NFCI") <= 12 for call in graph_calls)
     assert all("-A" not in c for c in fake.calls())                        # no browser user-agent
@@ -381,8 +400,8 @@ def test_vintages_are_written_as_one_tidy_file_with_a_manifest_entry(fake):
     assert not os.path.exists(fake.path(".incoming"))
 
 
-def graph_calls(fake):
-    return [c[-1] for c in fake.calls() if "alfredgraph.csv" in c[-1]]
+def graph_calls(fake, series="NFCI"):
+    return [c[-1] for c in fake.calls() if "alfredgraph.csv" in c[-1] and f"id={series}" in c[-1]]
 
 
 def requested_dates(call):
@@ -402,6 +421,7 @@ def test_a_second_run_downloads_no_vintage_that_is_on_disk(fake):
     assert sorted(after) == sorted(before)                                 # nothing replaced: no previous/ folder
     e = fake.manifest()["vintage/NFCI.csv"]
     assert e["downloaded"] == NOW                                          # the time of the download, carried forward
+    assert e["checked"] == "2026-12-13T03:00:00Z"                          # the time ALFRED was last asked
     assert e["vintages_added"] == [] and e["vintages_carried_over"] == 14
 
 
@@ -447,8 +467,97 @@ def test_a_vintage_missing_in_the_middle_is_fetched_and_put_in_order(fake):
 def test_vintage_on_its_own_fetches_nothing_else(fake):
     r = fake.run("--vintage")
     assert r.returncode == 0, r.stdout + r.stderr
-    assert sorted(fake.manifest()) == ["vintage/NFCI.csv"]
+    assert sorted(fake.manifest()) == ["vintage/NFCI.csv", SAHM_FILE]
     assert all("alfred.stlouisfed.org" in c[-1] for c in fake.calls())
+
+
+# ------------------------------------------------------------------ Sahm publication days (Amendment 2, Q-13)
+def test_sahm_publication_days_are_written_with_a_manifest_entry(fake):
+    """A month is dated by the first vintage that shows it. The first vintage dates only its newest month.
+    A vintage that brings two months dates both."""
+    r = fake.run("--vintage")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert fake.read(SAHM_FILE).splitlines() == [
+        "publication_date,observation_date",
+        "2026-06-05,2026-05-01",            # the first vintage: January to April are not dated by it
+        "2026-07-02,2026-06-01",
+        "2026-08-07,2026-07-01",
+        "2026-09-04,2026-08-01",
+        "2026-11-06,2026-09-01",            # nothing was published in October
+        "2026-11-06,2026-10-01",
+        "2026-12-04,2026-11-01"]
+    e = fake.manifest()[SAHM_FILE]
+    assert e["rows"] == 7 and e["first"] == "2026-05-01" and e["last"] == "2026-11-01"
+    assert e["first_publication"] == "2026-06-05" and e["last_publication"] == "2026-12-04"
+    assert e["downloaded"] == NOW and len(e["sha256"]) == 64
+    assert len(graph_calls(fake, "SAHMREALTIME")) == 1
+    assert f"{os.path.join('vintage', 'SAHMREALTIME_dates.csv')}: 7 months" in r.stdout
+
+
+def test_a_second_run_asks_for_no_sahm_vintage_and_a_later_run_only_for_the_new_one(fake):
+    fake.plan(sahm_dates=SAHM_DATES[:-1])
+    assert fake.run("--vintage").returncode == 0
+    before = fake.read(SAHM_FILE)
+    r = fake.run("--vintage", now="2026-11-28T03:00:00Z")
+    assert r.returncode == 0 and "0 added" in r.stdout
+    assert len(graph_calls(fake, "SAHMREALTIME")) == 1                      # only the list of dates was asked for
+    assert fake.read(SAHM_FILE) == before and fake.manifest()[SAHM_FILE]["downloaded"] == NOW
+    assert fake.manifest()[SAHM_FILE]["checked"] == "2026-11-28T03:00:00Z"
+    fake.plan()                                                            # the December report is out
+    later = "2026-12-05T03:00:00Z"
+    r = fake.run("--vintage", now=later)
+    assert r.returncode == 0, r.stdout + r.stderr
+    calls = graph_calls(fake, "SAHMREALTIME")
+    assert len(calls) == 2 and requested_dates(calls[-1]) == ["2026-12-04"]
+    assert fake.read(SAHM_FILE) == before + "2026-12-04,2026-11-01\n"       # the rows on disk are carried over
+    e = fake.manifest()[SAHM_FILE]
+    assert e["months_added"] == ["2026-11-01"] and e["downloaded"] == later and e["rows"] == 7
+
+
+def test_a_failed_sahm_call_fails_the_run_and_leaves_the_folder_untouched(fake):
+    assert fake.run("--tickers", "--fred", "DFF").returncode == 0
+    before = fake.snapshot()
+    fake.plan(sahm_fail=True)
+    r = fake.run("--tickers", "--fred", "DFF", "--vintage", "--refresh", now="2026-12-13T03:00:00Z")
+    assert r.returncode == 1
+    assert "FAILED" in r.stdout and "SAHMREALTIME" in r.stdout
+    assert fake.snapshot() == before
+
+
+def test_an_empty_list_of_sahm_dates_is_refused(fake):
+    fake.plan(sahm_dates=[])
+    r = fake.run("--vintage")
+    assert r.returncode == 1 and "vintage dates for SAHMREALTIME" in r.stdout
+    assert fake.snapshot() == {}
+
+
+def test_a_sahm_observation_that_is_not_the_first_of_a_month_is_refused(fake):
+    fake.plan(sahm_day_of_month="15")
+    r = fake.run("--vintage")
+    assert r.returncode == 1 and "not the 1st of an earlier month" in r.stdout
+    assert fake.snapshot() == {}
+
+
+def test_a_sahm_file_with_a_day_alfred_does_not_list_stops_the_run(fake):
+    assert fake.run("--vintage").returncode == 0
+    before = fake.snapshot()
+    fake.plan(sahm_dates=SAHM_DATES[:2] + SAHM_DATES[3:])
+    r = fake.run("--vintage", now="2026-12-13T03:00:00Z")
+    assert r.returncode == 1 and "--vintage-full --refresh" in r.stdout and "2026-08-07" in r.stdout
+    assert fake.snapshot() == before
+
+
+def test_a_run_that_fetches_the_sahm_series_also_fetches_its_publication_days(fake):
+    """The default run lists SAHMREALTIME among its FRED series, so it keeps the publication days current."""
+    spec = importlib.util.spec_from_file_location("fetch_data_sahm", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.SAHM_SERIES == "SAHMREALTIME" and "SAHMREALTIME" in module.FRED
+    r = fake.run("--tickers", "--fred", "SAHMREALTIME", "--no-vintage")
+    assert r.returncode == 0 and sorted(fake.manifest()) == ["fred_SAHMREALTIME.csv"]
+    r = fake.run("--tickers", "--fred", "SAHMREALTIME", "--refresh", now="2026-12-13T03:00:00Z")
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert sorted(fake.manifest()) == ["fred_SAHMREALTIME.csv", SAHM_FILE]
 
 
 def test_a_run_that_fetches_nfci_also_fetches_its_vintages(fake):

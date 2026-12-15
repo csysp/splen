@@ -17,6 +17,21 @@ published at the time (ALFRED vintages in data/vintage/NFCI.csv), not from today
 With "point_in_time" a missing data/vintage/NFCI.csv is an error (python fetch_data.py --vintage makes it);
 there is no silent fall-back to revised data.
 
+Amendment 2 (14 December 2026, OPEN-QUESTIONS Q-01, Q-09, Q-13): three inputs changed. No threshold or window did.
+  Params.fed_easing_series = "WSHOSHO"   the default: the fed_easing recovery flag reads securities held outright,
+                                         as the spec text and the tracker do. "WALCL" (total assets) is the
+                                         backtest default before the amendment, kept for comparison tables.
+  Params.signal_prices = "price"         the default: trend, the 20-day low, realized volatility, the rotation
+                                         ratio and breadth are worked out on price closes (the "Close" column),
+                                         as the tracker does. Returns, equity and the benchmark stay total-return
+                                         (the "Adj Close" column). "total_return" is the rule before the
+                                         amendment: dividend-adjusted closes for the signals too.
+  Params.sahm_dates = "published"        the default: each Sahm value is known from the close of the day it was
+                                         published (sahm_publication_table). A month the table does not hold
+                                         falls back to the fixed lag of 36 days after the 1st. "lag36" is the
+                                         rule before the amendment: the fixed lag for every month.
+With "published" a missing publication-date file is an error; there is no silent fall-back to the fixed lag.
+
     import strategy
     df = strategy.build()                      # current rules on the files in data/
     df = strategy.run(inputs, strategy.Params(calm_exposure=1.3))
@@ -51,6 +66,15 @@ VINTAGE_COMMAND = "python fetch_data.py --vintage"
 #   "revised"  today's revised history with the 5-day lag (the rule before Amendment 1); the default
 #   "frozen"   the first vintage's history with the 5-day lag; a variant measured by vintage.py and honest.py
 BEFORE_CHOICES = ["revised", "frozen"]
+
+SIGNAL_PRICES = ["price", "total_return"]
+SAHM_SERIES = "SAHMREALTIME"
+SAHM_DATE_CHOICES = ["published", "lag36"]
+# publication_date, observation_date: the day ALFRED first showed each month's value (fetch_data.py writes it)
+SAHM_DATES_FILE = "SAHMREALTIME_dates.csv"
+SAHM_DATES_COLUMNS = ["publication_date", "observation_date"]
+EVENTS_FILE = "events.json"        # its "jobs" list: the jobs-report days, used for months before ALFRED's first
+SAHM_SOURCES = ["ALFRED", "jobs report"]
 
 # Calendar days from the observation date until the value is public.
 FRED_LAG_DAYS = {"BAA10Y": 1, "NFCI": 5, "VIXCLS": 1, "DFF": 1, "DGS2": 1, "SAHMREALTIME": 36,
@@ -95,7 +119,7 @@ class Params:
     credit_turn_drop: float = 0.15
     fed_funds_drop: float = -0.25
     fed_funds_window: int = 21
-    fed_easing_series: str = "WALCL"  # backtest default (OPEN-QUESTIONS Q-01); the spec text says WSHOSHO
+    fed_easing_series: str = "WSHOSHO"  # Amendment 2 (Q-01): securities held outright; "WALCL" = the default before it
     fed_assets_weeks: int = 4
     fed_assets_rise: float = 0.03
     # 4.6 re-entry gate
@@ -103,6 +127,9 @@ class Params:
     gate_yield_window: int = 21
     gate_sahm_max: float = 0.30
     gate_yield_leg_on: bool = True   # False leaves only the core-liquidity leg (the rules before the yield/Sahm leg)
+    sahm_dates: str = "published"    # Amendment 2 (Q-13): known from the publication day; "lag36" = fixed 36-day lag
+    # price basis of the signals (4.1 trend, 4.2 rotation, 4.4 realized volatility, 4.5 breadth, 4.7 20-day low)
+    signal_prices: str = "price"     # Amendment 2 (Q-09): price closes; "total_return" = dividend-adjusted closes
     # 4.7 re-entry override
     override_min_stress: int = 2
     override_min_recovery: int = 2
@@ -118,8 +145,8 @@ class Params:
 @dataclass
 class Inputs:
     """Everything the rules need, on one trading-day index, each value as known at that close."""
-    spy: pd.Series               # SPY close (the backtest uses dividend-adjusted closes)
-    sectors: pd.DataFrame        # sector ETF closes, NaN before a fund existed
+    spy: pd.Series               # SPY close that the returns are taken from (the backtest: dividend-adjusted)
+    sectors: pd.DataFrame        # sector ETF closes for rotation and breadth, NaN before a fund existed
     baa: pd.Series               # BAA10Y
     vix: pd.Series               # VIXCLS
     nfci_flag: pd.Series         # weekly finance flag (1.0 / 0.0), aligned as-of (see finance_flag)
@@ -132,6 +159,9 @@ class Inputs:
     # When None they are rolled here on the trading-day index.
     vix_median: pd.Series = None # 252-row median of the VIX, aligned as-of
     baa_mean: pd.Series = None   # 126-row mean of BAA10Y, aligned as-of
+    # SPY close that trend, the 20-day low and realized volatility are worked out on (Amendment 2: the price
+    # close). When None they are worked out on `spy`, as the tracker does, which has price closes only.
+    signal_spy: pd.Series = None
 
 
 # ------------------------------------------------------------------ 4.1 and 4.2 stress flags
@@ -154,9 +184,15 @@ def liquidity_change(core, p):
     return core / core.shift(p.liquidity_window) - 1
 
 
+def signal_closes(inp):
+    """The SPY closes behind trend, the 20-day low and realized volatility."""
+    return inp.spy if inp.signal_spy is None else inp.signal_spy
+
+
 def stress_flags(inp, p):
     """The six stress flags as a boolean DataFrame (columns FLAGS)."""
     ratio = rotation_ratio(inp.sectors)
+    signal = signal_closes(inp)
     fl = pd.DataFrame(index=inp.spy.index)
     baa_mean = inp.baa_mean
     if baa_mean is None:
@@ -167,7 +203,7 @@ def stress_flags(inp, p):
     fl["credit"] = inp.baa > baa_mean + p.credit_margin
     fl["finance"] = inp.nfci_flag > 0
     fl["vol"] = inp.vix > p.vix_mult * vix_median
-    fl["trend"] = inp.spy < inp.spy.rolling(p.trend_window).mean()
+    fl["trend"] = signal < signal.rolling(p.trend_window).mean()
     fl["rotation"] = ratio < ratio.rolling(p.rotation_window).mean()
     fl["liquidity"] = ~(liquidity_change(inp.core_liquidity, p) > 0)   # on when the change is <= 0 or unknown
     return fl
@@ -302,16 +338,17 @@ def daily_return(pos, spy_ret, dff, p):
 def run(inp, p=Params()):
     """Run every rule on aligned inputs. Returns one row per trading day."""
     spy_ret = inp.spy.pct_change()
+    signal = signal_closes(inp)
     flags = stress_flags(inp, p)
     n = flags[FLAGS].sum(axis=1)
     nfast = flags[FAST_FLAGS].sum(axis=1)
     base = base_exposure(n, nfast, p)
-    exit_on = volatility_exit(spy_ret, p)
+    exit_on = volatility_exit(signal.pct_change(), p)
     if p.vol_exit_on:
         base = apply_volatility_exit(base, exit_on, p)
     rec = recovery_flags(inp, p)
     gate = reentry_gate(inp, p, with_yield_leg=p.gate_yield_leg_on)
-    ov = reentry_override(base, n, rec.sum(axis=1).values, gate, new_low(inp.spy, p), p)
+    ov = reentry_override(base, n, rec.sum(axis=1).values, gate, new_low(signal, p), p)
     held = held_position(ov["target"], p)
     df = flags[FLAGS].copy()
     df["n"] = n
@@ -538,15 +575,133 @@ def finance_flag(idx, revised, p, data_dir=None):
     return point_in_time_flag(idx, vintages, revised, p, released=_released_cache[key])
 
 
+# ------------------------------------------------------------------ Sahm publication days (Amendment 2, Q-13)
+def sahm_dates_path(data_dir=None, vintage_dir=None):
+    if vintage_dir is None:
+        vintage_dir = os.path.join(DATA_DIR if data_dir is None else data_dir, "vintage")
+    return os.path.join(vintage_dir, SAHM_DATES_FILE)
+
+
+def events_path(data_dir=None):
+    return os.path.join(DATA_DIR if data_dir is None else data_dir, EVENTS_FILE)
+
+
+def read_sahm_dates(path):
+    """The ALFRED publication-date file as rows of publication_date, observation_date, sorted. A missing file
+    is an error that names the command which makes it. A row that cannot be right is an error too."""
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"{path} is missing; make it with: {VINTAGE_COMMAND} (the re-entry gate needs the "
+                                f"day each Sahm value was published; Params(sahm_dates='lag36') gives the fixed "
+                                f"36-day lag, the rule before Amendment 2)")
+    d = pd.read_csv(path, dtype=str, keep_default_na=False)
+    if list(d.columns) != SAHM_DATES_COLUMNS:
+        raise ValueError(f"{path}: not a publication-date file (the first line must be "
+                         f"{','.join(SAHM_DATES_COLUMNS)})")
+    for c in SAHM_DATES_COLUMNS:
+        d[c] = pd.to_datetime(d[c], format="%Y-%m-%d", errors="coerce")
+    if d.isna().any().any():
+        raise ValueError(f"{path}: a row has a date that cannot be read")
+    if d["observation_date"].duplicated().any():
+        raise ValueError(f"{path}: two rows for one observation month")
+    return d.sort_values("observation_date", kind="stable").reset_index(drop=True)
+
+
+def jobs_report_days(path):
+    """Rows of publication_date, observation_date from the "jobs" list of events.json. The jobs report that
+    comes out in a calendar month is the report for the month before it, and the Sahm value for that month is
+    published with it. A calendar month that holds two reports cannot be mapped and is left out."""
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"{path} is missing (it is part of the repository); it holds the jobs-report "
+                                f"days that date the Sahm values before ALFRED's first vintage")
+    days = pd.DatetimeIndex(pd.to_datetime(json.load(open(path))["jobs"], format="%Y-%m-%d")).sort_values()
+    month = days.to_period("M")
+    once = ~month.duplicated(keep=False)
+    return pd.DataFrame({"publication_date": days[once], "observation_date": (month[once] - 1).to_timestamp()})
+
+
+def sahm_publication_table(data_dir=None, vintage_dir=None, today=None):
+    """The day each Sahm value was published: rows of observation_date, publication_date, source.
+
+    First choice, source "ALFRED": the vintage date on which ALFRED first showed the month (the file
+    vintage/SAHMREALTIME_dates.csv; ALFRED's vintages of the series start on 2019-09-06).
+    For months before the first month of that file, source "jobs report": the jobs-report day from the
+    "jobs" list of events.json (2005 on).
+    today: leave out what was published after this day (the tracker's run date).
+    A month in neither source is not in the table; sahm_public_days gives it the fixed lag."""
+    alfred = read_sahm_dates(sahm_dates_path(data_dir, vintage_dir))
+    alfred["source"] = SAHM_SOURCES[0]
+    jobs = jobs_report_days(events_path(data_dir))
+    jobs["source"] = SAHM_SOURCES[1]
+    if len(alfred):
+        jobs = jobs[jobs["observation_date"] < alfred["observation_date"].min()]
+    table = pd.concat([jobs, alfred], ignore_index=True)[["observation_date", "publication_date", "source"]]
+    early = table[table["publication_date"] < table["observation_date"] + pd.offsets.MonthBegin(1)]
+    if len(early):
+        r = early.iloc[0]
+        raise ValueError(f"Sahm publication dates: the value for {r['observation_date']:%Y-%m} is dated "
+                         f"{r['publication_date']:%Y-%m-%d}, before the month was over ({len(early)} such rows)")
+    if today is not None:
+        table = table[table["publication_date"] <= pd.Timestamp(today)]
+    return table.sort_values("observation_date", kind="stable").reset_index(drop=True)
+
+
+def sahm_public_days(dates, table, lag_days=None):
+    """For each observation date (the 1st of a month): the day its value became known. The table's publication
+    day when the month is in the table, otherwise the 1st + lag_days (36). Returns (days, in_table)."""
+    if lag_days is None:
+        lag_days = FRED_LAG_DAYS[SAHM_SERIES]
+    dates = pd.DatetimeIndex(dates)
+    known = pd.Series(table["publication_date"].values, pd.DatetimeIndex(table["observation_date"]))
+    published = pd.DatetimeIndex(known.reindex(dates).values)
+    in_table = ~published.isna()
+    return published.where(in_table, dates + pd.Timedelta(days=lag_days)), in_table
+
+
+def sahm_rows_as_published(d, table):
+    """Rows of one Sahm file (a `date` column) with `public` set by sahm_public_days, in the order they became
+    known. Should two months share a day, the later month is the one that counts from that day."""
+    d = d.copy()
+    d["public"], d["dated_by_table"] = sahm_public_days(d["date"], table)
+    d = d.sort_values(["public", "date"], kind="stable")
+    return d[~d["public"].duplicated(keep="last")]
+
+
+def sahm_rows(p, data_dir=DATA_DIR):
+    """fred_SAHMREALTIME.csv with the day each value became known, as p.sahm_dates says."""
+    raw = fred_raw(SAHM_SERIES, data_dir=data_dir)
+    if p.sahm_dates == "lag36":
+        return raw
+    if p.sahm_dates != "published":
+        raise ValueError(f"sahm_dates must be one of {SAHM_DATE_CHOICES}, not {p.sahm_dates!r}")
+    return sahm_rows_as_published(raw, sahm_publication_table(data_dir))
+
+
+def price_closes(ticker, idx, data_dir=DATA_DIR):
+    """Price closes of one fund on the days idx: the "Close" column of its file, not adjusted for dividends.
+    (data.load_prices gives the dividend-adjusted closes, the "Adj Close" column.)"""
+    d = pd.read_csv(os.path.join(data_dir, f"{ticker}.csv"), parse_dates=[0], index_col=0).sort_index()
+    d.columns = [c.strip().lower().replace(" ", "_") for c in d.columns]
+    return d["close"].astype(float).reindex(idx)
+
+
 def load_inputs(p=Params(), data_dir=DATA_DIR):
     """Read data/ and align every series to SPY's trading days.
 
     Daily series are carried forward onto trading days and their windows then count trading days.
     The weekly series (NFCI, Fed balance sheet) are worked out on their own rows first, then aligned.
-    The finance flag follows p.nfci_source (see the top of this file)."""
+    The finance flag follows p.nfci_source, the signal closes p.signal_prices and the Sahm days p.sahm_dates
+    (see the top of this file)."""
     prices = D.load_prices(data_dir)
     spy = prices["SPY"]["close"]
     idx = spy.index
+    if p.signal_prices == "price":
+        signal_spy = price_closes("SPY", idx, data_dir)
+        sectors = pd.DataFrame({t: price_closes(t, idx, data_dir) for t in D.SECTORS})
+    elif p.signal_prices == "total_return":
+        signal_spy = None
+        sectors = pd.DataFrame({t: prices[t]["close"].reindex(idx) for t in D.SECTORS})
+    else:
+        raise ValueError(f"signal_prices must be one of {SIGNAL_PRICES}, not {p.signal_prices!r}")
 
     def daily(series):
         return asof(fred_raw(series, data_dir=data_dir), idx)
@@ -560,7 +715,7 @@ def load_inputs(p=Params(), data_dir=DATA_DIR):
     rrp = daily("RRPONTSYD").fillna(0) / 1e3     # billions -> trillions; 0 before the series starts
     return Inputs(
         spy=spy,
-        sectors=pd.DataFrame({t: prices[t]["close"].reindex(idx) for t in D.SECTORS}),
+        sectors=sectors,
         baa=daily("BAA10Y"),
         vix=daily("VIXCLS"),
         nfci_flag=finance_flag(idx, asof(nfci, idx, "flag"), p, data_dir),
@@ -568,7 +723,8 @@ def load_inputs(p=Params(), data_dir=DATA_DIR):
         dff=daily("DFF"),
         fed_assets_change=asof(assets, idx, "chg"),
         dgs2=daily("DGS2"),
-        sahm=daily("SAHMREALTIME"),
+        sahm=asof(sahm_rows(p, data_dir), idx),
+        signal_spy=signal_spy,
     )
 
 

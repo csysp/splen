@@ -11,24 +11,38 @@ COLUMNS = ["credit", "finance", "vol", "trend", "rotation", "liquidity", "n", "t
            "spy", "spy_ret", "strat_ret", "core_liq_13w", "vix"]
 
 
-def build(final=True, calm=2.0, volexit=True, nfci=None):
+# The three inputs as they were before Amendment 2 (14 December 2026): build(**BEFORE_AMENDMENT_2)
+BEFORE_AMENDMENT_2 = dict(fed_series="WALCL", signals="total_return", sahm="lag36")
+
+
+def build(final=True, calm=2.0, volexit=True, nfci=None, fed_series=None, signals=None, sahm=None,
+          all_columns=False):
     """Defaults are the current rules of TRADING_ENGINE_MASTER_SPEC.md (200% at zero flags, volatility exit on,
-    and, since Amendment 1, the finance flag from the NFCI as published at the time).
+    since Amendment 1 the finance flag from the NFCI as published at the time, and since Amendment 2 WSHOSHO
+    for fed_easing, price closes for the signals and Sahm values from their publication day).
     final=True: current strategy - slow flags (rotation, liquidity) cannot cut on their own;
     re-entry gate = core liquidity expanding OR (2y yield down >= 0.25pp in 21 days AND real-time Sahm < 0.30).
     nfci: None = the default of strategy.Params ("point_in_time"); "revised" = today's revised NFCI history,
-    the rule before Amendment 1 (spec section 6 as first written)."""
-    if nfci is None:
-        nfci = strategy.Params().nfci_source
-    p = strategy.Params(calm_exposure=calm, vol_exit_on=volexit, nfci_source=nfci,
+    the rule before Amendment 1 (spec section 6 as first written).
+    fed_series, signals, sahm: None = the defaults of strategy.Params ("WSHOSHO", "price", "published").
+    "WALCL", "total_return" and "lag36" are the inputs before Amendment 2, kept for comparison.
+    all_columns=True returns every column of strategy.run (vol_exit and gate among them)."""
+    default = strategy.Params()
+    p = strategy.Params(calm_exposure=calm, vol_exit_on=volexit,
+                        nfci_source=default.nfci_source if nfci is None else nfci,
+                        fed_easing_series=default.fed_easing_series if fed_series is None else fed_series,
+                        signal_prices=default.signal_prices if signals is None else signals,
+                        sahm_dates=default.sahm_dates if sahm is None else sahm,
                         slow_flags_cannot_cut_alone=final, gate_yield_leg_on=final)
-    return strategy.build(p)[COLUMNS]
+    df = strategy.build(p)
+    return df if all_columns else df[COLUMNS]
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a != "--revised-nfci"]
+    args = [a for a in sys.argv[1:] if a not in ("--revised-nfci", "--before-amendment-2")]
     yr = args[0] if args else "2019"
-    df = build(nfci="revised" if "--revised-nfci" in sys.argv else None)
+    df = build(nfci="revised" if "--revised-nfci" in sys.argv else None,
+               **(BEFORE_AMENDMENT_2 if "--before-amendment-2" in sys.argv else {}))
     d = df.loc[str(int(yr) - 1) + "-10-01": yr + "-12-31"]
     # segments of constant held exposure
     seg = (d["held"] != d["held"].shift()).cumsum()

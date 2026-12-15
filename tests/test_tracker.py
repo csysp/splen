@@ -1,6 +1,8 @@
 """The weekly tracker: output keys (spec section 7), figures against the day-by-day frame, and fail-closed checks."""
+import dataclasses
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -8,6 +10,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import strategy as S
 import weekly_watch as ww
 
 import synthetic
@@ -36,6 +39,9 @@ LEGACY_KEYS = {
                "inflation_up"],
 }
 NEW_KEYS = ["position_after_this_close_pct", "order_for_next_close", "data_as_of", "warnings", "rules"]
+# Keys of the stale-data protocol (Q-19, 14 December 2026): a good run, and the no-signal output.
+PROTOCOL_KEYS = ["status", "data_checks"]
+NO_SIGNAL_KEYS = {"status", "error", "problems", "instruction", "protocol"}
 
 
 def compound(returns):
@@ -197,14 +203,14 @@ def test_command_line_fails_with_status_1(copy_of_synthetic):
     r = subprocess.run(cmd, capture_output=True, text=True, cwd=REPO)
     assert r.returncode == 1
     out = json.loads(r.stdout)
-    assert set(out) == {"error", "problems"}
+    assert set(out) == NO_SIGNAL_KEYS
 
 
 # ------------------------------------------------------------------ fail closed
 def assert_fails(folder, needle, **options):
     status, out = run_tracker(folder, **options)
     assert status == 1, "the tracker printed a signal"
-    assert set(out) == {"error", "problems"}               # no target, no flags
+    assert set(out) == NO_SIGNAL_KEYS               # no target, no flags
     assert any(needle in p for p in out["problems"]), out["problems"]
     return out
 
@@ -228,25 +234,25 @@ def keep_last_rows(folder, name, rows):
 def test_missing_price_file(copy_of_synthetic, ticker):
     os.remove(os.path.join(copy_of_synthetic, f"{ticker}.csv"))
     assert_fails(copy_of_synthetic, ticker)
-    assert_fails(copy_of_synthetic, ticker, allow_stale=True)      # missing is never waved through
+    assert_fails(copy_of_synthetic, ticker)      # missing is never waved through
 
 
 @pytest.mark.parametrize("series", ["BAA10Y", "NFCI", "WSHOSHO", "SAHMREALTIME", "ICSA"])
 def test_missing_fred_file(copy_of_synthetic, series):
     os.remove(os.path.join(copy_of_synthetic, f"fred_{series}.csv"))
     assert_fails(copy_of_synthetic, series)
-    assert_fails(copy_of_synthetic, series, allow_stale=True)
+    assert_fails(copy_of_synthetic, series)
 
 
 def test_unreadable_price_file(copy_of_synthetic):
     with open(os.path.join(copy_of_synthetic, "XLE.csv"), "w") as f:
         f.write("this is not a price file\n")
-    assert_fails(copy_of_synthetic, "XLE", allow_stale=True)
+    assert_fails(copy_of_synthetic, "XLE")
 
 
 def test_empty_price_file(copy_of_synthetic):
     keep_last_rows(copy_of_synthetic, "XLE.csv", 0)
-    assert_fails(copy_of_synthetic, "XLE", allow_stale=True)
+    assert_fails(copy_of_synthetic, "XLE")
 
 
 # ---- staleness: sessions and expected releases (weekly_watch.MAX_MISSED)
@@ -254,7 +260,14 @@ DAILY = ["BAA10Y", "VIXCLS", "DFF", "DGS2", "RRPONTSYD", "T5YIE"]
 
 
 def test_staleness_limits_are_as_documented():
-    assert ww.MAX_MISSED == {"prices": 1, "daily": 1, "weekly": 0, "monthly": 1}
+    """docs/STALE-DATA-PROTOCOL.md: zero for every rule input but RRPONTSYD. The regime gauge keeps its limits."""
+    assert ww.MAX_MISSED == {"prices": 0, "BAA10Y": 0, "VIXCLS": 0, "DGS2": 0, "DFF": 0, "RRPONTSYD": 1,
+                             "WSHOSHO": 0, "WTREGEN": 0, "WALCL": 0, "NFCI": 0, "SAHMREALTIME": 0}
+    assert set(ww.RULE_SERIES) <= set(ww.MAX_MISSED)
+    assert ww.REGIME_MAX_MISSED == {"daily": 1, "weekly": 0, "monthly": 1}
+    assert ww.NFCI_RELEASE_LAG_DAYS == 6 and ww.SAHM_MAX_WAIT_DAYS == 50
+    assert ww.FROZEN_RUN == {"prices": 5, "VIXCLS": 5, "BAA10Y": 9, "DGS2": 10}
+    assert ww.MAX_DOWNLOAD_AGE_HOURS == 24
     assert ww.MAX_CLOSURE_DAYS == 4 and ww.MAX_DAILY_MOVE == 0.25
 
 
@@ -293,13 +306,17 @@ def test_observations_missed_counts_releases_that_should_be_public():
     assert missed("SAHMREALTIME", "2026-11-01", "2027-02-06") == 2
 
 
-# Run date Sunday 2026-12-13. (series, newest last observation that fails, oldest last observation that passes)
-STALE_CASES = [(s, "2026-12-09", "2026-12-10") for s in DAILY]         # Friday's value may be missing, not Thursday's
+# Run date Sunday 2026-12-13, last close Friday the 11th.
+# (series, newest last observation that fails, oldest last observation that passes)
+# Daily: the rules read Thursday's value at Friday's close, so Thursday's must be there (Friday's is not read yet).
+# RRPONTSYD alone may lack one value (docs/STALE-DATA-PROTOCOL.md).
+STALE_CASES = [(s, "2026-12-09", "2026-12-10") for s in DAILY if s != "RRPONTSYD"]
+STALE_CASES += [("RRPONTSYD", "2026-12-08", "2026-12-09")]
 STALE_CASES += [("NFCI", "2026-11-27", "2026-12-04"),                  # the 4 December value has been public since the 9th
                 ("WSHOSHO", "2026-12-02", "2026-12-09"),
                 ("WTREGEN", "2026-12-02", "2026-12-09"),
                 ("ICSA", "2026-11-28", "2026-12-05"),
-                ("SAHMREALTIME", "2026-09-01", "2026-10-01"),          # November is public, one release may be missing
+                ("SAHMREALTIME", "2026-10-01", "2026-11-01"),          # November was published on 4 December
                 ("CFNAI", "2026-08-01", "2026-09-01"),                 # October is public
                 ("CPILFESL", "2026-08-01", "2026-09-01")]              # October is public (45 days)
 
@@ -315,27 +332,32 @@ def test_stale_series_fail_and_series_at_the_limit_pass(copy_of_synthetic, serie
     assert len(out["problems"]) == 1
 
 
-def test_market_holiday_is_not_a_missed_daily_observation(copy_of_synthetic):
-    """Thursday a holiday (no price row, FRED blank) and Friday's value not yet on FRED: one observation is
-    missing, not two. STALE_CASES shows the same VIX file failing when the market was open on Thursday."""
-    drop_days(copy_of_synthetic, synthetic.ETFS, ["2026-12-10"])
-    keep_until(copy_of_synthetic, "fred_VIXCLS.csv", "2026-12-09")
-    status, out = run_tracker(copy_of_synthetic)
+def test_market_holiday_is_not_a_missed_daily_observation(synthetic_dir, tmp_path):
+    """Run date Saturday 28 November 2026, last close Friday the 27th. Thursday the 26th was Thanksgiving, by the
+    calendar, so the newest VIX value the rules read is Wednesday's. Tuesday's as the last one is a failed check."""
+    folder = folder_as_of(synthetic_dir, str(tmp_path / "data"), "2026-11-27")
+    for s in ["VIXCLS", "BAA10Y", "DGS2", "DFF", "RRPONTSYD"]:
+        keep_until(folder, f"fred_{s}.csv", "2026-11-25")
+    status, out = run_tracker(folder, since=None, today="2026-11-28")
     assert status == 0, out
-    assert out["data_as_of"]["fred"]["VIXCLS"] == "2026-12-09"
-    keep_until(copy_of_synthetic, "fred_VIXCLS.csv", "2026-12-08")
-    assert_fails(copy_of_synthetic, "FRED VIXCLS: last value is for 2026-12-08; 2 later daily observations")
-
-
-def test_prices_one_session_behind_pass_two_fail(synthetic_dir, tmp_path):
-    """Run date Sunday 13 December: Thursday's close may be the last one (a Friday holiday), Wednesday's may not."""
-    thursday = folder_as_of(synthetic_dir, str(tmp_path / "thursday"), "2026-12-10")
-    status, out = run_tracker(thursday, fred_dir=synthetic_dir)
-    assert status == 0, out
-    assert out["as_of_close"] == "2026-12-10"
-    wednesday = folder_as_of(synthetic_dir, str(tmp_path / "wednesday"), "2026-12-09")
-    out = assert_fails(wednesday, "SPY: last close is 2026-12-09", fred_dir=synthetic_dir)
+    assert out["as_of_close"] == "2026-11-27" and out["data_as_of"]["fred"]["VIXCLS"] == "2026-11-25"
+    keep_until(folder, "fred_VIXCLS.csv", "2026-11-24")
+    out = assert_fails(folder, "FRED VIXCLS: last value is for 2026-11-24; 1 later daily observations",
+                       since=None, today="2026-11-28")
     assert len(out["problems"]) == 1
+
+
+def test_the_last_session_must_be_there_and_a_holiday_is_not_a_session(synthetic_dir, tmp_path):
+    """Zero tolerance. Run date Sunday 13 December: Friday's close must be the last row; Thursday's is too old.
+    Run date Friday 27 November, before the close: Thursday was Thanksgiving, so Wednesday's close is current."""
+    thursday = folder_as_of(synthetic_dir, str(tmp_path / "thursday"), "2026-12-10")
+    out = assert_fails(thursday, "SPY: last close is 2026-12-10; 1 later sessions", fred_dir=synthetic_dir)
+    assert len(out["problems"]) == 1 and "(limit: 0)" in out["problems"][0]
+    wednesday = folder_as_of(synthetic_dir, str(tmp_path / "wednesday"), "2026-11-25")
+    status, out = run_tracker(wednesday, since=None, today="2026-11-27")
+    assert status == 0, out
+    assert out["as_of_close"] == "2026-11-25" and out["data_checks"]["last_session_closed"] == "2026-11-25"
+    out = assert_fails(wednesday, "SPY: last close is 2026-11-25; 1 later sessions", since=None, today="2026-11-28")
 
 
 def test_stale_prices(synthetic_dir, tmp_path):
@@ -482,7 +504,7 @@ def test_close_that_is_not_positive(copy_of_synthetic, ticker, value):
     set_last_close(copy_of_synthetic, ticker, value)
     needle = f"{ticker}: close {value:g} on 2026-12-11 is not a positive number"
     assert_fails(copy_of_synthetic, needle)
-    assert_fails(copy_of_synthetic, needle, allow_stale=True)          # never waved through
+    assert_fails(copy_of_synthetic, needle)          # never waved through
 
 
 @pytest.mark.parametrize("ticker", ["SPY", "XLF", "XLC"])
@@ -517,7 +539,7 @@ def test_two_closes_for_one_date(copy_of_synthetic, good, ticker):
     add_price_row(copy_of_synthetic, ticker, "2026-12-11", factor=0.92)
     needle = f"{ticker}: 1 dates have two different closes, the last is 2026-12-11"
     assert_fails(copy_of_synthetic, needle)
-    assert_fails(copy_of_synthetic, needle, allow_stale=True)
+    assert_fails(copy_of_synthetic, needle)
 
 
 def set_last_fred_value(folder, series, value):
@@ -549,7 +571,7 @@ def test_fred_ranges_cover_every_rule_series_and_zero_repo_is_allowed(copy_of_sy
 def test_fred_value_that_is_not_a_finite_number(copy_of_synthetic, series, value):
     set_last_fred_value(copy_of_synthetic, series, value)
     assert_fails(copy_of_synthetic, f"FRED {series}: could not be read")
-    assert_fails(copy_of_synthetic, f"FRED {series}: could not be read", allow_stale=True)
+    assert_fails(copy_of_synthetic, f"FRED {series}: could not be read")
 
 
 def test_two_fred_values_for_one_date(copy_of_synthetic, good):
@@ -563,7 +585,7 @@ def test_two_fred_values_for_one_date(copy_of_synthetic, good):
         other.iloc[0, 1] = 55.0
         return pd.concat([d, other])
     edit_csv(copy_of_synthetic, "fred_VIXCLS.csv", second_value)
-    assert_fails(copy_of_synthetic, "FRED VIXCLS: could not be read", allow_stale=True)
+    assert_fails(copy_of_synthetic, "FRED VIXCLS: could not be read")
 
 
 def test_blank_fred_values_are_holidays_and_count_as_missed(copy_of_synthetic):
@@ -626,31 +648,42 @@ def test_too_little_fred_history(copy_of_synthetic):
     assert_fails(copy_of_synthetic, "FRED NFCI")
 
 
-# ---- --allow-stale, and inputs that used to end in a traceback
-def test_allow_stale_prints_the_signal_with_warnings(copy_of_synthetic):
+# ---- no option prints a signal from inputs that failed a check, and inputs that used to end in a traceback
+def test_no_option_prints_a_signal_from_stale_inputs(copy_of_synthetic):
+    """--allow-stale was removed on 14 December 2026 (Q-19). Neither the command line nor main() has a way to
+    turn a failed check into a warning."""
+    import inspect
     keep_until(copy_of_synthetic, "fred_DGS2.csv", "2026-12-01")
-    assert_fails(copy_of_synthetic, "FRED DGS2")
-    status, out = run_tracker(copy_of_synthetic, allow_stale=True)
-    assert status == 0
-    assert "target_exposure_pct" in out
-    assert any("FRED DGS2" in w for w in out["warnings"])
+    out = assert_fails(copy_of_synthetic, "FRED DGS2")
+    assert out["status"] == "no_signal" and out["instruction"] == ww.NO_SIGNAL_INSTRUCTION
+    assert out["instruction"] == "Hold the current position. Do not trade on old data. Fix the data and run again."
+    assert out["protocol"] == "docs/STALE-DATA-PROTOCOL.md" and os.path.exists(os.path.join(REPO, out["protocol"]))
+    assert "target" not in json.dumps(out) and "order" not in json.dumps(out)
+    for function in (ww.main, ww.run):
+        assert not any("stale" in name or "force" in name for name in inspect.signature(function).parameters)
+    with pytest.raises(SystemExit):
+        ww.parse_args([copy_of_synthetic, "--allow-stale"])
+    cmd = [sys.executable, os.path.join(REPO, "weekly_watch.py"), copy_of_synthetic, "--fred-dir", copy_of_synthetic,
+           "--no-cboe", "--today", synthetic.TODAY, "--allow-stale"]
+    r = subprocess.run(cmd, capture_output=True, text=True, cwd=REPO)
+    assert r.returncode == 2 and r.stdout == "" and "unrecognized arguments" in r.stderr
+    known = ww.parse_args([copy_of_synthetic])
+    assert sorted(vars(known)) == ["close_is_final", "factset_dir", "folder", "fred_dir", "no_cboe", "no_factset",
+                                   "revised_nfci", "since", "today", "vintage_dir"]
 
 
 @pytest.mark.parametrize("rows", [1, 15, 60, 63])
-def test_very_short_price_files_are_an_error_even_with_allow_stale(copy_of_synthetic, rows):
+def test_very_short_price_files_are_an_error(copy_of_synthetic, rows):
     for t in synthetic.ETFS:
         keep_last_rows(copy_of_synthetic, f"{t}.csv", rows)
-    assert_fails(copy_of_synthetic, f"SPY: {rows} rows", allow_stale=True)
+    assert_fails(copy_of_synthetic, f"SPY: {rows} rows")
 
 
 @pytest.mark.parametrize("rows", [64, 120, 268])
-def test_short_price_files_with_allow_stale_print_json(copy_of_synthetic, rows):
-    """Too short for the signal but long enough to run: the shortfall is in the warnings, not a traceback."""
+def test_short_price_files_are_a_failed_check_not_a_traceback(copy_of_synthetic, rows):
+    """Too short for the signal but long enough to run: the shortfall is a failed check, not a traceback."""
     for t in synthetic.ETFS:
         keep_last_rows(copy_of_synthetic, f"{t}.csv", rows)
-    status, out = run_tracker(copy_of_synthetic, allow_stale=True)
-    assert status == 0, out
-    assert any(f"SPY: {rows} rows, 269 needed" in w for w in out["warnings"])
     assert_fails(copy_of_synthetic, f"SPY: {rows} rows, 269 needed")
 
 
@@ -678,7 +711,7 @@ def test_rsp_ending_before_spy_is_a_warning(copy_of_synthetic):
 @pytest.mark.parametrize("since", ["garbage", "2026-13-45", ""])
 def test_previous_date_that_is_not_a_date(synthetic_dir, since):
     assert_fails(synthetic_dir, "PREV_DATE", since=since)
-    assert_fails(synthetic_dir, "PREV_DATE", since=since, allow_stale=True)
+    assert_fails(synthetic_dir, "PREV_DATE", since=since)
 
 
 def test_run_date_that_is_not_a_date(synthetic_dir):
@@ -695,17 +728,13 @@ def test_previous_date_after_the_last_close_is_warned(synthetic_dir):
 
 
 def test_value_that_cannot_be_computed_is_an_error(synthetic_dir, monkeypatch):
-    """A NaN anywhere in the output is a failed check: no signal without --allow-stale, null and a warning with it."""
+    """A NaN anywhere in the output is a failed check: no signal."""
     real = ww.decline
     def broken(spy):
         return dict(real(spy), depth_pct=float("nan"))
     monkeypatch.setattr(ww, "decline", broken)
     out = assert_fails(synthetic_dir, "output value decline.depth_pct could not be computed")
     assert len(out["problems"]) == 1
-    status, out = run_tracker(synthetic_dir, allow_stale=True)
-    assert status == 0
-    assert out["decline"]["depth_pct"] is None
-    assert any("decline.depth_pct" in w for w in out["warnings"])
 
 
 def test_missing_target_is_an_error(synthetic_dir, monkeypatch):
@@ -723,7 +752,7 @@ def test_error_inside_the_tracker_is_the_documented_json(synthetic_dir, monkeypa
         raise IndexError("single positional indexer is out-of-bounds")
     monkeypatch.setattr(ww, "top_risk", broken)
     assert_fails(synthetic_dir, "IndexError: single positional indexer is out-of-bounds")
-    assert_fails(synthetic_dir, "IndexError", allow_stale=True)
+    assert_fails(synthetic_dir, "IndexError")
 
 
 def command_line(folder, *arguments):
@@ -734,21 +763,21 @@ def command_line(folder, *arguments):
 
 def test_command_line_bad_inputs_end_in_json_and_status_1(copy_of_synthetic):
     status, out, stderr = command_line(copy_of_synthetic, "garbage", "--today", synthetic.TODAY)
-    assert status == 1 and set(out) == {"error", "problems"} and "Traceback" not in stderr
+    assert status == 1 and set(out) == NO_SIGNAL_KEYS and "Traceback" not in stderr
     open(os.path.join(copy_of_synthetic, "RSP.csv"), "w").close()
     status, out, stderr = command_line(copy_of_synthetic, synthetic.PREV_DATE, "--today", synthetic.TODAY)
     assert status == 0 and "Traceback" not in stderr
     for t in synthetic.ETFS[:1] + synthetic.SECTORS:
         keep_last_rows(copy_of_synthetic, f"{t}.csv", 15)
-    status, out, stderr = command_line(copy_of_synthetic, synthetic.PREV_DATE, "--today", synthetic.TODAY, "--allow-stale")
-    assert status == 1 and set(out) == {"error", "problems"} and "Traceback" not in stderr
+    status, out, stderr = command_line(copy_of_synthetic, synthetic.PREV_DATE, "--today", synthetic.TODAY)
+    assert status == 1 and set(out) == NO_SIGNAL_KEYS and "Traceback" not in stderr
 
 
 def test_command_line_close_is_final(copy_of_synthetic):
     for t in synthetic.ETFS:
         add_price_row(copy_of_synthetic, t, "2026-12-14", factor=0.97)
     status, out, _ = command_line(copy_of_synthetic, synthetic.PREV_DATE, "--today", "2026-12-14")
-    assert status == 1 and set(out) == {"error", "problems"}
+    assert status == 1 and set(out) == NO_SIGNAL_KEYS
     status, out, _ = command_line(copy_of_synthetic, synthetic.PREV_DATE, "--today", "2026-12-14", "--close-is-final")
     assert status == 0 and out["as_of_close"] == "2026-12-14"
 
@@ -813,21 +842,20 @@ def test_a_revision_of_the_fred_history_does_not_move_a_past_flag(copy_of_synthe
     assert not old_rule_after["target"].equals(old_rule_before["target"])
 
 
-@pytest.mark.parametrize("allow_stale", [False, True])
-def test_missing_vintage_file_is_an_error_even_with_allow_stale(copy_of_synthetic, allow_stale):
+def test_missing_vintage_file_is_an_error(copy_of_synthetic):
     os.remove(os.path.join(copy_of_synthetic, VINTAGE))
-    out = assert_fails(copy_of_synthetic, "NFCI vintages: could not be read", allow_stale=allow_stale)
+    out = assert_fails(copy_of_synthetic, "NFCI vintages: could not be read")
     assert any("python fetch_data.py --vintage" in p for p in out["problems"])
 
 
 def test_unreadable_vintage_file_is_an_error(copy_of_synthetic):
     with open(os.path.join(copy_of_synthetic, VINTAGE), "w") as f:
         f.write("not,a,vintage file\n1,2,3\n")
-    assert_fails(copy_of_synthetic, "NFCI vintages: could not be read", allow_stale=True)
+    assert_fails(copy_of_synthetic, "NFCI vintages: could not be read")
 
 
 def test_vintage_file_with_no_release_before_the_run_date_is_an_error(synthetic_dir):
-    assert_fails(synthetic_dir, "NFCI vintages: could not be read", today="2020-06-01", allow_stale=True)
+    assert_fails(synthetic_dir, "NFCI vintages: could not be read", today="2020-06-01")
 
 
 def test_stale_vintage_file_fails_and_the_newest_release_passes(copy_of_synthetic, good):
@@ -842,14 +870,17 @@ def test_stale_vintage_file_fails_and_the_newest_release_passes(copy_of_syntheti
     assert len(out["problems"]) == 1
     assert "1 later weekly observations" in out["problems"][0] and "python fetch_data.py --vintage" in out["problems"][0]
     assert "--vintage-full --refresh" in out["problems"][0]    # the remedy when the plain refresh adds nothing
-    status, out = run_tracker(copy_of_synthetic, allow_stale=True)
-    assert status == 0
-    assert any("NFCI vintages: the newest release" in w for w in out["warnings"])
-    assert out["data_as_of"]["nfci_vintage"] < str(newest.date())
 
 
-def test_vintage_staleness_uses_the_weekly_limit():
-    assert ww.FREQUENCY[ww.S.VINTAGE_SERIES] == "weekly" and ww.MAX_MISSED["weekly"] == 0
+def test_vintage_staleness_has_no_tolerance_and_waits_for_a_thursday_release():
+    """A week ending Friday is asked for once the Thursday after it has closed: the Chicago Fed publishes on
+    Wednesday, but on Thursday in 117 of the 808 releases on file (docs/STALE-DATA-PROTOCOL.md)."""
+    assert ww.FREQUENCY[ww.S.VINTAGE_SERIES] == "weekly" and ww.MAX_MISSED[ww.S.VINTAGE_SERIES] == 0
+    missed = lambda close: ww.rule_observations_missed("NFCI", pd.Timestamp("2026-11-27"), pd.Timestamp(close),
+                                                       ww.NFCI_RELEASE_LAG_DAYS)
+    assert missed("2026-12-09") == 0           # Wednesday: the week of 4 December may come out tomorrow
+    assert missed("2026-12-10") == 1           # Thursday's close: it must be there
+    assert missed("2026-12-17") == 2
 
 
 def test_a_release_with_too_few_weeks_or_an_implausible_value_fails(copy_of_synthetic):
@@ -885,7 +916,7 @@ def test_vintage_dir_option_and_its_default(synthetic_dir, copy_of_synthetic, go
                                   "--vintage-dir", elsewhere)
     assert status == 0 and out == good
     status, out, _ = command_line(copy_of_synthetic, synthetic.PREV_DATE, "--today", synthetic.TODAY)
-    assert status == 1 and set(out) == {"error", "problems"}
+    assert status == 1 and set(out) == NO_SIGNAL_KEYS
 
 
 def test_revised_nfci_option_runs_without_the_vintage_file_and_says_so(copy_of_synthetic, good):
@@ -927,8 +958,6 @@ def test_a_release_missing_in_the_middle_of_the_file_fails(copy_of_synthetic, go
     out = assert_fails(copy_of_synthetic, "NFCI vintages: a release is missing between the releases of")
     assert len(out["problems"]) == 1 and f"{gaps} such gaps" in out["problems"][0]
     assert "python fetch_data.py --vintage" in out["problems"][0]
-    status, out = run_tracker(copy_of_synthetic, allow_stale=True)
-    assert status == 0 and any("a release is missing" in w for w in out["warnings"])
 
 
 def weekly_releases(dates):
@@ -1041,12 +1070,11 @@ BAD_VINTAGE_FILES = [(value_not_a_number("."), "a value is not a number"),
 @pytest.mark.parametrize("change, message", BAD_VINTAGE_FILES)
 def test_a_bad_row_in_the_vintage_file_is_an_error_not_a_dropped_row(copy_of_synthetic, change, message):
     """Each of these used to print a signal with no warning: the row was dropped or taken as it was, and the
-    52-week mean and the 4-week change were then taken over the wrong weeks. Now the tracker stops, also with
-    --allow-stale, and the backtest (strategy.load_inputs) raises."""
+    52-week mean and the 4-week change were then taken over the wrong weeks. Now the tracker stops and the
+    backtest (strategy.load_inputs) raises."""
     rewrite_vintage_text(copy_of_synthetic, change)
-    for allow_stale in [False, True]:
-        out = assert_fails(copy_of_synthetic, "NFCI vintages: could not be read", allow_stale=allow_stale)
-        assert any(message in p and "--vintage-full --refresh" in p for p in out["problems"]), out["problems"]
+    out = assert_fails(copy_of_synthetic, "NFCI vintages: could not be read")
+    assert any(message in p and "--vintage-full --refresh" in p for p in out["problems"]), out["problems"]
     with pytest.raises(ValueError, match=message):
         ww.S.load_inputs(ww.S.Params(), copy_of_synthetic)
     with pytest.raises(ValueError, match=message):
@@ -1078,8 +1106,6 @@ def test_a_vintage_file_that_differs_from_the_manifest_fails(copy_of_synthetic, 
     rewrite_vintage_text(copy_of_synthetic, shorten_one_value)
     out = assert_fails(copy_of_synthetic, "is not the file recorded in")
     assert len(out["problems"]) == 1 and "--vintage-full --refresh" in out["problems"][0]
-    status, out = run_tracker(copy_of_synthetic, allow_stale=True)
-    assert status == 0 and any("sha256 differs" in w for w in out["warnings"])
     # a manifest without an entry for the file, or no manifest: nothing to compare
     with open(os.path.join(copy_of_synthetic, "manifest.json"), "w") as f:
         json.dump({"written": "x", "files": [{"file": "SPY.csv", "sha256": "0"}]}, f)
@@ -1114,7 +1140,8 @@ def test_a_stale_revised_nfci_series_blocks_only_a_window_that_uses_it(copy_of_s
 FACTSET = synthetic.FACTSET_FILE
 NEAR_HIGH_DAY = "2021-07-10"      # a Saturday with SPY near its 52-week high, so the top-risk score is counted
 NEAR_HIGH_CLOSE = "2021-07-09"
-NOT_TOP_RISK = lambda out: {k: v for k, v in out.items() if k not in ("top_risk", "warnings", "data_as_of")}
+NOT_TOP_RISK = lambda out: {k: v for k, v in out.items()
+                            if k not in ("top_risk", "warnings", "data_as_of", "d11_judgment_prompt")}
 
 
 def set_revenue_change(folder, change, newest=NEAR_HIGH_CLOSE):
@@ -1323,3 +1350,496 @@ def test_no_factset_option_and_factset_dir(synthetic_dir, copy_of_synthetic, goo
     status, cli, _ = command_line(synthetic_dir, synthetic.PREV_DATE, "--today", synthetic.TODAY, "--no-factset")
     assert status == 0 and cli["top_risk"]["revenue"]["status"] == "skipped"
     assert cli["target_exposure_pct"] == good["target_exposure_pct"]
+
+
+# ------------------------------------------------------------------ Amendment 2 (Q-01, Q-09, Q-13) in the tracker
+def test_the_tracker_runs_the_backtest_rules_as_they_are(good):
+    """No rule parameter is replaced for the tracker any more: WSHOSHO, price closes and Sahm publication days
+    are the defaults of strategy.Params."""
+    assert ww.PARAMS == S.Params()
+    rules = good["rules"]
+    assert rules["fed_easing_series"] == "WSHOSHO" and rules["signal_prices"] == "price"
+    assert rules["sahm_dates"] == "published"
+    assert good["data_as_of"]["sahm_publication_days"] == "2026-12-04"
+    assert not any("Sahm" in w for w in good["warnings"])
+
+
+def test_the_tracker_sahm_value_is_the_backtests(synthetic_dir, good):
+    """The value the tracker prints is the backtest's on the same day, and both follow the publication day."""
+    want = S.load_inputs(S.Params(), synthetic_dir).sahm
+    inputs, _ = tracker_frame(synthetic_dir)
+    assert inputs.sahm.equals(want.rename_axis(inputs.sahm.index.name))
+    assert good["verbal_pivot"]["sahm"] == round(float(want.iloc[-1]), 2)
+    v = S.fred_raw("SAHMREALTIME", data_dir=synthetic_dir).set_index("date")["v"]
+    assert inputs.sahm.loc["2024-10-24"] == v.loc["2024-08-01"]        # September 2024 came out on 25 October
+    assert inputs.sahm.loc["2024-10-25"] == v.loc["2024-09-01"]
+
+
+def test_missing_sahm_publication_days_stop_the_tracker(copy_of_synthetic):
+    os.remove(S.sahm_dates_path(copy_of_synthetic))
+    out = assert_fails(copy_of_synthetic, "Sahm publication days")
+    assert any("python fetch_data.py --vintage" in p for p in out["problems"])
+    assert_fails(copy_of_synthetic, "Sahm publication days")      # missing is never waved through
+
+
+def test_missing_events_file_stops_the_tracker(copy_of_synthetic):
+    os.remove(S.events_path(copy_of_synthetic))
+    assert_fails(copy_of_synthetic, "events.json")
+
+
+def test_a_sahm_month_without_a_publication_day_stops_the_tracker(copy_of_synthetic, good):
+    """The file of publication days was not refreshed after the report of 4 December: November's value is in
+    FRED's file but has no day on file. Before the stale-data protocol (Q-19) this was a warning and the value
+    counted from the fixed lag. Now it is a failed check. (tracker_frame, which runs no checks, still shows the
+    fixed lag that strategy.py falls back to.)"""
+    path = S.sahm_dates_path(copy_of_synthetic)
+    d = pd.read_csv(path)
+    d[d["publication_date"] < "2026-12-04"].to_csv(path, index=False)
+    out = assert_fails(copy_of_synthetic, "FRED SAHMREALTIME: the value for 2026-11 has no publication day on file")
+    assert len(out["problems"]) == 1 and "python fetch_data.py --vintage" in out["problems"][0]
+    inputs, _ = tracker_frame(copy_of_synthetic)
+    v = S.fred_raw("SAHMREALTIME", data_dir=copy_of_synthetic).set_index("date")["v"]
+    assert inputs.sahm.loc["2026-12-04"] == v.loc["2026-10-01"]        # the publication day passes unused
+    assert inputs.sahm.loc["2026-12-07"] == v.loc["2026-11-01"]        # the fixed lag
+
+
+def test_the_fixed_sahm_lag_is_a_named_option_with_a_warning(synthetic_dir):
+    status, out = run_tracker(synthetic_dir, p=dataclasses.replace(ww.PARAMS, sahm_dates="lag36"))
+    assert status == 0, out
+    assert any("36 days" in w and "Amendment 2" in w for w in out["warnings"])
+    assert out["rules"]["sahm_dates"] == "lag36" and out["data_as_of"]["sahm_publication_days"] is None
+
+
+def test_the_tracker_ignores_publication_days_after_the_run_date(synthetic_dir, tmp_path):
+    """Run as of a past date: a value published after that date is not known, whatever the file holds."""
+    table = S.sahm_publication_table(synthetic_dir, today="2026-11-05")
+    assert str(table["publication_date"].max().date()) == "2026-10-02"
+    inputs, _ = tracker_frame(synthetic_dir, today="2026-11-05")
+    v = S.fred_raw("SAHMREALTIME", data_dir=synthetic_dir).set_index("date")["v"]
+    assert inputs.sahm.iloc[-1] == v.loc["2026-09-01"]
+
+
+# ------------------------------------------------------------------ stale-data protocol (Q-19, 14 December 2026)
+# docs/STALE-DATA-PROTOCOL.md. Staleness with zero tolerance is tested above (STALE_CASES and the tests around
+# it). Below: the calendar, frozen feeds, the download age, consistency, and no false stop on real data.
+RULE_PRICE_FILES = [f"{t}.csv" for t in ["SPY"] + ww.SECT]
+LIVE_NOW = "2026-12-13T09:30:00Z"         # a clock on the run date of the tests: the run is then live
+
+
+def test_a_good_run_says_ok_and_that_a_replay_is_not_a_signal(good):
+    assert good["status"] == "ok"
+    checks = good["data_checks"]
+    assert checks["protocol"] == "docs/STALE-DATA-PROTOCOL.md" and checks["run_date"] == synthetic.TODAY
+    assert checks["run_mode"] == "replay" and checks["last_session_closed"] == synthetic.LAST_DAY
+    assert checks["download_age"].startswith("not checked") and "replay" in checks["download_age"]
+    for k in PROTOCOL_KEYS:
+        assert k in good
+    # every input names its date
+    as_of = good["data_as_of"]
+    assert set(as_of["prices"]) == set(synthetic.ETFS) and set(as_of["prices"].values()) == {synthetic.LAST_DAY}
+    assert set(as_of["fred"]) == set(ww.LAGS)
+    assert as_of["nfci_vintage"] == "2026-12-09" and as_of["nfci_vintage_last_week"] == "2026-12-04"
+    assert as_of["sahm_publication_days"] == "2026-12-04" and as_of["factset"] == synthetic.LAST_DAY
+
+
+def test_the_session_calendar_is_the_real_one(real_dir):
+    """market_sessions gives the dates of the real SPY file exactly, from its first row to its last."""
+    spy = ww.load_px(real_dir, "SPY")
+    assert ww.market_sessions(spy.index[0], spy.index[-1]).equals(spy.index)
+    assert len(ww.SPECIAL_CLOSURES) == 11
+
+
+def test_calendar_rules():
+    sessions = lambda a, b: [str(d.date()) for d in ww.market_sessions(a, b)]
+    assert sessions("2026-11-25", "2026-11-30") == ["2026-11-25", "2026-11-27", "2026-11-30"]      # Thanksgiving
+    assert sessions("2026-07-02", "2026-07-06") == ["2026-07-02", "2026-07-06"]      # 4 July on a Saturday: Friday
+    assert sessions("2021-12-30", "2022-01-03") == ["2021-12-30", "2021-12-31", "2022-01-03"]    # 1 January, Saturday
+    assert sessions("2027-03-25", "2027-03-29") == ["2027-03-25", "2027-03-29"]      # Good Friday 2027
+    assert sessions("2026-10-12", "2026-10-12") == ["2026-10-12"]                    # Columbus Day: the market is open
+    fed = lambda a, b: [str(d.date()) for d in ww.fed_business_days(a, b)]
+    assert fed("2026-10-09", "2026-10-13") == ["2026-10-09", "2026-10-13"]           # ... and the Fed is shut
+    assert fed("2026-11-10", "2026-11-12") == ["2026-11-10", "2026-11-12"]           # Veterans Day
+    day = pd.Timestamp
+    assert ww.last_session(day("2026-12-13"), False) == day("2026-12-11")
+    assert ww.last_session(day("2026-12-14"), False) == day("2026-12-11")
+    assert ww.last_session(day("2026-12-14"), True) == day("2026-12-14")
+    assert ww.last_session(day("2026-11-27"), False) == day("2026-11-25")
+    # what the rules read at a close: the value of the business day before; Monday reads Friday's
+    missed = lambda s, last, close: ww.rule_observations_missed(s, day(last), day(close))
+    assert missed("VIXCLS", "2026-12-10", "2026-12-11") == 0 and missed("VIXCLS", "2026-12-09", "2026-12-11") == 1
+    assert missed("VIXCLS", "2026-12-10", "2026-12-14") == 1 and missed("VIXCLS", "2026-12-11", "2026-12-14") == 0
+    assert missed("DGS2", "2026-10-09", "2026-10-13") == 0             # Monday was Columbus Day: no value to miss
+    assert missed("VIXCLS", "2026-10-09", "2026-10-13") == 1           # the VIX has one
+    assert missed("DFF", "2026-12-11", "2026-12-14") == 0              # weekend values are not asked for
+    assert missed("WSHOSHO", "2026-12-02", "2026-12-10") == 0 and missed("WSHOSHO", "2026-12-02", "2026-12-11") == 1
+
+
+# ---- frozen feed
+def repeat_last_values(folder, name, count, column=1):
+    """Make the last `count` values of a file equal, and different from the value before them (blank rows
+    are skipped)."""
+    def change(d):
+        col = d.columns[column]
+        rows = d.index[d[col].notna()][-count - 1:]
+        d.loc[rows[1:], col] = round(d.loc[rows[0], col] + 0.03, 2)
+        return d
+    edit_csv(folder, name, change)
+
+
+@pytest.mark.parametrize("name, label, limit, what", [("SPY.csv", "SPY", 5, "closes"), ("XLU.csv", "XLU", 5, "closes"),
+                                                      ("fred_VIXCLS.csv", "FRED VIXCLS", 5, "values"),
+                                                      ("fred_BAA10Y.csv", "FRED BAA10Y", 9, "values"),
+                                                      ("fred_DGS2.csv", "FRED DGS2", 10, "values")])
+def test_a_frozen_feed_stops_the_tracker_and_one_repeat_fewer_does_not(copy_of_synthetic, name, label, limit, what):
+    column = 4 if name in RULE_PRICE_FILES else 1          # the Close column of a price file
+    repeat_last_values(copy_of_synthetic, name, limit - 1, column)
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out
+    repeat_last_values(copy_of_synthetic, name, limit, column)
+    out = assert_fails(copy_of_synthetic, f"{label}: {limit} identical {what} in a row")
+    assert len(out["problems"]) == 1 and "frozen" in out["problems"][0]
+
+
+def test_a_frozen_stretch_inside_the_window_stops_the_tracker_too(copy_of_synthetic):
+    def freeze(d):
+        d.loc[d.index[-60:-55], "Close"] = d["Close"].iloc[-60]
+        return d
+    edit_csv(copy_of_synthetic, "XLE.csv", freeze)
+    assert_fails(copy_of_synthetic, "XLE: 5 identical closes in a row")
+
+
+def test_series_that_stand_still_by_nature_are_not_taken_as_frozen(synthetic_dir, good):
+    """The fed funds rate is the same for months, and the weekly and monthly series are not checked this way."""
+    dff = pd.read_csv(os.path.join(synthetic_dir, "fred_DFF.csv")).iloc[:, 1]
+    assert dff.iloc[-100:].nunique() == 1 and good["status"] == "ok"
+    assert set(ww.FROZEN_RUN) == {"prices", "VIXCLS", "BAA10Y", "DGS2"}
+
+
+def test_frozen_thresholds_are_above_every_run_in_the_real_history(real_dir):
+    """Each limit is the longest run of identical values in the whole history on file, plus 2."""
+    def longest(values):
+        values = values.dropna()
+        return int(values.groupby((values != values.shift()).cumsum()).size().max())
+    prices = [longest(pd.read_csv(os.path.join(real_dir, f"{t}.csv"))["Close"]) for t in ["SPY", "RSP"] + ww.SECT]
+    assert max(prices) + 2 == ww.FROZEN_RUN["prices"]
+    for s in ["VIXCLS", "BAA10Y", "DGS2"]:
+        assert longest(ww.fred(s, real_dir)["value"]) + 2 == ww.FROZEN_RUN[s], s
+    assert longest(ww.fred("DFF", real_dir)["value"]) > 100            # why DFF is left out
+    for t in ["SPY"] + ww.SECT:                                        # no bar ever repeated the one before it
+        bars = ww.read_bars(real_dir, t)
+        same = (bars[ww.BAR_COLUMNS] == bars[ww.BAR_COLUMNS].shift()).all(axis=1)
+        assert not same.any(), t
+
+
+def copy_bar(folder, ticker, columns):
+    def change(d):
+        d.loc[d.index[-1], columns] = d.loc[d.index[-2], columns].values
+        return d
+    edit_csv(folder, f"{ticker}.csv", change)
+
+
+@pytest.mark.parametrize("ticker", ["SPY", "XLK"])
+def test_newest_bar_equal_to_the_bar_before_stops_the_tracker(copy_of_synthetic, ticker):
+    copy_bar(copy_of_synthetic, ticker, ["Open", "High", "Low", "Close", "Adj Close"])     # volume still differs
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out                                 # the same close two days running happens in real data
+    copy_bar(copy_of_synthetic, ticker, ["Volume"])
+    out = assert_fails(copy_of_synthetic, f"{ticker}: the bar of 2026-12-11 equals the bar of 2026-12-10")
+    assert len(out["problems"]) == 1
+
+
+def test_a_price_file_with_closes_only_cannot_be_checked_for_a_repeated_bar(copy_of_synthetic):
+    """The check needs open, high, low, close and volume. A 'datetime,close' file passes it by; the run of
+    identical closes (FROZEN_RUN) still covers such a file."""
+    for t in synthetic.ETFS:
+        edit_csv(copy_of_synthetic, f"{t}.csv", lambda d: d[["Date", "Close"]].rename(columns={"Date": "datetime", "Close": "close"}))
+    copy_bar(copy_of_synthetic, "SPY", ["close"])
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0, out
+    assert ww.repeated_bar("SPY", ww.read_bars(copy_of_synthetic, "SPY")) == []
+
+
+# ---- download age (a live run)
+def write_fetch_manifest(folder, when, drop=(), **times):
+    """A manifest as fetch_data.py writes it: every rule input checked at `when`; times: other times by file;
+    drop: files without an entry."""
+    import hashlib
+    files = RULE_PRICE_FILES + [f"fred_{s}.csv" for s in ww.RULE_SERIES] + [VINTAGE, synthetic.SAHM_DATES_FILE]
+    entries = []
+    for rel in files:
+        if rel in drop:
+            continue
+        with open(os.path.join(folder, rel), "rb") as f:
+            digest = hashlib.sha256(f.read()).hexdigest()
+        entries.append({"file": rel, "sha256": digest, "downloaded": "2026-12-01T00:00:00Z",
+                        "checked": times.get(rel, when)})
+    with open(os.path.join(folder, "manifest.json"), "w") as f:
+        json.dump({"written": when, "files": entries}, f)
+
+
+@pytest.fixture
+def live_folder(copy_of_synthetic):
+    """The synthetic folder as it would be on the run date: without the NFCI releases dated after it."""
+    edit_vintages(copy_of_synthetic, lambda d: d[pd.to_datetime(d["vintage_date"]) <= TODAY])
+    return copy_of_synthetic
+
+
+def test_a_live_run_needs_a_fresh_download_of_every_rule_input(live_folder, good):
+    """Run date Sunday 13 December at 09:30 UTC, last close Friday the 11th at 21:00 UTC."""
+    copy_of_synthetic = live_folder
+    live = lambda **options: run_tracker(copy_of_synthetic, now=LIVE_NOW, **options)
+    status, out = live()                                    # no manifest: nothing shows when the files were fetched
+    assert status == 1 and set(out) == NO_SIGNAL_KEYS
+    assert len(out["problems"]) == 1 and "manifest.json not found" in out["problems"][0]
+    assert "SPY.csv" in out["problems"][0] and "fred_VIXCLS.csv" in out["problems"][0]
+    assert "NFCI vintages" in out["problems"][0] and "Sahm publication days" in out["problems"][0]
+
+    write_fetch_manifest(copy_of_synthetic, "2026-12-12T10:00:00Z")
+    status, out = live()
+    assert status == 0, out
+    checks = out["data_checks"]
+    assert checks["run_mode"] == "live" and checks["download_age"].startswith("checked")
+    assert checks["run_time_utc"] == LIVE_NOW
+    same = lambda o: {k: v for k, v in o.items() if k != "data_checks"}
+    assert same(out) == same(good)                          # the checks change no number
+
+    write_fetch_manifest(copy_of_synthetic, "2026-12-12T10:00:00Z", **{"fred_DGS2.csv": "2026-12-12T09:29:00Z"})
+    status, out = live()                                    # 24 hours and one minute
+    assert status == 1 and len(out["problems"]) == 1
+    assert "more than 24 hours before the run" in out["problems"][0] and "fred_DGS2.csv" in out["problems"][0]
+    assert "SPY.csv" not in out["problems"][0]
+
+    write_fetch_manifest(copy_of_synthetic, "2026-12-12T10:00:00Z", drop=["XLK.csv"],
+                         **{"fred_VIXCLS.csv": "unknown", VINTAGE: "2026-12-13T09:31:00Z"})
+    status, out = live()                                    # no entry, no time, a time after the run
+    assert status == 1 and len(out["problems"]) == 1
+    for name in ("XLK.csv", "fred_VIXCLS.csv", "NFCI vintages"):
+        assert name in out["problems"][0]
+    assert "no usable fetch time" in out["problems"][0]
+
+    with open(os.path.join(copy_of_synthetic, "manifest.json"), "w") as f:
+        f.write("{not json")
+    status, out = live()
+    assert status == 1 and any("download age" in p and "could not be read" in p for p in out["problems"])
+    # the same folder as a replay: the age is not checked (the unreadable manifest still fails the vintage check)
+    os.remove(os.path.join(copy_of_synthetic, "manifest.json"))
+    status, out = run_tracker(copy_of_synthetic)
+    assert status == 0 and out == good
+
+
+def test_a_download_from_before_the_last_close_stops_a_live_run(live_folder):
+    """Run on Saturday 12 December at 09:30 UTC. Friday's session closed at 16:00 New York time, 21:00 UTC."""
+    copy_of_synthetic = live_folder
+    live = lambda: run_tracker(copy_of_synthetic, today="2026-12-12", now="2026-12-12T09:30:00Z")
+    write_fetch_manifest(copy_of_synthetic, "2026-12-11T21:01:00Z")
+    status, out = live()
+    assert status == 0, out
+    write_fetch_manifest(copy_of_synthetic, "2026-12-11T21:01:00Z", **{"SPY.csv": "2026-12-11T20:59:00Z"})
+    status, out = live()
+    assert status == 1 and len(out["problems"]) == 1
+    assert "fetched before the close of 2026-12-11 (2026-12-11 21:00 UTC): SPY.csv" in out["problems"][0]
+
+
+def test_a_manifest_from_before_the_protocol_is_read_by_its_download_time(live_folder):
+    """Without "checked" the time of the download counts."""
+    copy_of_synthetic = live_folder
+    write_fetch_manifest(copy_of_synthetic, None)
+    path = os.path.join(copy_of_synthetic, "manifest.json")
+    body = json.load(open(path))
+    for e in body["files"]:
+        del e["checked"]
+        e["downloaded"] = "2026-12-12T10:00:00Z"
+    json.dump(body, open(path, "w"))
+    status, out = run_tracker(copy_of_synthetic, now=LIVE_NOW)
+    assert status == 0, out
+    for e in body["files"]:
+        e["downloaded"] = "2026-12-10T10:00:00Z"
+    json.dump(body, open(path, "w"))
+    status, out = run_tracker(copy_of_synthetic, now=LIVE_NOW)
+    assert status == 1 and "fetched before the close" in out["problems"][0]
+
+
+def test_the_default_run_date_is_today_and_so_a_live_run(copy_of_synthetic):
+    """No --today: the run date is the clock's date. A run date in the future is live as well."""
+    status, out = run_tracker(copy_of_synthetic, today=None, now=LIVE_NOW)
+    assert status == 1 and any("manifest.json not found" in p for p in out["problems"])
+    status, out = run_tracker(copy_of_synthetic, today="2026-12-14", now=LIVE_NOW)
+    assert status == 1 and any("manifest.json not found" in p for p in out["problems"])
+    status, out = run_tracker(copy_of_synthetic, today="2026-12-12", now="2026-12-14T09:30:00Z")
+    assert status == 0 and out["data_checks"]["run_mode"] == "replay"
+
+
+# ---- consistency
+def test_rows_dated_after_the_run_date_stop_a_live_run(live_folder, synthetic_dir, tmp_path):
+    """A replay ignores them (test_rows_dated_after_the_run_date_are_ignored). In a live run they mean that the
+    clock or the files are wrong."""
+    copy_of_synthetic = live_folder
+    write_fetch_manifest(copy_of_synthetic, "2026-12-12T10:00:00Z")
+    assert run_tracker(copy_of_synthetic, now=LIVE_NOW)[0] == 0
+    # the made-up vintage file holds releases after the run date: a live run on it stops
+    untouched = str(tmp_path / "untouched")
+    shutil.copytree(synthetic_dir, untouched)
+    write_fetch_manifest(untouched, "2026-12-12T10:00:00Z")
+    status, out = run_tracker(untouched, now=LIVE_NOW)
+    assert status == 1 and out["problems"] == ["rows dated after the run date 2026-12-13 in: NFCI vintages; "
+                                                "the clock or the files are wrong"]
+    add_price_row(copy_of_synthetic, "SPY", "2026-12-14", factor=1.01)
+    with open(os.path.join(copy_of_synthetic, "fred_DGS2.csv"), "a") as f:
+        f.write("2026-12-15,3.11\n")
+    write_fetch_manifest(copy_of_synthetic, "2026-12-12T10:00:00Z")
+    status, out = run_tracker(copy_of_synthetic, now=LIVE_NOW)
+    assert status == 1 and len(out["problems"]) == 1
+    assert out["problems"][0].startswith("rows dated after the run date 2026-12-13 in: FRED DGS2, SPY")
+
+
+def test_a_last_row_on_a_market_holiday_is_a_failed_check(synthetic_dir, tmp_path):
+    """The made-up market trades on Labor Day (7 September 2026). The calendar says there was no session."""
+    folder = folder_as_of(synthetic_dir, str(tmp_path / "data"), "2026-09-07")
+    assert_fails(folder, "SPY: the last row is dated 2026-09-07, which is not a session of the calendar",
+                 since=None, today="2026-09-08")
+
+
+def test_every_fred_date_is_held_against_the_same_last_session(copy_of_synthetic):
+    """Stale prices do not hide stale FRED data: both are held against the calendar's last session."""
+    for t in synthetic.ETFS:
+        keep_until(copy_of_synthetic, f"{t}.csv", "2026-12-08")
+    keep_until(copy_of_synthetic, "fred_DGS2.csv", "2026-12-09")
+    out = assert_fails(copy_of_synthetic, "SPY: last close is 2026-12-08; 3 later sessions")
+    assert any("FRED DGS2: last value is for 2026-12-09; 1 later daily observations should be public at the "
+               "close of 2026-12-11 (limit: 0)" in p for p in out["problems"])
+
+
+# ---- Sahm against its publication days
+def test_check_sahm():
+    day = pd.Timestamp
+    months = pd.date_range("2026-01-01", "2026-08-01", freq="MS")
+    rows = pd.DataFrame({"date": months, "value": 0.1})
+    table = pd.DataFrame({"observation_date": months, "publication_date": months + pd.offsets.MonthBegin(1) + pd.Timedelta(days=3)})
+    assert ww.check_sahm(rows, table, day("2026-09-03")) == []
+    # the wait for the next month: 50 days after it ended is the longest on record
+    assert ww.check_sahm(rows, table, day("2026-11-20")) == []
+    late = ww.check_sahm(rows, table, day("2026-11-23"))
+    assert len(late) == 1 and "was due by 2026-11-20" in late[0]
+    # a month that was published but is not in FRED's file
+    old = ww.check_sahm(rows.iloc[:-1], table, day("2026-09-04"))
+    assert len(old) == 1 and "last value is for 2026-07-01; the value for 2026-08 was published on 2026-09-04" in old[0]
+    assert ww.check_sahm(rows.iloc[:-1], table, day("2026-09-03")) == []           # not yet published at that close
+    # a value without a publication day (the first month of the table and earlier ones may lack it)
+    behind = ww.check_sahm(rows, table.iloc[:-1], day("2026-09-04"))
+    assert len(behind) == 1 and "the value for 2026-08 has no publication day on file" in behind[0]
+    assert ww.check_sahm(rows, table.iloc[1:], day("2026-09-04")) == []
+
+
+def test_a_replay_does_not_read_a_sahm_value_published_after_the_run_date(copy_of_synthetic):
+    """September 2024 was published on 25 October, 18 days after the 36-day date. A replay of Sunday 20 October
+    on today's files knows the publication day and must not count the value from the fixed lag."""
+    def mark_september(d):
+        d.loc[d.iloc[:, 0] == "2024-09-01", d.columns[1]] = 0.55
+        return d
+    edit_csv(copy_of_synthetic, "fred_SAHMREALTIME.csv", mark_september)
+    v = S.fred_raw("SAHMREALTIME", data_dir=copy_of_synthetic).set_index("date")["v"]
+    assert v.loc["2024-09-01"] == 0.55 and v.loc["2024-08-01"] != 0.55
+    status, out = run_tracker(copy_of_synthetic, since=None, today="2024-10-20")
+    assert status == 0, out
+    assert out["verbal_pivot"]["sahm"] == round(float(v.loc["2024-08-01"]), 2)
+    assert not any(w.startswith("Sahm") for w in out["warnings"])
+    status, out = run_tracker(copy_of_synthetic, since=None, today="2024-10-26")
+    assert status == 0 and out["verbal_pivot"]["sahm"] == 0.55
+
+
+# ---- no false stop on real data
+def test_the_real_data_passes_every_check(real_dir):
+    status, out = run_tracker(real_dir, since=None, today="2026-12-14")
+    if not os.path.exists(os.path.join(real_dir, "SPY.csv")) or ww.load_px(real_dir, "SPY").index[-1] != pd.Timestamp("2026-12-11"):
+        pytest.skip("data/ is not the download of 13 December 2026")
+    assert status == 0, out
+    assert out["status"] == "ok" and out["as_of_close"] == "2026-12-11"
+
+
+REPLAY_SESSIONS = 320
+
+
+def test_replay_of_the_last_320_real_sessions_raises_no_false_stop(real_dir):
+    """Every check that needs no clock (check_inputs, the function run() calls), at the close of each of the
+    last 320 sessions of data/, with every file cut at that day as a replay cuts it. With zero tolerance a
+    wrong calendar or a normal publication pattern would show up here as a stop."""
+    p = ww.PARAMS
+    window = REPLAY_SESSIONS + ww.rows_for_output(p) + 40
+    tickers = ["SPY"] + ww.SECT + ["RSP"]
+    all_rows = {t: ww.read_closes(real_dir, t).iloc[-window:] for t in tickers}
+    all_bars = {t: ww.read_bars(real_dir, t).iloc[-window:] for t in ["SPY"] + ww.SECT}
+    all_fred = {s: ww.fred(s, real_dir) for s in ww.LAGS}
+    first = all_rows["SPY"]["date"].iloc[0]
+    vintages = ww.read_vintages(ww.default_vintage_dir(real_dir))
+    vintages = vintages[vintages["vintage_date"] >= first - pd.Timedelta(days=30)]
+    table = S.sahm_publication_table(real_dir)
+    days = pd.DatetimeIndex(all_rows["SPY"]["date"]).sort_values()[-REPLAY_SESSIONS:]
+    stops = {}
+    for day in days:
+        rows = {t: d[d["date"] <= day] for t, d in all_rows.items()}
+        closes = {t: ww.clean_closes(d) for t, d in rows.items()}
+        D = {s: d[d["date"] <= day] for s, d in all_fred.items()}
+        later = table[table["publication_date"] > day]["observation_date"]
+        D[S.SAHM_SERIES] = D[S.SAHM_SERIES][~D[S.SAHM_SERIES]["date"].isin(later)]
+        problems, last_close = ww.check_inputs(rows, closes, D, vintages[vintages["vintage_date"] <= day],
+                                               table[table["publication_date"] <= day], day, p,
+                                               close_is_final=True, bars=all_bars)
+        assert last_close == day
+        if problems:
+            stops[str(day.date())] = problems
+    assert len(days) == REPLAY_SESSIONS and stops == {}
+
+
+# ------------------------------------------------------------------ the D11 judgment prompt (Q-27)
+def with_score(monkeypatch, score):
+    real = ww.top_risk
+    def forced(*args, **kwargs):
+        return dict(real(*args, **kwargs), score=score)
+    monkeypatch.setattr(ww, "top_risk", forced)
+
+
+def test_the_d11_prompt_appears_at_200_with_a_score_of_3_and_changes_nothing_else(near_high, monkeypatch):
+    """Spec D11, owner decision of 14 December 2026: at a score of 3 or more the owner may choose 130%. It is a
+    prompt. The target, the order and every other field are the same with and without it."""
+    seen = {}
+    for score in (0, 2, 3, 8):
+        with monkeypatch.context() as m:
+            with_score(m, score)
+            status, out = run_tracker(near_high, since="2021-07-02", today=NEAR_HIGH_DAY)
+        assert status == 0, out
+        seen[score] = out
+    assert "d11_judgment_prompt" not in seen[0] and "d11_judgment_prompt" not in seen[2]
+    for score in (3, 8):
+        out = seen[score]
+        prompt = out["d11_judgment_prompt"]
+        assert prompt["score"] == score and prompt["threshold"] == 3 and prompt["automatic"] is False
+        assert prompt["tracker_target_pct"] == 200 and prompt["exposure_you_may_choose_pct"] == 130
+        assert prompt["signals_defined"] == 8
+        for words in ("Judgment prompt (spec D11)", "130% instead of 200%", "It is not automatic",
+                      "The tracker's target stays 200%"):
+            assert words in prompt["message"]
+        assert out["target_exposure_pct"] == 200 and out["rules"]["calm_exposure"] == 2.0
+        assert NOT_TOP_RISK(out) == NOT_TOP_RISK(seen[0])           # target, order, flags, returns, rules: all equal
+        assert out["warnings"] == seen[0]["warnings"] and out["data_as_of"] == seen[0]["data_as_of"]
+        assert {k: v for k, v in out["top_risk"].items() if k != "score"} == \
+               {k: v for k, v in seen[0]["top_risk"].items() if k != "score"}
+    assert seen[3]["order_for_next_close"] == seen[0]["order_for_next_close"]
+
+
+def test_the_d11_prompt_is_absent_when_the_target_is_not_200(synthetic_dir, good, monkeypatch):
+    assert good["target_exposure_pct"] != 200 and "d11_judgment_prompt" not in good
+    with_score(monkeypatch, 8)
+    status, out = run_tracker(synthetic_dir)
+    assert status == 0 and "d11_judgment_prompt" not in out
+    assert NOT_TOP_RISK(out) == NOT_TOP_RISK(good)
+
+
+def test_d11_prompt_rule():
+    top = {"score": 3, "signals_evaluated": 7, "signals_defined": 8}
+    assert ww.D11_SCORE == 3 and ww.D11_EXPOSURE_PCT == 130 and len(ww.TOP_RISK_SIGNALS) == 8
+    assert ww.d11_prompt(200, top, ww.PARAMS) is not None
+    assert ww.d11_prompt(200, dict(top, score=2), ww.PARAMS) is None
+    for target in (0, 50, 100, 130):
+        assert ww.d11_prompt(target, top, ww.PARAMS) is None
+    # a comparison run with 130% on calm days never shows it: there is nothing to step down from
+    assert ww.d11_prompt(130, top, dataclasses.replace(ww.PARAMS, calm_exposure=1.3)) is None

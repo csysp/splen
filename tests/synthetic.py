@@ -2,6 +2,7 @@
 
     write_dataset(folder)   13 ETF files, every FRED series the strategy and the tracker read, a made-up
                             NFCI vintage file (vintage/NFCI.csv), so no test on this data needs the real one,
+                            made-up Sahm publication days (vintage/SAHMREALTIME_dates.csv and events.json),
                             and made-up FactSet estimates (factset/estimates.csv, context only)
     scramble(src, dst, cutoff, seed)   copy a data folder and replace everything not yet public at the cutoff
 
@@ -9,6 +10,7 @@ The market has calm stretches and several sell-offs of different kinds (crash wi
 double dip), so that all six stress flags, the volatility exit, re-entry fires and cancels all occur.
 tests/test_synthetic.py checks that they do.
 """
+import json
 import os
 
 import numpy as np
@@ -25,6 +27,14 @@ PREV_DATE = "2026-12-04"          # "newest row of the weekly log" for the track
 FIRST_VINTAGE = "2020-06-10"      # a Wednesday; before it the finance flag has no point-in-time data
 VINTAGE_FILE = os.path.join("vintage", "NFCI.csv")
 FACTSET_FILE = os.path.join("factset", RE.ESTIMATES_FILE)
+# Sahm publication days (Amendment 2). A value is published on the first Friday of the next month, with one
+# late month. Months before FIRST_JOBS_MONTH have no day on file and count from 36 days after the 1st.
+SAHM_DATES_FILE = os.path.join("vintage", "SAHMREALTIME_dates.csv")
+EVENTS_FILE = "events.json"
+FIRST_JOBS_MONTH = "2018-06-01"   # first month dated by events.json
+FIRST_ALFRED_MONTH = "2021-06-01" # first month dated by the ALFRED file; events.json goes on and must be ignored
+LATE_SAHM = {"2024-09-01": "2024-10-25"}     # published 18 days after the 36-day date (a shutdown month)
+SAHM_LAG_DAYS = 36
 
 SECTORS = ["XLK", "XLC", "XLY", "XLP", "XLE", "XLF", "XLV", "XLI", "XLB", "XLRE", "XLU"]
 CYCLICALS = ["XLY", "XLI", "XLF", "XLB"]
@@ -197,10 +207,77 @@ def write_dataset(folder):
     cpi = 180 * np.exp(np.cumsum(0.002 + 0.001 * np.sin(np.arange(len(months)) / 17) + rng.normal(0, 0.0008, len(months))))
     write_fred(folder, "CPILFESL", months, cpi, 3)
 
+    write_sahm_dates(folder, months)
     # ---- NFCI as it was published: one release per week from FIRST_VINTAGE, each with its own revisions
     write_vintages(folder, made_up_vintages(folder))
     write_estimates(folder, made_up_estimates())
     return idx
+
+
+# ------------------------------------------------------------------ Sahm publication days
+def first_friday_after(month):
+    """The first Friday of the month after `month` (the 1st of a month): the usual jobs-report day."""
+    start = pd.Timestamp(month) + pd.offsets.MonthBegin(1)
+    return start + pd.Timedelta(days=(4 - start.dayofweek) % 7)
+
+
+def sahm_publication_day(month):
+    """The made-up day the Sahm value of `month` was published, or None for a month with no day on file."""
+    month = pd.Timestamp(month)
+    if month < pd.Timestamp(FIRST_JOBS_MONTH):
+        return None
+    late = LATE_SAHM.get(str(month.date()))
+    if late is not None and month >= pd.Timestamp(FIRST_ALFRED_MONTH):
+        return pd.Timestamp(late)
+    return first_friday_after(month)
+
+
+def write_sahm_dates(folder, months):
+    """vintage/SAHMREALTIME_dates.csv from FIRST_ALFRED_MONTH on (the late month with its true day), and
+    events.json with the first Friday after every month from FIRST_JOBS_MONTH on (for the late month too:
+    the ALFRED file must win there)."""
+    os.makedirs(os.path.join(folder, "vintage"), exist_ok=True)
+    months = pd.DatetimeIndex(months)
+    alfred = months[months >= FIRST_ALFRED_MONTH]
+    d = pd.DataFrame({"publication_date": [str(sahm_publication_day(m).date()) for m in alfred],
+                      "observation_date": alfred.strftime("%Y-%m-%d")})
+    d.to_csv(os.path.join(folder, SAHM_DATES_FILE), index=False)
+    jobs = [str(first_friday_after(m).date()) for m in months[months >= FIRST_JOBS_MONTH]]
+    with open(os.path.join(folder, EVENTS_FILE), "w") as f:
+        json.dump({"jobs": jobs}, f)
+
+
+def sahm_known_from(src, dates):
+    """For each Sahm observation date: the day its value was public, read from the folder's own two files.
+    Written from the amendment's text for scramble(), apart from strategy.py: the day in the ALFRED file; for
+    a month before that file's first month, the jobs-report day of events.json in the next calendar month;
+    without either, 36 days after the 1st."""
+    published = {}
+    path = os.path.join(src, SAHM_DATES_FILE)
+    if os.path.exists(path):
+        d = pd.read_csv(path, dtype=str)
+        published = dict(zip(d["observation_date"], d["publication_date"]))
+    first_alfred = min(published) if published else "9999"
+    path = os.path.join(src, EVENTS_FILE)
+    if os.path.exists(path):
+        for day in json.load(open(path))["jobs"]:
+            month = str((pd.Timestamp(day).to_period("M") - 1).to_timestamp().date())
+            if month < first_alfred:
+                published[month] = day
+    out = []
+    for date in pd.DatetimeIndex(dates):
+        day = published.get(str(date.date()))
+        out.append(date + pd.Timedelta(days=SAHM_LAG_DAYS) if day is None else pd.Timestamp(day))
+    return pd.DatetimeIndex(out)
+
+
+def copy_sahm_dates(src, dst):
+    """The publication days are a calendar, not values: scramble() copies them as they are."""
+    for name in (SAHM_DATES_FILE, EVENTS_FILE):
+        if os.path.exists(os.path.join(src, name)):
+            os.makedirs(os.path.dirname(os.path.join(dst, name)), exist_ok=True)
+            with open(os.path.join(src, name)) as f, open(os.path.join(dst, name), "w") as g:
+                g.write(f.read())
 
 
 # ------------------------------------------------------------------ FactSet estimates (context only)
@@ -265,14 +342,16 @@ def write_vintages(folder, vintages):
 
 
 # ------------------------------------------------------------------ scrambling the future
-def scramble(src, dst, cutoff, seed=1, only=None, skip=(), mode="noise"):
+def scramble(src, dst, cutoff, seed=1, only=None, skip=(), mode="noise", sahm_published=True):
     """Copy the data folder src to dst. Every price row dated after the cutoff, every FRED value published
-    after the cutoff (observation date + spec lag), and every value of an NFCI release dated after the cutoff
+    after the cutoff (observation date + spec lag; for the Sahm indicator its publication day, Amendment 2),
+    and every value of an NFCI release dated after the cutoff
     (vintage/NFCI.csv; it follows the name "NFCI" in only and skip) is replaced. Dates are kept.
 
     mode: "noise" = random values; "high" / "low" = every replaced value far above / below the real ones
     (a rolling median moves only if the new value lands on the other side of it, so both are tried).
-    only: scramble just these names (e.g. ["RSP", "ICSA"]); skip: leave these names alone."""
+    only: scramble just these names (e.g. ["RSP", "ICSA"]); skip: leave these names alone.
+    sahm_published=False: the Sahm values count as public 36 days after the 1st (the rule before Amendment 2)."""
     low, high = {"noise": (0.3, 3.0), "high": (20.0, 30.0), "low": (0.02, 0.03)}[mode]
     shift = {"noise": 0.0, "high": 20.0, "low": -20.0}[mode]
     os.makedirs(dst, exist_ok=True)
@@ -294,6 +373,8 @@ def scramble(src, dst, cutoff, seed=1, only=None, skip=(), mode="noise"):
                 d.to_csv(os.path.join(dst, name), index=False)
                 continue
             future = (dates + pd.Timedelta(days=SPEC_LAG_DAYS[key]) > cutoff).values
+            if key == "SAHMREALTIME" and sahm_published:
+                future = np.asarray(sahm_known_from(src, dates) > cutoff)
             col = d.columns[1]
             v = pd.to_numeric(d[col], errors="coerce")
             spread = float(v.std())
@@ -320,6 +401,7 @@ def scramble(src, dst, cutoff, seed=1, only=None, skip=(), mode="noise"):
             d["value"] = np.where(future, new, v)
             changed += int(future.sum())
         write_vintages(dst, d)
+    copy_sahm_dates(src, dst)
     if os.path.exists(os.path.join(src, FACTSET_FILE)):
         # context only and not scrambled: tests/test_revenue_estimates.py has its own look-ahead tests
         write_estimates(dst, pd.read_csv(os.path.join(src, FACTSET_FILE), dtype=str, keep_default_na=False))

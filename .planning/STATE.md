@@ -2,8 +2,72 @@
 
 **Updated:** 14 December 2026
 **Branch:** `claude/fervent-wright-ohfkgj`
-**Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (frozen version 1.0, plus Amendment 1 of 13 December 2026)
-**Current phase:** Phases 1 to 5 done on the defaults. Phase 5 verdict: **reduce**, waiting for the owner (Q-27 to Q-31). Phase 6 not started. Open questions carded in `OPEN-QUESTIONS.md`. The FactSet revenue reader (context only, Q-34) was added on 14 December 2026.
+**Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (frozen version 1.0, plus Amendment 1 of 13 December 2026 and Amendment 2 of 14 December 2026)
+**Current phase:** Phases 1 to 4 done. On 14 December 2026 the owner answered seven cards (Q-01, Q-08, Q-09, Q-13, Q-19, Q-27, Q-36); the section below says what was built. Phase 5 was measured before Amendment 2 and must be run again on the new default. Its verdict, **reduce**, stays on file; the owner chose no blanket cap (Q-27). Q-28 to Q-31 are still open. Phase 6 not started. Open questions carded in `OPEN-QUESTIONS.md`. The FactSet revenue reader (context only, Q-34) was added on 14 December 2026.
+
+## Owner decisions of 14 December 2026
+
+The owner's words: "Q-36 gold is superflous for this engine remove it. Q-08 lets go with as coded. Q-09 migrate to tracker. Q-13 follow Sahm publication dates. Q-19 setup strict stale data protocols. Q-01 use WSHOSHO for everything". Q-27 was confirmed the same day: no blanket cap. Nothing of this is committed by the agents that built it.
+
+**Headline, 3 January 2005 to 11 December 2026** (`python report.py`, run again on 15 December 2026; realistic account from `python honest.py`)
+
+| | Amendment 1 (before) | Amendment 2 (default now) |
+| --- | --- | --- |
+| Return per year | 15.25% | 14.82% |
+| Volatility | 17.04% | 17.11% |
+| Sharpe above cash | 0.81 | 0.78 |
+| Worst drawdown | −22.87% | −22.16% |
+| Re-entry fires / cancels | 26 / 13 | 34 / 20 |
+| Cancel and fire on the same day | 0 | 5 |
+| Realistic margin account, return per year / worst drawdown | 13.66% / −23.33% | 13.23% / −22.63% |
+| Paper replay, $100,000 from 1 June to 11 December 2026 | $100,662 | $99,437 |
+
+**What each decision did**
+
+| Card | Decision | Built | Measured effect |
+| --- | --- | --- | --- |
+| Q-01 | WSHOSHO for everything | `strategy.Params.fed_easing_series = "WSHOSHO"`; WALCL only as a named comparison | Alone: 15.13% a year, −22.87%, 30 fires; target differs on 11 sessions |
+| Q-09 | Signals on price closes, as the tracker | `Params.signal_prices = "price"`; returns stay total-return | Alone: 14.86% a year, −22.16%, 28 fires; target differs on 139 sessions |
+| Q-13 | Sahm from its publication day | `Params.sahm_dates = "published"`: ALFRED days for 87 months, jobs-report days for 176, 36-day lag for the 540 months before December 2004 | No target changes |
+| Q-08 | As coded | Nothing | None |
+| Q-19 | Strict stale-data protocol | `docs/STALE-DATA-PROTOCOL.md` and `weekly_watch.py`, see below | Tracker target unchanged |
+| Q-27 | No blanket cap | `d11_judgment_prompt` in the tracker output; dated note at the end of `phases/05-VERDICT.md` | None |
+| Q-36 | Remove the gold script | `gold/gold_usd.py` and its folder deleted | None |
+
+**Stale-data protocol (Q-19)**
+
+- Zero tolerance: the last SPY row must be the last session that has closed, by a session calendar that matches all 8,526 SPY sessions on file. Each FRED rule series must hold every observation the rules read at that close.
+- Limits that went from 1 to 0: prices, VIXCLS, BAA10Y, DGS2, DFF, and the Sahm value (now held against its publication days).
+- Not zero: RRPONTSYD stays at 1 (7 unexplained missing days, 2014 to 2019). The NFCI release is asked for after 6 days, not 5 (117 of 808 releases came on a Thursday). Both are on the new card Q-39.
+- Frozen feed: stop at 5 identical closes, 5 VIX values, 9 Baa spread values or 10 two-year yields in a row, or a newest bar equal to the one before it. Each threshold is the longest run on file plus 2.
+- Download age: a live run needs every rule input fetched after the last close and at most 24 hours before the run, by `manifest.json`. A run with `--today` in the past is a replay and says so. `fetch_data.py` now writes `checked` for each rule input.
+- A failed check prints `"status": "no_signal"`, the failed checks and "Hold the current position. Do not trade on old data. Fix the data and run again." No target and no order.
+- `--allow-stale` was removed. It was the only option that printed a target from inputs that failed a check.
+- A Sahm value in the FRED file without a publication day now stops the tracker (it was a warning). In a replay a value published after the run date is no longer read.
+- Not built: a count of no-signal runs in a row. No ledger exists (Phase 6, Q-20).
+
+**Tracker at the 11 December 2026 close** (`python weekly_watch.py <folder> --fred-dir data --no-cboe --today 2026-12-14`, on `data/` and on a 320-row price folder, before and after the protocol and the prompt)
+
+| | Before | After |
+| --- | --- | --- |
+| Target exposure | 100% | 100% |
+| Order for the next close | none | none |
+| New output fields | | `status`, `data_checks`, two more dates in `data_as_of` |
+| `d11_judgment_prompt` | | absent (target is 100%, score 0) |
+
+- Replay of the whole tracker at the close of each of the last 320 sessions (5 September 2025 to 11 December 2026): 0 no-signal runs.
+- A live run on today's `data/` gives no signal: the prices end on 11 December, and the manifest has no fetch time for the price and FRED files. That is the protocol working. The weekly step must fetch through `fetch_data.py` (Q-22).
+
+**New open cards:** Q-38 (a score of 3 is easier to reach with 8 signals than in the 7-signal study; threshold unchanged) and Q-39 (the two limits above).
+
+**Left open by these decisions**
+
+- Phase 5 must be run again. `robust_history.py`, `robust_ablation.py` and `robust_tail.py` still build the price rules from total-return closes and must read `strategy.signal_closes(inp)` first.
+- **Tests:** `python -m pytest -q` on 15 December 2026: 1,024 passed, 9 failed, 630 s. All 9 failures are `tests/test_robust_*.py`, for the reason in the line above (two pin 15.25%, seven rebuild the price rules from total-return closes). They were 9 before the protocol too. No other test fails.
+- `v_bottom.py:30` still computes a Fed easing rule on WALCL. Only legacy research scripts call it. Left as it is.
+- `paper.py` and `toprisk.py` were not run: the Cboe history is not in `data/` (Q-21).
+- Q-02 now matters in history: 5 same-day cancel-and-fire days on the new default.
+- The body of the spec, `phases/04-RESULTS.md` and the Phase 5 results files still show the older figures.
 
 ## FactSet revenue reader (14 December 2026, context only)
 
@@ -154,8 +218,8 @@ The owner answered card Q-25: the finance flag now reads the NFCI as it was publ
 
 **Known gaps left by this round**
 - Three tracker test gaps found by the verifier (for example, the FRED history-length check has no test that fails when it is loosened).
-- `--allow-stale` still lets an implausible price through with a warning.
-- The staleness and plausibility limits are choices, not spec values (Q-19).
+- `--allow-stale` still lets an implausible price through with a warning. (Removed on 14 December 2026, Q-19.)
+- The staleness and plausibility limits are choices, not spec values (Q-19). (The staleness limits were set by the protocol of 14 December 2026.)
 - CI has not run yet on GitHub; it runs on the next push if Actions is enabled for the repo.
 - Legacy sector-rotation files are still in the top folder (FND-06 not done).
 - `data/events.json` is still missing, so `run_all.py` cannot run on real data (FND-03).
@@ -200,7 +264,7 @@ The spec's D1 to D15 stand. Decisions recorded here on 13 December before the sp
 | Earlier ID | Was | Now |
 | --- | --- | --- |
 | D-01 daily action, weekly recap | Decided | Stands; conflicts with the weekly-only tracker. See Q-03. |
-| D-02 Fed-easing series | Open | Open. See Q-01. |
+| D-02 Fed-easing series | Open | Decided 14 December 2026: WSHOSHO everywhere. See Q-01. |
 | D-03 no same-day re-fire | Decided | Parked: spec pseudo-code applies. See Q-02. |
 | D-04 re-entry only from a cut position | Decided | Parked: spec pseudo-code applies. See Q-02. |
 | D-05 margin | Decided | Reopened by spec section 2. See Q-04. |
@@ -212,6 +276,8 @@ Planning phase: no building beyond what the owner asks for explicitly.
 
 ## Blockers
 
-- Answers to Q-01 to Q-07, Q-24 and Q-26 in `OPEN-QUESTIONS.md` (Q-25 was answered on 13 December 2026).
-- Phase 5 verdict: Q-27 (which cap), Q-28 (the three open wordings in the criteria), Q-29 (October 1987), Q-30 (the whipsaw candidate), Q-31 (dividend data). Q-27 should be answered before the first day with no flag on.
+- Answers to Q-02 to Q-07, Q-24 and Q-26 in `OPEN-QUESTIONS.md` (Q-25 was answered on 13 December 2026; Q-01, Q-08, Q-09, Q-13, Q-19, Q-27 and Q-36 on 14 December 2026).
+- Phase 5: a re-run on the Amendment 2 default, then Q-28 (the three open wordings in the criteria), Q-29 (October 1987), Q-30 (the whipsaw candidate), Q-31 (dividend data).
+- New cards for the owner: Q-38 (top-risk threshold with 8 signals) and Q-39 (two stale-data limits that are not zero).
+- A live tracker run needs prices and FRED files fetched through `fetch_data.py` within 24 hours (Q-19, Q-22).
 - Cboe put/call history is not yet in this session's `data/` (run `python fetch_data.py --cboe --cftc`).

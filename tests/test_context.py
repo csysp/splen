@@ -17,7 +17,9 @@ import weekly_watch as ww
 import synthetic
 from helpers import folder_as_of, run_tracker, tracker_frame
 
-CONTEXT_KEYS = {"top_risk", "institutional_hedging", "regime", "warnings", "data_as_of"}
+# d11_judgment_prompt: the words of spec D11 at a top-risk score of 3 or more (Q-27). It follows the score and
+# is context like the score itself; tests/test_tracker.py proves it changes no other field.
+CONTEXT_KEYS = {"top_risk", "institutional_hedging", "regime", "warnings", "data_as_of", "d11_judgment_prompt"}
 NEAR_HIGH_DAY = "2021-07-10"      # a Saturday with SPY near its high and the target at 200%
 NEAR_HIGH_PREV = "2021-07-02"
 
@@ -154,7 +156,7 @@ def test_rule_inputs_do_not_include_context_data():
     import dataclasses
     fields = {f.name for f in dataclasses.fields(S.Inputs)}
     assert fields == {"spy", "sectors", "baa", "vix", "nfci_flag", "core_liquidity", "dff", "fed_assets_change",
-                      "dgs2", "sahm", "vix_median", "baa_mean"}
+                      "dgs2", "sahm", "vix_median", "baa_mean", "signal_spy"}
     assert not set(ww.REGIME_LAGS) & set(ww.RULE_SERIES)
     assert not set(ww.REGIME_LAGS) & set(S.FRED_LAG_DAYS)
 

@@ -70,6 +70,85 @@ Decided by the owner on 13 December 2026 (card Q-25 in `.planning/OPEN-QUESTIONS
 - Section 7, known gap: the tracker's finance flag no longer depends on revised NFCI inside its price window (320 days never reach back to 25 May 2011). The tracker still downloads the revised series and checks that it can be read and that its values are in range. It still uses price returns and a short price window, so its own "since June 1" figure still differs from the replay.
 - Section 10: the figures to reproduce are now 15.25% a year, −22.87% and $100,662. The section 6 figures reproduce with `--revised-nfci`.
 
+## Amendment 2 (14 December 2026): WSHOSHO everywhere, signals on price closes, Sahm from its publication day
+
+Decided by the owner on 14 December 2026 (cards Q-01, Q-09 and Q-13 in `.planning/OPEN-QUESTIONS.md`). The text below the amendment blocks is unchanged. Where it disagrees with this block, this block wins. Amendment 1 stays in force.
+
+**What changes**
+
+- Q-01, "use WSHOSHO for everything". The recovery flag "Fed easing" (section 4.5) is now read from WSHOSHO, the Fed's securities holdings, in the backtest too. Section 4.5 and the tracker already named WSHOSHO. The backtest read WALCL, the whole balance sheet. Core liquidity already used WSHOSHO. The rule is the same: a rise of 3% or more over 4 weeks, or the fed funds leg.
+- Q-09, "migrate to tracker". Every signal that reads a price now reads the plain close, as the tracker always did. That is the trend flag, the rotation flag, the volatility exit, the new 20-day low that cancels a re-entry, and the breadth recovery flag. Returns in the backtest still include dividends.
+- Q-13, "follow Sahm publication dates". A Sahm value counts from the close of the day it was published. It was counted from 36 days after the 1st of its month. The verbal pivot in the re-entry gate (D9, section 4.6) is the only rule that reads it. The top-risk signal late_cycle (section 5.1, context only) reads it the same way.
+- The backtest and the tracker now share one set of rules and inputs (`strategy.Params()`). No threshold or window changes.
+- The earlier inputs stay available for comparison: `strategy.Params(fed_easing_series="WALCL", signal_prices="total_return", sahm_dates="lag36")`, and `python report.py --walcl`, `--total-return-signals`, `--sahm-lag36`, or all three with `--before-amendment-2`.
+
+**Where the Sahm publication days come from**
+
+- File `data/vintage/SAHMREALTIME_dates.csv`, written by `python fetch_data.py --vintage`. Source: the release dates of SAHMREALTIME on ALFRED (no API key). It holds 87 months, August 2019 to November 2026, published from 6 September 2019 to 4 December 2026.
+- ALFRED has no earlier release of this series. For the 176 months from December 2004 to July 2019 the day is the jobs report day in `data/events.json`.
+- The 540 months before December 2004 keep the 36-day rule. So does any month after the last one on file. On 14 December 2026 there is no such month.
+- On the 85 months that both sources cover, the two give the same day.
+- Against the publication day, the 36-day rule was early in 52 of the 263 months, by up to 44 days (September 2025, published late because of the government shutdown). It was right on 36 months and late on 175.
+- Counts are from `python report.py` and the checks in `tests/test_real_data.py`.
+
+**Section 6 restated** (3 January 2005 to 11 December 2026, total returns; data downloaded 13 December 2026; Sahm days downloaded 14 December 2026; `python report.py` and its `--green 1.3` and `--no-volexit` options)
+
+| Version | Return/yr: Amendment 1 | Return/yr: Amendment 2 | 2015 to 2025: Amendment 1 | 2015 to 2025: Amendment 2 | Sharpe 2005-17 / 2018-26: Amendment 1 | Sharpe 2005-17 / 2018-26: Amendment 2 | Max drawdown: Amendment 1 | Max drawdown: Amendment 2 |
+|---|---|---|---|---|---|---|---|---|
+| **Current: 200% + volatility exit** | 15.25% | **14.82%** | 15.18% | **14.75%** | 0.84 / 1.04 | **0.82 / 1.00** | −22.87% | **−22.16%** |
+| 200%, no volatility exit | 14.29% | 13.98% | 15.66% | 15.40% | 0.75 / 1.01 | 0.74 / 0.99 | −28.72% | −28.50% |
+| 130% + volatility exit | 12.68% | 12.51% | 13.14% | 13.04% | 0.85 / 1.09 | 0.84 / 1.07 | −21.80% | −20.91% |
+| 130%, no volatility exit | 12.10% | 12.05% | 13.78% | 13.86% | 0.77 / 1.08 | 0.76 / 1.08 | −22.06% | −21.46% |
+| SPY buy and hold (not affected) | 10.30% | 10.30% | 13.44% | 13.44% | 0.52 / 0.74 | 0.52 / 0.74 | −55.20% | −55.20% |
+
+- Current rules, whole period, Amendment 1 against Amendment 2: volatility 17.04% and 17.11%; Sharpe above cash 0.81 and 0.78; re-entry fires 26 and 34; re-entry cancels 13 and 20; exposure changes about 26 a year in both.
+- The worst drawdown is still the 2022 fall (high 3 January 2022, low 19 January 2023).
+- Years that move most: 2008 is −1.2% (was −4.1%), 2009 is 47.1% (was 59.9%), 2022 is −19.6% (was −20.5%).
+- From 25 May 2011 only: 14.80% a year and −22.16%.
+- On 5 days a re-entry is cancelled and fires again on the same day (23 and 27 February, 2 March and 8 July 2009, 26 June 2020). The rules allow it. It bears on card Q-02.
+- Realistic margin account (`python honest.py`): 13.23% a year and −22.63%, against 13.66% and −23.33% before.
+
+**Each change on its own** (current rules, whole period, 5,521 sessions; each row changes one input of the Amendment 1 baseline; measured on 14 December 2026 with `strategy.build` and the realistic account of `honest.py`. `python honest.py` prints the mirror table in its Amendment 2 sections: each input put back on its own)
+
+| Inputs | Return/yr | Volatility | Sharpe above cash | Max drawdown | Realistic account: return/yr | Realistic account: max drawdown | Re-entry fires | Sessions where the target differs |
+|---|---|---|---|---|---|---|---|---|
+| Amendment 1 baseline | 15.25% | 17.04% | 0.81 | −22.87% | 13.66% | −23.33% | 26 | 0 |
+| Q-01 only: WSHOSHO | 15.13% | 17.09% | 0.80 | −22.87% | 13.54% | −23.33% | 30 | 11 |
+| Q-09 only: price closes | 14.86% | 17.06% | 0.79 | −22.16% | 13.27% | −22.63% | 28 | 139 |
+| Q-13 only: Sahm publication days | 15.25% | 17.04% | 0.81 | −22.87% | 13.66% | −23.33% | 26 | 0 |
+| All three (Amendment 2) | 14.82% | 17.11% | 0.78 | −22.16% | 13.23% | −22.63% | 34 | 143 |
+
+- Q-09 does most of it. On price closes the trend flag is on for 1,205 sessions, up from 1,089. The rotation flag is on for 2,538, down from 2,690. At least one flag differs on 268 sessions.
+- Q-01 changes the Fed easing recovery flag on 337 sessions and the target on 11.
+- Q-13 changes the Sahm input on 331 sessions, "Sahm below 0.30" on 13, the verbal pivot on 3, and the target on none. The reason for the change is that the old timing used 52 monthly values before they were published. It is not a change in results.
+- The lower return is not a reason for or against the change. The reasons are one series for the Fed's holdings, one price basis for the backtest and the tracker, and no value used before it was public.
+
+**Paper run restated** (current rules, $100,000 from 1 June 2026; a replay, because these inputs were adopted on 14 December 2026)
+
+| Month end | Portfolio: Amendment 1 | Portfolio: Amendment 2 | SPY ($100k) |
+|---|---|---|---|
+| 2026-06-30 | $100,725 | $100,725 | $98,970 |
+| 2026-07-31 | $98,884 | $98,810 | $99,005 |
+| 2026-08-31 | $104,676 | $104,598 | $101,658 |
+| 2026-09-30 | $103,787 | $102,524 | $101,322 |
+| 2026-10-30 | $104,208 | $102,940 | $100,404 |
+| 2026-11-30 | $105,485 | $104,201 | $97,375 |
+| **2026-12-11** | $100,662 | **$99,437** | $93,704 |
+
+- All columns are the repo's output (`tests/test_real_data.py` pins the Amendment 2 column). The SPY column is the repo's own, so it is $1 to $2 above the column printed in Amendment 1.
+- Max drawdown in the replay: −7.2%, against −6.1% under Amendment 1 and −11.5% for SPY.
+- The target differs on 6 days of the replay: 29 June, 22 July and 21 to 24 September 2026.
+- State at close 2026-12-11 is unchanged: the same 4 flags on (finance, vol, trend, rotation), target 100%, re-entry fired 2026-11-30 and active.
+
+**Sections 6 and 7 of the body predate this block**
+
+- Section 6 was written before both amendments. `python report.py --before-amendment-2 --revised-nfci` gives the repo's version of it: 15.83% a year and −20.68% for the current rules.
+- Section 7 was written when the tracker worked out its signals on price closes and the backtest on total-return closes. That difference is gone. Over the last 320 sessions the tracker and the backtest give the same target on every day (`tests/test_real_data.py`).
+- Two differences remain. The tracker still computes returns from price closes, without dividends, so its own "since June 1" figure differs from the replay. It still rolls the VIX median and the credit average over FRED rows, not trading days (card Q-11); in the last 320 sessions that changes the volatility flag on one day (7 December 2026) and the target on none.
+- Section 3: the 36-day lag for SAHMREALTIME now applies only where no publication day is on file.
+- Section 7: the tracker reads the Sahm publication days and stops if the file is missing or cannot be read. Run `python fetch_data.py --vintage` before the tracker each week. It adds only the days that are not yet on disk.
+- Section 10: the figures to reproduce are now 14.82% a year, −22.16% and $99,437. The Amendment 1 figures reproduce with `--before-amendment-2`.
+
 ---
 
 ## 1. Summary of decisions

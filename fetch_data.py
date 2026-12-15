@@ -32,6 +32,15 @@ are carried over as they are. Only the vintage dates ALFRED lists that the file 
 releases on disk that are damaged (cut off, a week missing, a value that is not a number). A full
 download (808 vintages in December 2026) happens only when there is no file, or with --vintage-full.
 
+Sahm publication days: data/vintage/SAHMREALTIME_dates.csv with publication_date,observation_date. strategy.py
+makes each Sahm value known from the close of the day it was published (Amendment 2), so the file is part of
+the default run: it is brought up to date whenever SAHMREALTIME is among the FRED series of the run, unless
+--no-vintage is given, and by --vintage on its own. The days are ALFRED's vintage dates of SAHMREALTIME
+(87 in December 2026, the first on 2019-09-06): a month is dated by the first vintage that shows it. The
+newest month of the first vintage is dated by that vintage; older months are not in the file (strategy.py
+dates them from data/events.json). Incremental: only vintages after the newest day on disk are asked for.
+A failure fails the run like any other download.
+
 FactSet (--factset, and part of the full default run unless --no-factset): data/factset/estimates.csv and
 data/factset/missing.csv, written by revenue_estimates.fetch. One PDF a week from advantage.factset.com,
 from September 2018; the first download took 17 minutes on 14 December 2026 (432 weeks, half a second
@@ -100,6 +109,9 @@ CBOE_DAILY_FILES = "sent/daily/*.json"
 CFTC_URL = "https://publicreporting.cftc.gov/resource/gpe5-46if.json"
 CFTC_CODE = "13874A"                # E-mini S&P 500
 VINTAGE_SERIES = ["NFCI"]           # series whose whole history is re-estimated at every release
+SAHM_SERIES = "SAHMREALTIME"        # series whose publication days are kept (vintage/SAHMREALTIME_dates.csv)
+SAHM_DATES_REL = os.path.join("vintage", "SAHMREALTIME_dates.csv")
+SAHM_DATES_HEADER = ["publication_date", "observation_date"]
 ALFRED_DATES_URL = "https://alfred.stlouisfed.org/series/downloaddata?seid={id}"
 ALFRED_URL = "https://alfred.stlouisfed.org/graph/alfredgraph.csv?id={ids}&vintage_date={dates}"
 ALFRED_DATES_LIST = "form_selected_vintage_dates"   # id of the list of vintage dates on the download page
@@ -147,6 +159,14 @@ def record(rel, url, rows, first, last, when):
     when = None means the file was already there and was not downloaded in this run."""
     return {"file": rel, "source": url, "rows": int(rows), "first": str(first), "last": str(last),
             "sha256": None, "downloaded": when}
+
+
+def checked(rec, when):
+    """Mark a record of a rule input: its source was asked at `when` and the file holds all it had. An
+    incremental file (the vintages) keeps "downloaded" at the time rows were last added; "checked" moves on
+    every run. The tracker's download-age check reads "checked" (docs/STALE-DATA-PROTOCOL.md)."""
+    rec["checked"] = when
+    return rec
 
 
 # ----------------------------------------------------------------------------- Twelve Data prices
@@ -254,7 +274,7 @@ def fetch_price(t, out, stage, when, today, keep_today):
         check_not_shorter(t, d, os.path.join(out, rel), today, keep_today)
     write_text(os.path.join(stage, rel), d.to_csv())
     url = f"{TD_URL}?symbol={t}&interval=1day&outputsize={TD_PAGE}&adjust=splits|all"
-    rec = record(rel, url, len(d), d.index[0].date(), d.index[-1].date(), when)
+    rec = checked(record(rel, url, len(d), d.index[0].date(), d.index[-1].date(), when), when)
     rec["dropped_unfinished_bar"] = dropped
     return rec
 
@@ -270,7 +290,7 @@ def fetch_fred(s, stage, when):
         raise FetchError(f"FRED: no rows for {s}")
     rel = f"fred_{s}.csv"
     write_text(os.path.join(stage, rel), txt)
-    return record(rel, url, len(d), d.iloc[0, 0], d.iloc[-1, 0], when)
+    return checked(record(rel, url, len(d), d.iloc[0, 0], d.iloc[-1, 0], when), when)
 
 
 # ----------------------------------------------------------------------------- ALFRED vintages
@@ -416,8 +436,8 @@ def fetch_vintages(s, out, stage, when, full=False):
         writer.writerow(VINTAGE_HEADER)
         writer.writerows(rows)
         write_text(os.path.join(stage, rel), text.getvalue())
-    rec = record(rel, ALFRED_URL.format(ids=s, dates="<each vintage date>"), len(rows),
-                 min(r[1] for r in rows), max(r[1] for r in rows), when if missing else None)
+    rec = checked(record(rel, ALFRED_URL.format(ids=s, dates="<each vintage date>"), len(rows),
+                         min(r[1] for r in rows), max(r[1] for r in rows), when if missing else None), when)
     rec["vintages"] = len(all_dates)
     rec["first_vintage"] = all_dates[0]
     rec["last_vintage"] = all_dates[-1]
@@ -426,6 +446,81 @@ def fetch_vintages(s, out, stage, when, full=False):
     rec["vintages_repaired"] = sorted(damaged)
     rec["vintages_carried_over"] = len(on_disk)
     rec["vintages_not_listed_by_alfred"] = sorted(on_disk - set(dates))
+    rec["seconds"] = round(time.time() - began)
+    return rec
+
+
+# ----------------------------------------------------------------------------- Sahm publication days
+def sahm_dates_on_disk(path):
+    """The (publication_date, observation_date) text rows of the file in place, in file order."""
+    with open(path, newline="") as f:
+        table = list(csv.reader(f))
+    if not table or table[0] != SAHM_DATES_HEADER:
+        raise FetchError(f"{path}: not a publication-date file (the first line must be "
+                         f"{','.join(SAHM_DATES_HEADER)})")
+    rows = [tuple(line) for line in table[1:]]
+    for row in rows:
+        if len(row) != 2 or iso_date(row[0]) is None or iso_date(row[1]) is None:
+            raise FetchError(f"{path}: the row {','.join(row)} is not two dates; download the file again with "
+                             f"--vintage-full --refresh")
+    return rows
+
+
+def fetch_sahm_dates(out, stage, when, full=False):
+    """The day each Sahm value was first published, from ALFRED's vintages: publication_date, observation_date.
+
+    A month is dated by the first vintage that holds it. The first vintage holds the whole history, so only
+    its newest month is dated by it. Incremental: the rows on disk are kept as they are and only the vintages
+    dated after the newest publication day on disk are downloaded. When nothing is new, no file is staged."""
+    began = time.time()
+    s = SAHM_SERIES
+    in_place = os.path.join(out, SAHM_DATES_REL)
+    kept = []
+    if not full and os.path.exists(in_place):
+        kept = sahm_dates_on_disk(in_place)
+    dates = vintage_dates(s)
+    lost = sorted(set(r[0] for r in kept) - set(dates))
+    if lost:
+        raise FetchError(f"{in_place}: ALFRED does not list {len(lost)} of the publication days on disk "
+                         f"({', '.join(lost[:5])}); download the file again with --vintage-full --refresh")
+    newest_day = max((r[0] for r in kept), default="")
+    newest_month = max((r[1] for r in kept), default=None)
+    missing = [d for d in dates if d > newest_day]
+    batches = [missing[k:k + ALFRED_BATCH] for k in range(0, len(missing), ALFRED_BATCH)]
+    with concurrent.futures.ThreadPoolExecutor(ALFRED_PARALLEL) as pool:
+        parts = list(pool.map(lambda batch: vintage_batch(s, batch), batches))      # raises the first failure
+    months = {}
+    for vintage, date, _ in (r for part in parts for r in part):
+        months.setdefault(vintage, []).append(date)
+    added = []
+    for vintage in missing:
+        held = sorted(months[vintage])
+        if newest_month is None:
+            new = held[-1:]             # the first vintage: only its newest month was published that day
+        else:
+            new = [m for m in held if m > newest_month]
+        for month in new:
+            day = iso_date(month)
+            if day is None or day.day != 1 or month[:7] >= vintage[:7]:
+                raise FetchError(f"ALFRED: {s} vintage {vintage} holds an observation dated {month}, which is "
+                                 f"not the 1st of an earlier month")
+            added.append((vintage, month))
+        newest_month = held[-1] if newest_month is None else max(newest_month, held[-1])
+    rows = kept + added
+    if not rows:
+        raise FetchError(f"ALFRED: no publication day found for {s}")
+    if added:
+        text = io.StringIO()
+        writer = csv.writer(text, lineterminator="\n")
+        writer.writerow(SAHM_DATES_HEADER)
+        writer.writerows(rows)
+        write_text(os.path.join(stage, SAHM_DATES_REL), text.getvalue())
+    rec = checked(record(SAHM_DATES_REL, ALFRED_URL.format(ids=s, dates="<each vintage date>"), len(rows),
+                         min(r[1] for r in rows), max(r[1] for r in rows), when if added else None), when)
+    rec["first_publication"] = min(r[0] for r in rows)
+    rec["last_publication"] = max(r[0] for r in rows)
+    rec["months_added"] = [r[1] for r in added]
+    rec["vintages_asked"] = missing
     rec["seconds"] = round(time.time() - began)
     return rec
 
@@ -676,11 +771,14 @@ def main():
     ap.add_argument("--cboe-start", default=CBOE_DAILY_START, help="first day of the Cboe daily files")
     ap.add_argument("--cftc", action="store_true", help="also fetch CFTC positioning into cot/tff_sp.json")
     ap.add_argument("--vintage", action="store_true",
-                    help="add the ALFRED vintages of NFCI that vintage/NFCI.csv lacks. Given without --tickers "
-                         "and --fred, nothing else is fetched. (Already part of any run that fetches fred_NFCI.)")
+                    help="add the ALFRED vintages of NFCI that vintage/NFCI.csv lacks, and the Sahm publication "
+                         "days that vintage/SAHMREALTIME_dates.csv lacks. Given without --tickers and --fred, "
+                         "nothing else is fetched. (Already part of any run that fetches fred_NFCI or "
+                         "fred_SAHMREALTIME.)")
     ap.add_argument("--vintage-full", action="store_true",
                     help="download every vintage again (3 to 4 minutes); over an existing file this needs --refresh")
-    ap.add_argument("--no-vintage", action="store_true", help="leave vintage/NFCI.csv alone")
+    ap.add_argument("--no-vintage", action="store_true",
+                    help="leave vintage/NFCI.csv and vintage/SAHMREALTIME_dates.csv alone")
     ap.add_argument("--factset", action="store_true",
                     help="add the FactSet Earnings Insight weeks that factset/estimates.csv lacks (context only). "
                          "Given without --tickers and --fred, nothing else is fetched. (Already part of the "
@@ -722,11 +820,12 @@ def main():
     if a.no_vintage and (a.vintage or a.vintage_full):
         ap.error("--no-vintage cannot be combined with --vintage or --vintage-full")
     with_vintage = a.vintage or a.vintage_full or (not a.no_vintage and any(s in a.fred for s in VINTAGE_SERIES))
+    with_sahm_dates = a.vintage or a.vintage_full or (not a.no_vintage and SAHM_SERIES in a.fred)
 
     # 1. refuse to replace price or FRED files, or to download the vintages in full again, unless asked to
     wanted = [f"{t}.csv" for t in a.tickers] + [f"fred_{s}.csv" for s in a.fred]
     if a.vintage_full:
-        wanted += [os.path.join("vintage", f"{s}.csv") for s in VINTAGE_SERIES]
+        wanted += [os.path.join("vintage", f"{s}.csv") for s in VINTAGE_SERIES] + [SAHM_DATES_REL]
     present = [rel for rel in wanted if os.path.exists(os.path.join(out, rel))]
     if present and not a.refresh:
         print(f"{len(present)} of the requested files are already in {out}:")
@@ -736,7 +835,7 @@ def main():
               f"{os.path.join(out, PREVIOUS)}), or --tickers and --fred with no names to leave them alone.")
         return 2
 
-    if with_factset and not (a.tickers or a.fred or a.cboe or a.cftc or with_vintage):
+    if with_factset and not (a.tickers or a.fred or a.cboe or a.cftc or with_vintage or with_sahm_dates):
         # FactSet is all the run asks for: there is nothing to stage
         os.makedirs(out, exist_ok=True)
         return 1 if fetch_factset(out, when, today, a.factset_start, a.factset_pause, a.factset_recheck, a.factset_reparse) else 0
@@ -774,6 +873,11 @@ def main():
                           f"downloaded again: {', '.join(e['vintages_repaired'][:5])}"
                           + (" ..." if len(e["vintages_repaired"]) > 5 else ""))
                 records.append(e)
+        if with_sahm_dates:
+            e = fetch_sahm_dates(out, stage, when, full=a.vintage_full)
+            print(f"{SAHM_DATES_REL}: {e['rows']} months, published {e['first_publication']} to "
+                  f"{e['last_publication']}; {len(e['months_added'])} added, {e['seconds']} s")
+            records.append(e)
 
         # 3. every part succeeded: move the files into place and write the manifest
         replaced = move_into_place(out, stage)

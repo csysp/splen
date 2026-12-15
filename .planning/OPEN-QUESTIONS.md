@@ -6,18 +6,22 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 
 **Amendment 1 (13 December 2026, card Q-25):** the baseline now reads the NFCI as published at the time. Same period: 15.25%/yr, worst drawdown −22.87%. The "effect" figures on the other cards have not been measured again on the new baseline.
 
+**Amendment 2 and the owner's decisions of 14 December 2026.** The owner answered seven cards: "Q-36 gold is superflous for this engine remove it. Q-08 lets go with as coded. Q-09 migrate to tracker. Q-13 follow Sahm publication dates. Q-19 setup strict stale data protocols. Q-01 use WSHOSHO for everything". Q-27 was confirmed the same day: no blanket cap. The baseline is now 14.82%/yr, worst drawdown −22.16%, 34 re-entry fires (`python report.py`, run 15 December 2026). Each of the seven cards below is marked ANSWERED and says what was built. Figures on the other cards were measured on an older baseline and have not been measured again, unless the card says so.
+
 ## A. Needs the owner: changes results or the live position
 
-### Q-01 Fed easing: which balance-sheet series?
-- **Spec:** section 4.5 and D8 say securities held outright (WSHOSHO). The section 6 results and the $94,998 paper figure only reproduce with total assets (WALCL), which is what `v_bottom.py:30` uses. The tracker uses WSHOSHO.
-- **Effect:** WSHOSHO gives 15.59%/yr and −21.96%, with 30 re-entries, not 26. The gap is in 2009 and 2023. No difference since June 2026.
-- **Default:** backtest stays on WALCL so the spec's numbers reproduce; tracker stays on WSHOSHO. This means backtest and tracker run different rules.
-- **Recommendation:** WSHOSHO everywhere, and restate section 6.
+### Q-01 Fed easing: which balance-sheet series? ANSWERED 14 December 2026: WSHOSHO for everything
+- **Owner's decision (14 Dec 2026):** "Q-01 use WSHOSHO for everything". Recorded in Amendment 2 of the spec.
+- **Built:** `strategy.Params.fed_easing_series` is `"WSHOSHO"` by default. `ref.py`, `report.py`, `honest.py`, `paper.py`, `toprisk.py` and the tracker follow it. WALCL stays only as a named comparison: `Params(fed_easing_series="WALCL")`, `report.py --walcl`, the variant rows of `honest.py`, and `--before-amendment-2`.
+- **Measured effect, WSHOSHO alone on the Amendment 1 baseline, 3 Jan 2005 to 11 Dec 2026:** 15.13%/yr (was 15.25%), worst drawdown −22.87% (the same), 30 re-entry fires (was 26), 17 cancels (was 13). The target differs on 11 sessions. The Fed easing flag differs on 337 sessions. Realistic account: 13.54%/yr and −23.33%.
+- **Tracker:** it already used WSHOSHO. Target at the 11 December 2026 close: 100% before and after.
+- **Not changed:** `v_bottom.py:30` still computes its own Fed easing rule on WALCL. No live code or test calls it; only the research scripts `liquidity.py`, `positioning.py` and the body of `putcall.py` do. It is left as legacy. `engine.py`, `data.py` and `liquidity.py` use WALCL for the regime gauge and net-liquidity research, not for this rule. The robust modules of Phase 5 still name WALCL in two liquidity variants.
+- **Earlier figure on this card** (15.59%/yr, −21.96%) was measured before Amendment 1 and is replaced by the line above.
 
 ### Q-02 Re-entry rules: the spec's pseudo-code or the owner's two decisions of 13 December?
 - **Owner said:** no re-entry on the day a new 20-day low cancels one; a re-entry fires only from a cut position (exposure below 100%).
 - **Spec:** section 4.7 has neither condition. After a cancel the same day can fire again, and a fire needs only two or more flags.
-- **Effect:** none in history with WALCL. With WSHOSHO the same-day re-fire happens three times (23 Feb, 27 Feb and 2 Mar 2009); blocking it gives 15.63%/yr and −21.39%. The cut-position rule has never mattered in history but could live: a fire at 100% would block cuts and the volatility exit for 41 days.
+- **Effect on the current default (Amendment 2, WSHOSHO and price closes), measured 14 Dec 2026:** a cancel and a fire fall on the same day 5 times in 3 Jan 2005 to 11 Dec 2026: 23 Feb, 27 Feb, 2 Mar and 8 Jul 2009, and 26 Jun 2020 (`python report.py` prints the count). Before Amendment 2 the count was 0. What blocking the same-day re-fire would cost has not been measured on the current default. An older figure (15.63%/yr and −21.39%) was measured with WSHOSHO before Amendments 1 and 2 and no longer applies. The cut-position rule has never mattered in history but could live: a fire at 100% would block cuts and the volatility exit for 41 days.
 - **Default:** the spec's pseudo-code, as coded. The two decisions are parked, not applied.
 
 ### Q-03 Who acts on the signal each day?
@@ -64,7 +68,7 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
   - **Announcement against settlement.** The series moves when purchases settle, days or weeks after an announcement. Markets move on the announcement.
   - **TGA and reverse repo are not QE.** They are in "core liquidity", so the flag and gate can flip with no change in Fed holdings (a debt-ceiling drawdown, for example).
   - **Level against pace.** The flag uses the 13-week change of core liquidity; the recovery flag uses a 4-week rise of 3% or more in the balance sheet. The two can disagree.
-  - **Which series for the recovery flag.** See Q-01: the spec text says holdings, the backtest uses total assets.
+  - **Which series for the recovery flag.** Settled on 14 December 2026 (Q-01): holdings, WSHOSHO, in the backtest and the tracker.
   - **Other central banks.** ECB and Bank of Japan holdings were tested as a gate and rejected (spec section 8); they are not part of the definition.
 - **Default:** QE means `WSHOSHO` as in D8, all security types summed, measured when settled. No change to code.
 - **To settle it:** the owner states which of the grey areas matter. Any alternative definition (Treasuries only, announcement dates, excluding bill purchases) is a new rule and goes through a full-history test in Phase 5 (ROB-11).
@@ -90,7 +94,7 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 - **Left for the owner:**
   - The weekly log in the doc carries $94,998 forward. The restated replay is $100,662. Whether the log is restated is not decided.
   - The Saturday task (Q-22) needs one more step before the tracker: `python fetch_data.py --vintage`. It also needs network access to alfred.stlouisfed.org and a place where the vintage file persists between runs.
-  - The vintage staleness limit is strict: the newest release must hold the week that is public 5 days after its Friday. In a holiday week the release comes on Thursday (117 of 808 releases), so a run on that Wednesday stops as stale. A Saturday run is not affected. A 6-day limit would let such a Wednesday run pass, but would also let a normal Wednesday-evening run pass with last week's release. Default: keep 5 days and fail closed.
+  - The vintage staleness limit: until 14 December 2026 the newest release had to hold the week that is public 5 days after its Friday, so a run on the Wednesday before a Thursday release (117 of 808 releases) stopped as stale. **Changed on 14 December 2026 with the stale-data protocol (Q-19):** the week is asked for after 6 days. A live run also needs the file to be fetched after the last close, which covers the Wednesday-evening case. Owner to confirm: card Q-39.
 
 ### Q-26 SPY dividend data
 - **Finding:** the Twelve Data price file shows no SPY dividend on 16 December 2005 or in September 2012. The spec's own build used Alpha Vantage dividends.
@@ -104,7 +108,11 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
   - No second source could be reached: FRED has no total-return series, and Twelve Data's dividends endpoint answers 403 on this plan. IVV is a second fund, not a second source.
 - **Still open:** see Q-31.
 
-### Q-27 Phase 5 verdict is "reduce": which cap on calm days?
+### Q-27 Phase 5 verdict is "reduce": which cap on calm days? ANSWERED 14 December 2026: no blanket cap
+- **Owner's decision (14 Dec 2026):** no blanket cap. 200% stays the rule on days with no flag on (spec D5). 130% exists only as the judgment prompt of spec D11 when the top-risk score is 3 or more. It is not automatic and the tracker's target stays 200%. The "reduce" verdict stays on file (`phases/05-VERDICT.md`, dated note at its end).
+- **Built:** the tracker output gains `d11_judgment_prompt`, only when the target is 200% and the top-risk score is 3 or more. It holds the score, the threshold of 3, 130%, `"automatic": false` and one message line. Tests prove that the target, the order and every other field are equal with and without it, and that it is absent otherwise.
+- **Measured effect:** none on any result. At the 11 December 2026 close the target is 100% and the score is 0, so the prompt is absent.
+- **Still open:** the score now counts 8 signals (card Q-38). The recommendation further down this card (130% as an amendment) was not taken. The table below was measured on the Amendment 1 baseline.
 - **Finding (14 Dec 2026, `phases/05-VERDICT.md`):** the pre-registered rule gives reduce, by one criterion. The criteria say "cap calm exposure at 130% or 100%" and do not say which.
 - **Measured, realistic account, 3 Jan 2005 to 11 Dec 2026:**
 
@@ -115,8 +123,8 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 | 100% | 11.00% | 0.76 | −22.17% | 20.5% |
 
 - **Effect today:** none. The target at the 11 December 2026 close is 100%. The cap matters on the first day with no flag on, when the tracker will print 200%.
-- **Default:** code and tracker unchanged (200%), because only the owner changes a rule. The verdict stands as a recommendation until answered.
-- **Recommendation:** 130%, as a dated Amendment 2 to the spec, before the next day with no flag on. It has the best Sharpe of the three and was the rule before D5. Until the amendment, treat any tracker order above 130% as needing the owner's sign-off.
+- **Default before the decision:** code and tracker unchanged (200%), because only the owner changes a rule. The verdict stands as a recommendation until answered.
+- **Recommendation before the decision (not taken):** 130%, as a dated Amendment 2 to the spec, before the next day with no flag on. It has the best Sharpe of the three and was the rule before D5. Until the amendment, treat any tracker order above 130% as needing the owner's sign-off.
 
 ### Q-28 Three wordings the criteria left open (they decide go against reduce)
 - **Finding:** C2, C3 and C5 could not be measured as written, so each was counted as not a pass. A ruling that any one is a pass turns the verdict to go. The criteria file allows a change only by a dated note that says why.
@@ -130,7 +138,7 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 - **Finding:** C10 as worded reads SPY's record (from 1993): worst five-session loss 28.1%, pass. Replayed on the VFINX fund, the five sessions to 19 October 1987 cost 57.3% of the realistic account on dividend-adjusted NAV (the backtest's basis) and 49.3% on NAV as published. The rules were still at 200% on the crash day because both price rules first turned on at the close of 16 October.
 - **Effect on the verdict:** none either way. The C10 fail line (a forced sale at 25% maintenance) is not triggered.
 - **Default:** C10 is a pass as worded; the 1987 replay is reported beside it.
-- **Recommendation:** treat it as the main reason to take the cap in Q-27, and do not ask for a rule change from one window.
+- **Recommendation:** treat it as the main reason to take the cap in Q-27, and do not ask for a rule change from one window. (On 14 December 2026 the owner decided against a blanket cap, see Q-27. This card stays open.)
 
 ### Q-30 The one section 9 candidate: "increases wait 5 closes"
 - **Finding:** of 36 variants, one meets all three lines on both accounts: an increase in the target must persist 5 closes before it is traded (+0.059 Sharpe and +1.12 drawdown points on the spec account, 2005 to 2026).
@@ -147,12 +155,12 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 
 | ID | Grey area | Spec | Code | Measured effect | Default |
 | --- | --- | --- | --- | --- | --- |
-| Q-08 | Override length | "left = 40" | Fire day plus 40 days: 41 days at the floor | None between code and spec | 41 days, as coded |
-| Q-09 | Price basis for trend, 20-day low, realized volatility | "SPY_close"; backtests use total returns, tracker uses price | Backtest: total-return closes. Tracker: raw closes | Price closes in the backtest: 15.58%/yr, −20.23%, 28 fires | Backtest as coded; tracker difference stays a known gap |
+| Q-08 | Override length | "left = 40" | Fire day plus 40 days: 41 days at the floor | None between code and spec | **ANSWERED 14 Dec 2026 by the owner: "lets go with as coded".** 41 days at the floor. No code change. Card closed |
+| Q-09 | Price basis for trend, 20-day low, realized volatility | "SPY_close"; backtests used total returns, tracker uses price | **Since 14 Dec 2026:** backtest and tracker both use price closes for trend, the 20-day low, realized volatility, rotation and breadth. Returns, equity and the benchmark stay total-return | Price closes alone on the Amendment 1 baseline: 14.86%/yr (was 15.25%), −22.16% (was −22.87%), 28 fires. Target differs on 139 sessions, a flag on 268. Trend flag on for 1,205 sessions (was 1,089), rotation for 2,538 (was 2,690) | **ANSWERED 14 Dec 2026 by the owner: "migrate to tracker".** `Params.signal_prices = "price"` (Amendment 2). Tracker and backtest give the same target on each of the last 320 sessions. Tracker target at the 11 Dec close: 100% before and after. Still different: the tracker's returns exclude dividends, and Q-11. The Phase 5 robust modules still read total-return closes and must be changed before their re-run |
 | Q-10 | Missing reverse-repo values | "A missing RRP value counts as 0" | Blanks are carried forward; only dates before the first value are 0 | Blank as 0: 15.68%/yr, liquidity flag flips on 87 days | As coded, until the spec says which blanks |
 | Q-11 | Window calendar for VIX median and credit average | "FRED's full daily history" | Backtest rolls on trading days; tracker on FRED's rows | 5 to 7 days differ; 15.86%/yr at most | As coded |
 | Q-12 | Tracker liquidity window | 63 trading days | **Fixed 13 Dec 2026:** tracker now counts 63 trading days, as the backtest does | Tracker target changed on 10 of the last 320 days; its own since-June figure went from $93,931 to $92,355 on a 320-bar window; today's target unchanged (100%); core liquidity reads +0.44%, not +0.37% | Done |
-| Q-13 | Sahm publication lag | 36 days | 36 days | One day early in 21 of 262 months | Spec's 36 days |
+| Q-13 | Sahm publication lag | 36 days | **Since 14 Dec 2026:** each value counts from the close of the day it was published. ALFRED vintage dates for 87 months (August 2019 to November 2026), jobs-report days of `data/events.json` for 176 (December 2004 to July 2019), 36-day lag for the 540 months before December 2004 | The 36-day rule was early in 52 of 263 months, by up to 44 days (September 2025). Publication days alone on the Amendment 1 baseline: the Sahm input differs on 331 sessions, "Sahm below 0.30" on 13, the verbal pivot on 3; the gate and the target on none. 15.25%/yr and −22.87%, unchanged | **ANSWERED 14 Dec 2026 by the owner: "follow Sahm publication dates".** `Params.sahm_dates = "published"` (Amendment 2), same functions in the tracker. Since the stale-data protocol a value without a publication day stops the tracker (Q-19) |
 | Q-14 | Zero-flag day during an override with the exit on | Floor is 100% | Floor is 100% | Identical in history | As coded |
 | Q-15 | Top-risk "narrow" signal | RSP/SPY total-return ratio | **Fixed:** the tracker uses adjusted closes when the price files have them and reports which basis it used | Context only | Done |
 | Q-16 | 130% rows of the results table | 13.3%/yr and −20.6% with the exit | 13.35%/yr and −20.32% | Within data-vendor noise | Note only |
@@ -161,7 +169,15 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 
 ## C. Not covered by the spec
 
-- **Q-19 Stale or missing data.** The spec has no rule. **Built 13 Dec 2026:** the tracker now refuses to print a signal when an input is missing, behind by more than one session or release, implausible (close at or below zero, a one-day move over 25%, a FRED value outside a wide band), has gaps, or carries an unfinished bar dated today. Still open for the owner: the limits themselves (`MAX_MISSED`, `MAX_DAILY_MOVE`, `FRED_RANGE` in `weekly_watch.py`) are my choices, and a frozen feed that repeats the same close is not detected.
+- **Q-19 Stale or missing data. ANSWERED 14 December 2026: "setup strict stale data protocols".** The protocol is written down in `docs/STALE-DATA-PROTOCOL.md`. Built in `weekly_watch.py`:
+  - **Zero tolerance.** The last SPY row must be the last session that has closed, by a session calendar that matches all 8,526 SPY sessions on file. Every FRED rule series must hold every observation the rules read at that close. The limits went from 1 to 0 for prices, the daily series and the Sahm value. One limit stays at 1 (RRPONTSYD) and one check waits a day longer (NFCI): card Q-39.
+  - **Frozen feed.** Stop at 5 identical closes in a row (longest on file: 3), 5 identical VIX values (3), 9 Baa spread values (7), 10 two-year yields (8), or a newest price bar equal to the bar before it in open, high, low, close and volume (never on file).
+  - **Download age.** A live run needs `manifest.json` to show that every rule input was fetched after the last close and at most 24 hours before the run. A run with `--today` in the past is a replay, is exempt and says so. `fetch_data.py` now records `checked` for each rule input.
+  - **Outcome.** A failed check gives `"status": "no_signal"`, the failed checks in plain words and the instruction "Hold the current position. Do not trade on old data. Fix the data and run again." No target, no order.
+  - **`--allow-stale` was removed.** It printed a target from inputs that had failed a check. No other option does.
+  - **Measured:** tracker target at the 11 December 2026 close is 100% before and after. Replay of the tracker at the close of each of the last 320 sessions: 0 no-signal runs.
+  - **Not built:** a count of no-signal runs in a row. There is no ledger yet (Q-20, Phase 6).
+  - **For the owner:** a live run on today's `data/` gives no signal, because the manifest there has no fetch time for the price and FRED files. The weekly step must fetch them with `fetch_data.py` (Q-22). `MAX_DAILY_MOVE` and `FRED_RANGE` are unchanged and are still my choices.
 - **Q-20 Record keeping.** The spec carries dollar values forward from the doc's weekly log. Nothing stores the daily signal, target and fill. Default: add an append-only ledger in Phase 6; the doc log stays the owner's view.
 - **Q-21 Cboe history.** **Built 13 Dec 2026:** `python fetch_data.py --cboe --cftc` downloads the put/call and positioning files; a full run takes about 17 minutes. It has not been run into this session's `data/` yet, so `paper.py` has only been run on a scratch copy.
 - **Q-22 The scheduled Saturday task** lives outside the repo (a Claude scheduled task). Its prompt is not in version control.
@@ -169,7 +185,7 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 
 ## D. From the `seedv3` branch (14 December 2026)
 
-Only what is new against `spec-v2` was brought in: the spec changes (D16, section 5.4, the eighth top-risk signal, the Saturday task's FactSet step) and the files `revenue.py`, `macro5.py`, `factset/`, `gold/gold_usd.py` and `data/events.json`. They are committed as delivered. Nothing in the trading rules changed, and none of the new files is used by the backtest or the tracker yet. (Since 14 December 2026 the tracker reads the FactSet estimates through the new `revenue_estimates.py`, as context only; see Q-34.)
+Only what is new against `spec-v2` was brought in: the spec changes (D16, section 5.4, the eighth top-risk signal, the Saturday task's FactSet step) and the files `revenue.py`, `macro5.py`, `factset/`, `gold/gold_usd.py` (removed on 14 December 2026, Q-36) and `data/events.json`. They are committed as delivered. Nothing in the trading rules changed, and none of the new files is used by the backtest or the tracker yet. (Since 14 December 2026 the tracker reads the FactSet estimates through the new `revenue_estimates.py`, as context only; see Q-34.)
 
 ### Q-32 `macro5.py` applies the revenue caps that D16 rejects
 - **Spec (D16, section 5.4):** do not use revenue to cap the macro gauge; the draft caps (contracting gives ORANGE, weakening gives YELLOW) were tested and rejected.
@@ -243,15 +259,30 @@ Only what is new against `spec-v2` was brought in: the spec changes (D16, sectio
 - **Still open:** whether the tracker should print the Alpha Vantage cross-check at all. Until the owner says so it does not.
 - Also unchanged: `factset/dl.py`, `parse.py` and `bt.py` are the owner's scripts with fixed paths. They are kept as delivered and nothing imports them. `macro5.py` still has the revenue caps that D16 rejects (Q-32).
 
-### Q-36 `gold/gold_usd.py` is not in the spec
-- It prints the 13-week correlation of gold against the dollar index. No decision, data row or context section mentions it.
-- **Default:** kept as delivered, not used. Owner to say what it is for.
+### Q-36 `gold/gold_usd.py` is not in the spec. ANSWERED 14 December 2026: removed
+- **Owner's decision (14 Dec 2026):** "gold is superflous for this engine remove it".
+- **Done:** `gold/gold_usd.py` and the `gold/` folder are deleted. Nothing imported the script, so no result changes. Other uses of the word in the repository (for example the GLD ticker in the legacy engine) are not part of this card and were left.
 
 ### Q-37 Spec section 6 and the "known gap" predate Amendment 1
 - The `seedv3` spec still shows 15.8% and −20.7% and the $94,998 paper value, and says the live script uses "the latest revised FRED data".
-- This branch runs on point-in-time NFCI (Amendment 1): 15.25% and −22.87%, paper replay $100,662, and the tracker no longer reads revised NFCI for recent dates.
-- **Default:** the body of the spec is left as the owner wrote it; Amendment 1 at the top carries the restated numbers.
-- **Recommendation:** fold Amendment 1 into sections 6 and 7 in the owner's next spec revision, together with the Phase 5 verdict (Q-27).
+- This branch ran on point-in-time NFCI (Amendment 1): 15.25% and −22.87%, paper replay $100,662, and the tracker no longer reads revised NFCI for recent dates.
+- Since Amendment 2 (14 December 2026) it runs on WSHOSHO, price closes for the signals and Sahm publication days: 14.82% and −22.16%, paper replay $99,437.
+- **Default:** the body of the spec is left as the owner wrote it; Amendments 1 and 2 at the top carry the restated numbers.
+- **Recommendation:** fold both amendments into sections 6 and 7 in the owner's next spec revision, together with the owner's decision on the Phase 5 verdict (Q-27: no blanket cap).
+
+### Q-38 Top-risk score: is 3 still the right threshold with 8 signals?
+- **Why it is open:** spec D11 makes a score of 3 or more a judgment prompt. The event study behind it counted 7 signals. Since 14 December 2026 the score counts 8: `revenue_raised` (FactSet, card Q-34) was added.
+- **Effect:** with one more signal that can be on, a score of 3 is easier to reach than in the 7-signal study. How much easier has not been measured: `toprisk.py` cannot run here without the Cboe history (Q-21), and `revenue_raised` exists only from September 2018.
+- **Default:** the threshold stays at 3 and the score counts all 8 signals. The tracker's prompt (`d11_judgment_prompt`, Q-27) uses that.
+- **Owner to confirm:** keep 3 of 8, or count the prompt on the 7 signals of the study, or raise the threshold.
+
+### Q-39 Stale-data protocol: two places that are not "zero today"
+- **Why it is open:** the owner asked for a strict protocol (Q-19). Every limit is zero except the two below. Both are kept because real data shows that zero would stop the tracker on a normal day. Evidence and commands: `docs/STALE-DATA-PROTOCOL.md`.
+- **RRPONTSYD, limit 1.** Since 23 September 2013 the series has no value on 7 of 3,296 Fed business days that no holiday explains: the Thursday before Good Friday in each year from 2014 to 2019, and 4 December 2018. With a limit of 0 the tracker would have stopped at the next close after each. None is later than April 2019.
+- **NFCI as published, asked for after 6 days, not 5.** 117 of the 808 releases on file came on a Thursday. With 5 days the tracker would have stopped at the close of 8 of the last 320 sessions, each a Wednesday before a Thursday release. With 6 days there is no stop. This replaces the earlier default on card Q-25 (5 days, fail closed). In a live run the download-age check covers the gap: a file fetched after Wednesday's close holds Wednesday's release when there was one. A replay has no such check.
+- **Also not zero, by design:** the regime gauge series (context) keep their earlier limits (daily 1, monthly 1), and an old regime series still stops the signal.
+- **Default:** as built.
+- **Owner to confirm:** accept both, or set either to the strict value and accept the stops.
 
 ## Answered by the spec (no longer open)
 
@@ -266,3 +297,17 @@ Only what is new against `spec-v2` was brought in: the spec changes (D16, sectio
 | Sector rotation and the other rejected ideas | Not to be rebuilt without new evidence (section 8). |
 | Q-25: point-in-time NFCI as the rule's input? | Yes: Amendment 1 of 13 December 2026. |
 | Q-17: "first-release data where available" | Resolved by Amendment 1 for the NFCI from 25 May 2011. |
+
+## Answered by the owner on 14 December 2026
+
+| Card | Owner's decision | Built | Measured effect |
+| --- | --- | --- | --- |
+| Q-01 | WSHOSHO for everything | Default of `strategy.Params`; WALCL only as a named comparison (Amendment 2) | Alone: 15.13%/yr, −22.87%, 30 fires. Target differs on 11 sessions |
+| Q-08 | As coded | Nothing. 41 days at the floor stays | None |
+| Q-09 | Migrate to the tracker's basis | Signals on price closes in the backtest; returns stay total-return (Amendment 2) | Alone: 14.86%/yr, −22.16%, 28 fires. Target differs on 139 sessions |
+| Q-13 | Follow Sahm publication dates | Publication days from ALFRED and the jobs-report days, in the backtest and the tracker (Amendment 2) | No target changes. 15.25%/yr and −22.87% alone |
+| Q-19 | Strict stale-data protocol | `docs/STALE-DATA-PROTOCOL.md`; zero tolerance, frozen-feed and download-age checks; `--allow-stale` removed | Tracker target at the 11 Dec close unchanged (100%). 0 no-signal runs in a 320-session replay |
+| Q-27 | No blanket cap; 130% only as the D11 judgment prompt | `d11_judgment_prompt` in the tracker output; dated note on the verdict | None. The prompt is absent today (target 100%) |
+| Q-36 | Remove the gold script | `gold/` deleted | None |
+
+All three Amendment 2 inputs together: 14.82%/yr, volatility 17.11%, Sharpe above cash 0.78, worst drawdown −22.16%, 34 fires, 20 cancels (`python report.py`). Realistic margin account: 13.23%/yr and −22.63% (`python honest.py`). Paper replay, 1 June to 11 December 2026: $99,437.

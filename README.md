@@ -1,6 +1,6 @@
 # Trading engine — code
 
-**The authoritative rules are in `TRADING_ENGINE_MASTER_SPEC.md`, including its Amendment 1 of 13 December 2026** (the finance flag reads the NFCI as it was published at the time). Where this README or the code disagrees with it, the spec wins. Open questions and grey areas are in `.planning/OPEN-QUESTIONS.md`.
+**The authoritative rules are in `TRADING_ENGINE_MASTER_SPEC.md`, including its Amendment 1 of 13 December 2026** (the finance flag reads the NFCI as it was published at the time) **and its Amendment 2 of 14 December 2026** (WSHOSHO for the Fed easing flag, signals on price closes, Sahm values from their publication day). Where this README or the code disagrees with it, the spec wins. Open questions and grey areas are in `.planning/OPEN-QUESTIONS.md`.
 
 Python code for the sector-rotation backtest and the SPY stress overlay that replaced it. The full write-up of what was tested and why is in the "Build and test record" tab of the doc "Trading engine — discussion and follow-up".
 
@@ -16,7 +16,7 @@ One command fills `data/` (git-ignored):
 
 ```
 export TWELVEDATA_API_KEY=...        # never printed, stored or put on a command line
-python fetch_data.py                 # 13 ETF price files, 22 FRED series, the NFCI vintages and the FactSet estimates
+python fetch_data.py                 # 13 ETF price files, 22 FRED series, the NFCI vintages, the Sahm publication days and the FactSet estimates
 python fetch_data.py --refresh       # later: prices and FRED again, plus the NFCI releases and FactSet reports since the last run
 python fetch_data.py --vintage --factset   # only the new NFCI releases and FactSet reports (run this before the tracker each week)
 python fetch_data.py --tickers --fred --cboe --cftc    # the extras only: Cboe put/call (data/sent/) and CFTC positioning (data/cot/)
@@ -28,6 +28,10 @@ python fetch_data.py --tickers --fred --cboe --cftc    # the extras only: Cboe p
   - The first download is every release: 808 of them on 13 December 2026, about 60 MB, 3 to 4 minutes.
   - After that the download is incremental. A release that is on disk is never downloaded again; only release dates the file lacks are fetched and added. `--refresh` does not download old releases again.
   - The vintages are fetched by any run that fetches `fred_NFCI.csv`, and by `--vintage` on its own. `--no-vintage` skips them. `--vintage-full --refresh` downloads every release again. A plain `--vintage` run also checks the releases on disk and downloads again any that is damaged (cut off, a week missing, a value that is not a number); it prints which.
+- **Sahm publication days** → `data/vintage/SAHMREALTIME_dates.csv` (columns `publication_date,observation_date`): the day each monthly SAHMREALTIME value was first published, from ALFRED, no API key. The rules need this file (Amendment 2). Without it the backtest and the tracker stop with an error that names `python fetch_data.py --vintage`. They also stop on a row that cannot be read. No row is dropped silently.
+  - On 14 December 2026 the file holds 87 months, published 6 September 2019 to 4 December 2026 (printed by `python fetch_data.py --vintage`). ALFRED has no earlier release of this series.
+  - For the 176 months before that, back to December 2004, the rules take the jobs report day from `data/events.json` (tracked in git). The 540 months before December 2004, and any month after the last one on file, count from 36 days after the 1st of the month. `python report.py` prints these counts on its second line.
+  - It is fetched by any run that fetches `fred_SAHMREALTIME.csv`, and by `--vintage` on its own. `--no-vintage` skips it. The download is incremental: only releases after the newest day on disk are asked for. `--vintage-full --refresh` downloads all of them again. A failure stops the run with exit code 1 and leaves `data/` unchanged.
 - **FactSet estimates** → `data/factset/estimates.csv` and `data/factset/missing.csv`, written by `revenue_estimates.py`. **Context only** (spec D11, D16, 5.4): they feed one top-risk signal and never the target.
   - Source: the weekly FactSet Earnings Insight PDF on advantage.factset.com, from September 2018. The reader takes one sentence, "For CY 20XX, analysts are projecting earnings growth of a% and revenue growth of b%", and nothing else. A report without it is listed as "no sentence"; no number is guessed.
   - `estimates.csv` has one row per report date and calendar year: report date, file name, year, earnings growth, revenue growth, the matched sentence, the date printed in the report, the host's Last-Modified header, the PDF's SHA-256, and how the second text extractor compared.
@@ -41,7 +45,7 @@ python fetch_data.py --tickers --fred --cboe --cftc    # the extras only: Cboe p
   - A FactSet failure does not undo the other downloads. It runs last, prints "FACTSET FAILED", and is recorded under `factset` in the manifest. The exit code is 1 only when FactSet was all the run asked for. The weeks parsed before the failure are kept.
   - `--factset` on its own fetches only this. `--no-factset` skips it. `--factset-reparse` reads the "no sentence" and "conflict" reports again after a change to the sentence pattern.
   - `python revenue_estimates.py` prints the current reading; `--backtest` prints the table of spec 5.4 with the signal's rule (13 to 15 weeks back). `--backtest --spec-rule` prints it with the rule the spec's own table was made with (84 to 98 days back, which is 12 weeks). See card Q-34.
-- **Manifest** → `data/manifest.json` lists every file with its source, row count, first and last date, SHA-256 and download time.
+- **Manifest** → `data/manifest.json` lists every file with its source, row count, first and last date, SHA-256 and download time. Since 14 December 2026 the price files, the FRED files, the NFCI vintages and the Sahm publication days also carry `checked`: the time the source was last asked. A live tracker run reads it (see `docs/STALE-DATA-PROTOCOL.md`).
 - **Existing files are safe.** The script stops if a requested price or FRED file is already there (new NFCI releases are still added, because they replace nothing). `--refresh` downloads again and keeps the replaced files in `data/previous/`. Cboe and CFTC files already present are kept, and only missing ones are downloaded, unless `--refresh` is given.
 - **All or nothing.** Downloads go to a temporary folder and move into `data/` only when every requested part succeeded. On any failure `data/` is unchanged and the exit code is 1. A price history shorter than the file in place is refused.
 - **Today's bar.** A price bar dated on the current UTC date is dropped as unfinished and noted in the manifest; `--keep-today` keeps it.
@@ -53,52 +57,61 @@ python fetch_data.py --tickers --fred --cboe --cftc    # the extras only: Cboe p
 python -m pytest -q
 ```
 
-Tests on real data are skipped when `data/SPY.csv` is absent. Tests on the synthetic dataset need no real file: the dataset carries its own made-up NFCI vintage file.
+Tests on real data are skipped when `data/SPY.csv` is absent. Tests on the synthetic dataset need no real file: the dataset carries its own made-up NFCI vintage file, Sahm publication days and jobs report days.
 
-The golden-frame tests compare `ref.build` with saved frames in `data/golden/` (git-ignored; set `SPLEN_GOLDEN_DIR` for another folder). There are two sets:
+The golden-frame tests compare `ref.build` with saved frames in `data/golden/` (git-ignored; set `SPLEN_GOLDEN_DIR` for another folder). There are three sets:
 
-- `ref_calm*_vx*.pkl`: revised NFCI, the default until Amendment 1. `ref.build(..., nfci="revised")` must still equal them bit for bit.
-- `ref_pit_calm*_vx*.pkl`: NFCI as published, the default now. They were saved from the code as it was before the amendment (the old inputs with the point-in-time flag swapped in), so the new default is checked against an independent run.
+- `ref_calm*_vx*.pkl`: revised NFCI and the inputs from before Amendment 2, the default until Amendment 1. `ref.build(..., nfci="revised", **ref.BEFORE_AMENDMENT_2)` must still equal them bit for bit.
+- `ref_pit_calm*_vx*.pkl`: NFCI as published with the inputs from before Amendment 2, the default from 13 to 14 December 2026. `ref.build(..., **ref.BEFORE_AMENDMENT_2)` must still equal them bit for bit. They were saved from the code as it was before the amendment (the old inputs with the point-in-time flag swapped in), so that default was checked against an independent run.
+- `ref_a2_calm*_vx*.pkl`: the default now (Amendment 2). They were saved from `ref.build` on 14 December 2026, after it matched the separate rule build in `tests/spec_oracle.py`.
 
 To make them again, save the output of `ref.build` for each variant before a change:
 
 ```
 mkdir -p data/golden
-python -c "import ref; [ref.build(True, c, bool(v), nfci='revised').to_pickle(f'data/golden/ref_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
-python -c "import ref; [ref.build(True, c, bool(v)).to_pickle(f'data/golden/ref_pit_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
+python -c "import ref; [ref.build(True, c, bool(v), nfci='revised', **ref.BEFORE_AMENDMENT_2).to_pickle(f'data/golden/ref_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
+python -c "import ref; [ref.build(True, c, bool(v), **ref.BEFORE_AMENDMENT_2).to_pickle(f'data/golden/ref_pit_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
+python -c "import ref; [ref.build(True, c, bool(v)).to_pickle(f'data/golden/ref_a2_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
 ```
 
 ## Headline numbers
 
-Current rules, 3 January 2005 to 11 December 2026, total returns, data downloaded 13 December 2026 (`python report.py`).
+Current rules, 3 January 2005 to 11 December 2026, total returns, data downloaded 13 December 2026, Sahm publication days downloaded 14 December 2026 (`python report.py` with the option named in each column).
 
-| | Amendment 1 (default) | Before it (`--revised-nfci`) | SPY |
-| --- | --- | --- | --- |
-| Return per year | 15.25% | 15.83% | 10.30% |
-| Volatility | 17.04% | 16.90% | 18.92% |
-| Sharpe above cash | 0.81 | 0.84 | 0.51 |
-| Worst drawdown | −22.87% | −20.68% | −55.20% |
-| Re-entry fires | 26 | 26 | |
-| Paper replay, $100,000 from 1 June to 11 December 2026 | $100,662 | $94,999 | $93,704 |
+| | Amendment 2 (default) | Amendment 1 (`--before-amendment-2`) | Before both (`--before-amendment-2 --revised-nfci`) | SPY |
+| --- | --- | --- | --- | --- |
+| Return per year | 14.82% | 15.25% | 15.83% | 10.30% |
+| Volatility | 17.11% | 17.04% | 16.90% | 18.92% |
+| Sharpe above cash | 0.78 | 0.81 | 0.84 | 0.51 |
+| Worst drawdown | −22.16% | −22.87% | −20.68% | −55.20% |
+| Re-entry fires | 34 | 26 | 26 | |
+| Paper replay, $100,000 from 1 June to 11 December 2026 | $99,437 | $100,662 | $94,999 | $93,704 |
 
-- Before 25 May 2011 there are no NFCI vintages, so both columns use revised NFCI there. Those days are not point-in-time.
-- Realistic margin account, same period (`python honest.py`): 13.66% a year, worst drawdown −23.33%.
-- The paper figure is a replay: the rules in the default column were adopted on 13 December 2026.
+- Before 25 May 2011 there are no NFCI vintages, so all columns use revised NFCI there. Those days are not point-in-time.
+- Realistic margin account, same period (`python honest.py`): 13.23% a year, worst drawdown −22.63%.
+- The paper figure is a replay: the inputs in the default column were adopted on 14 December 2026.
+- Amendment 2 changes three inputs. One at a time on the Amendment 1 column: WSHOSHO for the Fed easing flag gives 15.13% a year and −22.87%; signals on price closes give 14.86% and −22.16%; Sahm from its publication day changes no target (15.25% and −22.87%). The table is in the spec's Amendment 2 block.
+- Each old input has its own switch: `--walcl`, `--total-return-signals`, `--sahm-lag36`. In code: `strategy.Params(fed_easing_series="WALCL", signal_prices="total_return", sahm_dates="lag36")`.
 
 ## Honest numbers
 
 `python honest.py` (add `--markdown` for a document) restates the baseline for a taxable margin account in USD. It changes no rule: every row is a variant measured against the baseline.
 The baseline reads the NFCI as published at the time (Amendment 1). Revised NFCI on every day, the rule before the amendment, is a variant row.
+The baseline also uses the Amendment 2 inputs. Three sections put each old input back, alone and together, on the spec account and on the realistic account.
 It covers execution delay, trading cost, margin rate, cash yield, a position left to drift, 15% dividend withholding, data handling, the NFCI source, tail scenarios, two combined cases and the paper record.
 `python vintage.py` prints how large the NFCI revisions are, and the baseline against revised NFCI and against the other choice for the days before the first vintage.
-Both need `data/vintage/NFCI.csv` (`python fetch_data.py --vintage`) and stop with an error without it.
+Both need `data/vintage/NFCI.csv` and `data/vintage/SAHMREALTIME_dates.csv` (`python fetch_data.py --vintage`) and stop with an error without them.
 Not modelled: capital-gains tax, CAD/USD, a 2x daily ETF.
 
-`.planning/phases/04-RESULTS.md` was written before Amendment 1. Its "baseline" is revised NFCI and its "point-in-time" rows are today's baseline.
+`.planning/phases/04-RESULTS.md` was written before Amendment 1. Its "baseline" is revised NFCI and its "point-in-time" rows are the baseline of 13 December 2026. Both predate Amendment 2.
 
 ## Robustness (Phase 5)
 
-Verdict: `.planning/phases/05-VERDICT.md`. It applies the lines of `.planning/phases/05-CRITERIA.md`, which were committed before any test ran. Result on 14 December 2026: **reduce** (cap exposure on calm days at 130% or 100%), by one criterion, on 3 January 2005 to 11 December 2026. No rule in `strategy.py` was changed; the cap is the owner's decision (card Q-27).
+Verdict: `.planning/phases/05-VERDICT.md`. It applies the lines of `.planning/phases/05-CRITERIA.md`, which were committed before any test ran. Result on 14 December 2026: **reduce** (cap exposure on calm days at 130% or 100%), by one criterion, on 3 January 2005 to 11 December 2026. No rule in `strategy.py` was changed.
+
+**Owner decision, 14 December 2026 (card Q-27):** no blanket cap. 200% stays the rule on days with no flag on (spec D5). The "reduce" verdict stays on file. 130% exists only as the judgment prompt of spec D11: when the top-risk score is 3 or more the tracker prints the prompt, the owner may choose 130%, and the tracker's target stays 200%.
+
+The results files below were measured before Amendment 2 (baseline 15.25% a year). They have not been run again on the new default (14.82%).
 
 | Command | Results file in `.planning/phases/` | What it tests | Run time |
 | --- | --- | --- | --- |
@@ -126,29 +139,43 @@ Verdict: `.planning/phases/05-VERDICT.md`. It applies the lines of `.planning/ph
 | `positioning.py`, `flows.py` | CFTC positioning tests (washed-out positioning; institutional vs retail) |
 | `liquidity.py` | US net, core (QE holdings) and G3 liquidity, used as a re-entry gate and as a sixth flag |
 | `putcall.py` | Cboe put/call: retail fear vs institutional hedging |
-| `strategy.py` | **The rules** (spec section 4 and Amendment 1) in one place: `Params`, the rule functions, `load_inputs`, `build` |
+| `strategy.py` | **The rules** (spec section 4 and Amendments 1 and 2) in one place: `Params`, the rule functions, `load_inputs`, `build` |
 | `ref.py` | **Final strategy** (`build(final=True)`): exposure series and diagnostics; `python ref.py 2019` traces a year |
-| `report.py` | Headline results for the current rules, with excess-of-cash Sharpe, matched-exposure benchmarks and a drifting-margin check; `--green 1.3 --no-volexit` gives the earlier rules, `--revised-nfci` the NFCI input before Amendment 1 |
+| `report.py` | Headline results for the current rules, with excess-of-cash Sharpe, matched-exposure benchmarks and a drifting-margin check; `--green 1.3 --no-volexit` gives the earlier rules, `--revised-nfci` the NFCI input before Amendment 1, `--before-amendment-2` the three inputs before Amendment 2 |
 | `honest.py`, `vintage.py` | Real-account frictions and the NFCI revisions, each measured against the baseline |
-| `fetch_data.py` | Fills `data/`: prices, FRED, NFCI vintages, the FactSet estimates, and the Cboe and CFTC extras |
+| `fetch_data.py` | Fills `data/`: prices, FRED, NFCI vintages, Sahm publication days, the FactSet estimates, and the Cboe and CFTC extras |
 | `revenue_estimates.py` | **Context only.** Reads the FactSet Earnings Insight sentence into `data/factset/estimates.csv`; `revenue_signal` gives the reading of spec 5.4 and the eighth top-risk signal; `--backtest` prints the 5.4 table |
 | `factset/`, `revenue.py` | The owner's ad-hoc FactSet scripts (fixed paths from another machine, kept as delivered, not used) and the Alpha Vantage top-20 cross-check (Q-35) |
 | `toprisk.py` | Top-risk score of 8 signals (context only) and the rule tests behind spec section 8; `revenue_raised` is counted only from the first day it can be computed and is unvalidated before then. `--no-revenue` gives the 7-signal study. An estimates file that cannot be read is a warning and the score then has 7 signals |
 | `paper.py` | Paper-run replay from 1 June 2026 (needs Cboe put/call history in `data/sent`) |
-| `weekly_watch.py` | **Live tracker** for the final rules (needs ~320 days of ETF prices in a folder, and the NFCI vintage file) |
+| `weekly_watch.py` | **Live tracker** for the final rules (needs ~320 days of ETF prices in a folder, the NFCI vintage file and the Sahm publication days) |
 | `regime_watch.py`, `daily_watch.py` | Earlier live trackers (regime gauge only; pre-final daily version) |
 | `data/events.json` | FOMC, CPI and jobs-report dates, 2005–2026 |
+| `docs/STALE-DATA-PROTOCOL.md` | The stale-data protocol of the tracker: the table of inputs, limits and thresholds, and the evidence for each |
 
 ## Running the tracker
 
 ```
-python fetch_data.py --vintage --factset            # add the NFCI releases and FactSet reports since the last run
+python fetch_data.py --vintage --factset            # add the NFCI releases, Sahm publication days and FactSet reports since the last run
 python weekly_watch.py <price folder> [PREV_DATE]
 ```
 
-The tracker prints one JSON object. It refuses to print a signal, and exits with status 1 and an `error` object, when an input is missing, stale, implausible or too short.
+The tracker prints one JSON object. A good run has `"status": "ok"`.
 
-The finance flag is built from the NFCI vintage file, as in the backtest. The tracker only reads that file; `fetch_data.py --vintage` keeps it current. If the file is missing, or its newest release does not hold the latest week that should be public, the tracker stops and names that command. It also stops when a release is missing inside its price window (two releases more than 9 days apart, or a jump of more than one week between them), when a row is damaged, and when the file differs from the one recorded in `manifest.json` next to the vintage folder (if a manifest is there). Three weeks in history had no release (before the releases of 7 November 2012, 8 January 2020 and 5 January 2023); they are named in the code and pass. On a Wednesday of a holiday week the release comes on Thursday (117 of 808 releases), so a Wednesday run stops as stale until then; the Saturday run is not affected. The revised FRED series is still downloaded and range-checked, but its staleness matters only when the price window reaches back before the first release. A past flag no longer changes between runs when the NFCI history is revised.
+**Stale-data protocol (owner decision of 14 December 2026, card Q-19): `docs/STALE-DATA-PROTOCOL.md`.** In short:
+
+- Every rule input must be the newest one the rules read at the last close. The limit is zero missing sessions and zero missing observations. One series, RRPONTSYD, may lack one value; the protocol page gives the evidence.
+- A frozen feed stops the tracker: 5 identical closes in a row, 5 identical VIX values, 9 Baa spread values, 10 two-year yields, or a newest price bar equal to the bar before it.
+- A live run (run date = today) needs `manifest.json` to show that every rule input was fetched after the last close and at most 24 hours before the run. Run `python fetch_data.py --refresh` first. A run with `--today` in the past is a replay: the age is not checked and `data_checks` says so.
+- When a check fails the output has no target and no order. It is `{"status": "no_signal", "error": ..., "problems": [...], "instruction": ..., "protocol": ...}` with exit status 1. The instruction is always: "Hold the current position. Do not trade on old data. Fix the data and run again."
+- No option prints a target from inputs that failed a check. `--allow-stale` was removed.
+- `data_as_of` names the last date of every input. `data_checks` names the run date, live or replay, and the last close.
+
+**Judgment prompt (spec D11, card Q-27).** When the target is 200% and the top-risk score is 3 or more, the output has one more field, `d11_judgment_prompt`. It says the owner may choose 130% and add no new money, that this is not automatic, and that the tracker's target stays 200%. It changes no other field. It is absent on every other day.
+
+The finance flag is built from the NFCI vintage file, as in the backtest. The tracker only reads that file; `fetch_data.py --vintage` keeps it current. If the file is missing, or its newest release does not hold the latest week that should be public, the tracker stops and names that command. It also stops when a release is missing inside its price window (two releases more than 9 days apart, or a jump of more than one week between them), when a row is damaged, and when the file differs from the one recorded in `manifest.json` next to the vintage folder (if a manifest is there). Three weeks in history had no release (before the releases of 7 November 2012, 8 January 2020 and 5 January 2023); they are named in the code and pass. The release comes on Wednesday or on Thursday (117 of 808 releases), so a week is asked for once the Thursday after it has closed (changed on 14 December 2026; before, a Wednesday run stopped as stale; card Q-39). The revised FRED series is still downloaded and range-checked, but its staleness matters only when the price window reaches back before the first release. A past flag no longer changes between runs when the NFCI history is revised.
+
+Since Amendment 2 the tracker runs the same rules and inputs as the backtest (`strategy.Params()`). On the last 320 sessions to 11 December 2026 both give the same target on every day (`tests/test_real_data.py`). The tracker reads the Sahm publication days from `SAHMREALTIME_dates.csv` in the vintage folder and stops if the file is missing or cannot be read. `data_as_of.sahm_publication_days` shows the newest day on file. A Sahm value in the FRED file with no publication day on file is a failed check since 14 December 2026 (before, it counted from 36 days after the 1st with a warning). Only months before December 2004 still count from the 36-day lag, with a warning when the price window reaches them. Two differences from the backtest remain: the tracker's returns come from price closes without dividends, and it rolls the VIX median and the credit average over FRED rows, not trading days (card Q-11).
 
 **Context inputs never stop the signal.** RSP, the Cboe put/call ratio and the FactSet estimates feed only `top_risk` and `institutional_hedging` (spec D11, D12, D16). When one is missing, unreadable or too old, the target is printed as usual, the reason is in `warnings`, and the top-risk signal it feeds is unknown: `null` in `top_risk.signals` (`narrow` is left out, as before), never `false`.
 
@@ -162,9 +189,8 @@ The finance flag is built from the NFCI vintage file, as in the backtest. The tr
 Options:
 
 - `--close-is-final`: accept a price bar dated on the run date (use only after the close).
-- `--allow-stale`: turn the overridable checks into warnings. Corrupt files are still an error.
 - `--fred-dir <dir>`, `--no-cboe`, `--today YYYY-MM-DD`: offline and test runs.
-- `--vintage-dir <dir>`: the folder that holds `NFCI.csv`. Default: `<fred-dir>/vintage` when `--fred-dir` is given, otherwise `data/vintage`.
+- `--vintage-dir <dir>`: the folder that holds `NFCI.csv` and `SAHMREALTIME_dates.csv`. Default: `<fred-dir>/vintage` when `--fred-dir` is given, otherwise `data/vintage`.
 - `--factset-dir <dir>`: the folder that holds the FactSet `estimates.csv`. Default: `<fred-dir>/factset` when `--fred-dir` is given, otherwise `data/factset`.
 - `--no-factset`: do not read the FactSet estimates; `revenue_raised` is then unknown.
 - `--revised-nfci`: the finance flag from today's revised NFCI, as before Amendment 1. For comparison only; the output carries a warning.
@@ -175,14 +201,14 @@ Options:
   - Credit: Baa spread above its 126-day average + 0.25 pp.
   - Financial conditions: NFCI above its 52-week average and rising over 4 weeks. Since Amendment 1 (13 December 2026) this is read inside the latest NFCI release published on or before the day (ALFRED vintages, from 25 May 2011). Before that date no vintages exist and today's revised NFCI is used.
   - Volatility: VIX above 1.25 × its 252-day median.
-  - Trend: SPY below its 200-day average.
+  - Trend: SPY below its 200-day average. Since Amendment 2 every price signal reads the plain close, not the dividend-adjusted close. Returns still include dividends.
 - **Slow flags:**
   - Rotation: cyclicals/defensives ratio below its 200-day average.
   - Liquidity: core liquidity (WSHOSHO − WTREGEN − RRPONTSYD) down over 63 trading days.
 - **Exposure:**
-  - 0 flags: 200%.
+  - 0 flags: 200%. No blanket cap (owner, 14 December 2026). At a top-risk score of 3 or more the tracker adds the D11 judgment prompt; the target stays 200%.
   - Only slow flags on: 100%.
   - Otherwise: 1 flag 100%, 2–3 flags 50%, 4–6 flags 0%.
 - **Volatility exit:** when SPY's 10-day realized volatility is above 2 × its 252-day median, exposure is 0%. An active re-entry still holds 100%.
-- **Re-entry:** when 2+ flags are on, 2+ recovery flags are on, and either core liquidity is rising or a verbal pivot is on, go to 100% for 40 days. A verbal pivot is DGS2 down at least 0.25 pp over 21 days with SAHMREALTIME below 0.30. The re-entry is cancelled by a new 20-day SPY low.
+- **Re-entry:** when 2+ flags are on, 2+ recovery flags are on, and either core liquidity is rising or a verbal pivot is on, go to 100% for 40 days. A verbal pivot is DGS2 down at least 0.25 pp over 21 days with SAHMREALTIME below 0.30. Since Amendment 2 a Sahm value counts from the close of the day it was published, and the Fed easing recovery flag reads WSHOSHO. The re-entry is cancelled by a new 20-day SPY low.
 - **Execution:** the signal is taken at close t and traded at close t+1. Costs are 2 bp per unit traded; cash earns fed funds, and margin costs fed funds + 1.5%.
