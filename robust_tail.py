@@ -156,11 +156,11 @@ class Pieces:
 
 def pieces(inp, p=RULES):
     return Pieces(flags=strategy.stress_flags(inp, p),
-                  exit_on=strategy.volatility_exit(inp.spy.pct_change(), p),
+                  exit_on=strategy.volatility_exit(strategy.signal_closes(inp).pct_change(), p),
                   rec=strategy.recovery_flags(inp, p),
                   liquidity_up=strategy.liquidity_change(inp.core_liquidity, p) > 0,
                   pivot=strategy.yield_pivot(inp, p),
-                  low=strategy.new_low(inp.spy, p))
+                  low=strategy.new_low(strategy.signal_closes(inp), p))
 
 
 def gate_of(pc, p=RULES):
@@ -489,7 +489,7 @@ def replay(market, price_target, first_day, late, account, sessions=AFTER):
 
 def window_state_table(ctx, windows):
     """The worst windows with what the price rules and the real strategy showed at the close before."""
-    spy = ctx.inp.spy
+    spy = strategy.signal_closes(ctx.inp)         # Amendment 2: the price rules read price closes
     idx = ctx.idx
     trend = spy < spy.rolling(RULES.trend_window).mean()
     exit_on = ctx.pieces.exit_on
@@ -514,7 +514,7 @@ def replay_table(ctx, windows, price_target=None, max_late=MAX_LATE, market=None
     if market is None:
         market = ctx.market
         if price_target is None:
-            price_target = price_only_target(ctx.inp.spy)
+            price_target = price_only_target(strategy.signal_closes(ctx.inp))
     full = dataclasses.replace(market, index=market.frame.index)
     if lates is None:
         lates = range(max_late + 1)
@@ -602,7 +602,8 @@ FUND_BASES = [("dividend-adjusted NAV", "Adj Close"), ("NAV as published", "Clos
 
 def fund_setup(ctx):
     """The fund as a market for the replay, and the price-rule target on each of the two price bases.
-    The backtest runs its price rules on SPY's dividend-adjusted closes, so the first basis is the like-for-like one."""
+    Since Amendment 2 the backtest runs its price rules on SPY's price closes, so the second basis (NAV as
+    published) is the like-for-like one. Before the amendment it was the first."""
     f = ctx.fund
     market = price_market(f["Adj Close"], f["Close"], ctx.data_dir)
     return market, {label: price_only_target(f[column]) for label, column in FUND_BASES}
@@ -786,8 +787,8 @@ def fund_reading_notes(ctx, funds):
         notes.append("The two bases differ on one close. On 15 October 1987 the NAV was "
                      + " and ".join(f"{abs(g) * 100:.2f}% {'below' if g < 0 else 'above'} its 200-day mean on the {label}"
                                     for label, g in gap.items())
-                     + ". The backtest reads SPY's price rules on dividend-adjusted closes, so the first basis is the "
-                     "like-for-like one.")
+                     + ". Since Amendment 2 the backtest reads SPY's price rules on price closes, so the second "
+                     "basis (NAV as published) is the like-for-like one. Before the amendment it was the first.")
     if not all(five_day_line(t) for t in scans.values()):
         notes.append("Where the five-day line is not met and the fail line is not triggered, C10 is neither a pass "
                      "nor a fail on that reading. Which reading applies is for the verdict, not for this file.")
@@ -805,8 +806,9 @@ def fund_sections(ctx, funds):
         "A fund NAV is a proxy for SPY, which did not exist. It tracks the stated S&P 500 figures: see the one-day column.",
         "The trend flag (close below its 200-day mean) and the volatility exit (10-day realized volatility above "
         "2 times its 252-day median) are worked out with strategy.py's own functions, as for SPY.",
-        "Two price bases. Dividend-adjusted NAV is the basis the backtest uses for SPY. NAV as published is shown "
-        "because the two disagree on the trend flag at the close of 15 October 1987.",
+        "Two price bases. NAV as published is the basis the backtest uses for SPY's price rules since Amendment 2 "
+        "(price closes). Dividend-adjusted NAV was the basis before it. Both are shown because the two disagree "
+        "on the trend flag at the close of 15 October 1987.",
         "The credit, finance, VIX, rotation and liquidity flags are not built for 1987. As in the SPY replays, "
         "only the price rules respond."),
         state))
@@ -1574,14 +1576,15 @@ def tail_sections(ctx):
                  (f"{top * 100:.0f}% (highest drifted leverage in the backtest, {top_day.date()})", top)]
     falls = one_day_falls(market.spy_ret, fund_ret=ctx.fund["Adj Close"].pct_change())
     one_day = one_day_table(falls, leverages)
-    start_day = price_rules_first_day(ctx.inp.spy)
+    signal = strategy.signal_closes(ctx.inp)      # Amendment 2: the price rules read price closes
+    start_day = price_rules_first_day(signal)
     windows = worst_windows(market.spy_ret, WINDOW, WINDOW_COUNT, first=start_day)
     replays = replay_table(ctx, windows)
-    scan = scan_windows(market, price_only_target(ctx.inp.spy), first=start_day)
+    scan = scan_windows(market, price_only_target(signal), first=start_day)
     funds = fund_scans(ctx, start_day)
     fund = ctx.fund
     calm_windows = worst_windows(market.spy_ret, WINDOW, WINDOW_COUNT, first=start_day,
-                                 eligible=calm_before(ctx.inp.spy))
+                                 eligible=calm_before(signal))
     calm_replays = replay_table(ctx, calm_windows)
     frames = account_frames(market)
     out = []
@@ -1817,8 +1820,8 @@ def caveat_section(ctx, number, results=()):
         f"the {FUND} fund's NAV instead (sections 5 to 5c). A fund NAV is a proxy: one price a day, no intraday "
         "low, and two capital-gain distributions that the series does not adjust for. Only the trend flag and the "
         "volatility exit were run for 1987. The 20.47% fall and the six closes of section 5d are stated figures.",
-        "Which price basis the trend flag is read on decides the 1987 result. The dividend-adjusted basis is the "
-        "one the backtest uses.",
+        "Which price basis the trend flag is read on decides the 1987 result. NAV as published is the basis "
+        "the backtest uses since Amendment 2.",
         "The one-day arithmetic uses closes. Inside a session the fall can be deeper, and a broker can call "
         f"margin inside the session. The deepest low against the prior close in `data/extra/SPY_ohlc.csv` is "
         f"{worst_low:.2f}% on {worst_day}. From 200% that leaves equity / position at {after['ratio'] * 100:.1f}%.",
@@ -1848,8 +1851,11 @@ def sections(ctx, results, draws=DRAWS, seed=SEED):
     head = Section("How to read this", bullets(
         "Made by `python robust_tail.py --markdown`. Measured values are set next to the lines of "
         "`05-CRITERIA.md`. This file gives no overall verdict.",
-        "Baseline: spec section 4 rules with the finance flag from the NFCI as published (Amendment 1), 200% "
-        "when no flag is on, volatility exit on.",
+        "Baseline: spec section 4 rules with the finance flag from the NFCI as published (Amendment 1) and the "
+        "three inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts "
+        "from its publication day), 200% when no flag is on, volatility exit on.",
+        "The section 9 cues that are not rules of section 4 are as they were: the near-high cue and the RSP / SPY "
+        "cue read dividend-adjusted closes.",
         f"Backtest period unless a table says otherwise: {market.index[0].date()} to {market.index[-1].date()}, "
         f"{len(market.index)} sessions. Data downloaded 13 and 14 December 2026.",
         "Spec account: spec section 4.8 (2 bp cost, margin at fed funds + 1.5%, reset to the target every day, "

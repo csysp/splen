@@ -734,3 +734,44 @@ def test_without_the_publication_days_the_default_fails_and_the_fixed_lag_still_
     with pytest.raises(FileNotFoundError):
         S.build(S.Params(sahm_dates="lag36"), folder)                  # the NFCI vintages are still needed
     S.build(S.Params(sahm_dates="lag36", nfci_source="revised"), folder)
+
+
+def test_a_month_missing_inside_the_publication_table_is_an_error_not_a_silent_36_day_lag(copy_of_synthetic):
+    """Review finding R-2. A month between the table's first and last month that has a value but no publication
+    day would count from 36 days after the 1st without a word, and that can be before the value came out.
+    A month after the table's last, or before its first, still falls back: that is the documented rule."""
+    import os
+    folder = copy_of_synthetic
+    whole = S.sahm_rows(S.Params(), folder)
+    path = S.sahm_dates_path(folder)
+    d = pd.read_csv(path)
+    assert "2025-09-01" in set(d["observation_date"])
+    d[d["observation_date"] != "2025-09-01"].to_csv(path, index=False)
+    table = S.sahm_publication_table(folder)
+    months = S.fred_raw(S.SAHM_SERIES, data_dir=folder)["date"]
+    assert [str(m.date()) for m in S.sahm_months_without_day(months, table)] == ["2025-09-01"]
+    for build in (lambda: S.sahm_rows(S.Params(), folder), lambda: S.load_inputs(S.Params(), folder),
+                  lambda: S.build(S.Params(), folder)):
+        with pytest.raises(ValueError, match="1 months between 2018-06 and 2026-11 have a value but no publication "
+                                             "day, the last is 2025-09"):
+            build()
+    S.build(S.Params(sahm_dates="lag36"), folder)                      # the named switch still runs
+    # the newest month without a day is after the table's end: the documented fall-back, no error
+    d[d["observation_date"] != d["observation_date"].max()].to_csv(path, index=False)
+    table = S.sahm_publication_table(folder)
+    assert len(S.sahm_months_without_day(months, table)) == 0
+    rows = S.sahm_rows(S.Params(), folder)
+    assert len(rows) == len(whole) and not rows["dated_by_table"].iloc[-1]
+
+
+def test_the_legacy_recovery_flags_read_wshosho_for_fed_easing(repo_on_synthetic):
+    """Review finding R-3 (Q-01, "use WSHOSHO for everything"). v_bottom.py is imported by putcall.py, whose
+    header paper.py and toprisk.py run. Its fed_easing flag is the strategy's rule and now reads the same series.
+    In the made-up data WALCL holds emergency lending on top of the securities, so the two series disagree."""
+    import data as D
+    import v_bottom as V
+    frame = S.build(S.Params(), repo_on_synthetic)
+    old = S.build(S.Params(fed_easing_series="WALCL"), repo_on_synthetic)
+    assert not frame["rec_fed_easing"].equals(old["rec_fed_easing"])
+    legacy = V.recovery_flags(D.load_prices(repo_on_synthetic), frame.index)["fed_easing"]
+    assert legacy.equals(frame["rec_fed_easing"])

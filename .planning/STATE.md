@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 14 December 2026
+**Updated:** 15 December 2026
 **Branch:** `claude/fervent-wright-ohfkgj`
 **Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (frozen version 1.0, plus Amendment 1 of 13 December 2026 and Amendment 2 of 14 December 2026)
 **Current phase:** Phases 1 to 4 done. On 14 December 2026 the owner answered seven cards (Q-01, Q-08, Q-09, Q-13, Q-19, Q-27, Q-36); the section below says what was built. Phase 5 was measured before Amendment 2 and must be run again on the new default. Its verdict, **reduce**, stays on file; the owner chose no blanket cap (Q-27). Q-28 to Q-31 are still open. Phase 6 not started. Open questions carded in `OPEN-QUESTIONS.md`. The FactSet revenue reader (context only, Q-34) was added on 14 December 2026.
@@ -38,11 +38,11 @@ The owner's words: "Q-36 gold is superflous for this engine remove it. Q-08 lets
 
 - Zero tolerance: the last SPY row must be the last session that has closed, by a session calendar that matches all 8,526 SPY sessions on file. Each FRED rule series must hold every observation the rules read at that close.
 - Limits that went from 1 to 0: prices, VIXCLS, BAA10Y, DGS2, DFF, and the Sahm value (now held against its publication days).
-- Not zero: RRPONTSYD stays at 1 (7 unexplained missing days, 2014 to 2019). The NFCI release is asked for after 6 days, not 5 (117 of 808 releases came on a Thursday). Both are on the new card Q-39.
+- Not zero: RRPONTSYD stays at 1 (7 unexplained missing days, 2014 to 2019). It is on the new card Q-39. The NFCI release is asked for after 5 days, the default of card Q-25. (The build of 14 December used 6 days; that was put back on 15 December. Card Q-39 keeps the question.)
 - Frozen feed: stop at 5 identical closes, 5 VIX values, 9 Baa spread values or 10 two-year yields in a row, or a newest bar equal to the one before it. Each threshold is the longest run on file plus 2.
-- Download age: a live run needs every rule input fetched after the last close and at most 24 hours before the run, by `manifest.json`. A run with `--today` in the past is a replay and says so. `fetch_data.py` now writes `checked` for each rule input.
+- Download age: a live run needs every rule input fetched after the last close and at most 24 hours before the run, by `manifest.json`. A run with `--today` in the past is a replay and says so: its `status` is `"replay"`, not `"ok"`. `fetch_data.py` now writes `checked` for each rule input, always from the clock.
 - A failed check prints `"status": "no_signal"`, the failed checks and "Hold the current position. Do not trade on old data. Fix the data and run again." No target and no order.
-- `--allow-stale` was removed. It was the only option that printed a target from inputs that failed a check.
+- `--allow-stale` was removed. It printed a target from inputs that failed a check. `--revised-nfci` leaves the NFCI vintage checks out; such a run has `status` `"comparison"`, not `"ok"`.
 - A Sahm value in the FRED file without a publication day now stops the tracker (it was a warning). In a replay a value published after the run date is no longer read.
 - Not built: a count of no-signal runs in a row. No ledger exists (Phase 6, Q-20).
 
@@ -53,18 +53,44 @@ The owner's words: "Q-36 gold is superflous for this engine remove it. Q-08 lets
 | Target exposure | 100% | 100% |
 | Order for the next close | none | none |
 | New output fields | | `status`, `data_checks`, two more dates in `data_as_of` |
+| `status` (run on 15 December with `--today 2026-12-12`, after the review fixes) | | `replay`, with `not_a_signal`. Only a live run says `ok` |
 | `d11_judgment_prompt` | | absent (target is 100%, score 0) |
 
-- Replay of the whole tracker at the close of each of the last 320 sessions (5 September 2025 to 11 December 2026): 0 no-signal runs.
+- Replay of the whole tracker at the close of each of the last 320 sessions (5 September 2025 to 11 December 2026): 8 no-signal runs, each at the close of a Wednesday before a Thursday NFCI release (15 October and 12 November 2025, 21 January, 18 February, 27 May, 9 September, 14 October and 11 November 2026). On the day before the next session, for the sessions before a weekend or a holiday: 0 no-signal runs.
 - A live run on today's `data/` gives no signal: the prices end on 11 December, and the manifest has no fetch time for the price and FRED files. That is the protocol working. The weekly step must fetch through `fetch_data.py` (Q-22).
+
+**Review fixes of 15 December 2026** (two reviewers; R = rules, P = protocol)
+
+| Finding | What was wrong | What was done |
+| --- | --- | --- |
+| P-01 (blocker) | The Sahm file and the file of its publication days could both be behind; the tracker printed a target | A month's value is due by the close of the 11th of the next month, by a calendar in the code. Late reports are named in `SAHM_LATE_REPORTS` |
+| P-02 | A session missing from every price file, a missing week in WSHOSHO or WTREGEN, and missing VIXCLS rows passed | Three checks for holes inside the window. The made-up test market now uses the real session calendar and real holiday blanks |
+| P-03 | A frozen feed shorter than the thresholds passes | New check: 5 of the 12 funds repeating their close on the newest day. The protocol page says what still passes |
+| P-04 | A replay printed `"status": "ok"` | `"replay"`, with `not_a_signal` |
+| P-05 | `--revised-nfci` skipped the vintage checks and printed `"ok"` | `"comparison"`, with `not_a_signal`; the docs call it a rule switch |
+| P-06 | Spec section 7 and the README run block gave no signal | README run block corrected; a line in the Amendment 2 block; section 7 itself not edited |
+| P-07 | NFCI asked for after 6 days, against card Q-25 | Back to 5 days |
+| P-08 | A damaged RSP file stopped the signal | Now a warning |
+| P-09 | `sahm_dates="lag36"` had no Sahm staleness check | The due-day calendar covers it |
+| P-10 | `fetch_data.py --now` could set the fetch time | `checked` always comes from the clock |
+| P-11 | An unknown option gave an empty output | No-signal JSON, exit status 1 |
+| P-12 | SPY +20% in a day and VIX 150 pass | Not changed. The bands are as before |
+| R-1 | Three Phase 5 modules mix price and total-return closes; 9 tests fail | Not changed here: left for the Phase 5 re-run |
+| R-2 | A month missing inside the Sahm table fell back to 36 days silently | The backtest stops with an error; `report.py` prints the count (0) |
+| R-3 | `v_bottom.py` computed Fed easing on WALCL | WSHOSHO. Its flag equals the strategy's on all 5,521 sessions (337 differed) |
+| R-4, R-5, R-6 | Three sentences in the Amendment 2 block | Corrected in the block |
+| R-7 | `toprisk.py` score signals read dividend-adjusted closes | Not changed. Noted on card Q-38 |
+
+- Taken out again, because no decision needs them: the `--before-amendment-2` option on `paper.py`, `toprisk.py` and `ref.py` (it stays on `report.py`, where the comparison tables come from), and the 6-day NFCI wait.
+- Headline after the fixes: unchanged, 14.82% a year and −22.16% (`python report.py`, 15 December 2026).
 
 **New open cards:** Q-38 (a score of 3 is easier to reach with 8 signals than in the 7-signal study; threshold unchanged) and Q-39 (the two limits above).
 
 **Left open by these decisions**
 
 - Phase 5 must be run again. `robust_history.py`, `robust_ablation.py` and `robust_tail.py` still build the price rules from total-return closes and must read `strategy.signal_closes(inp)` first.
-- **Tests:** `python -m pytest -q` on 15 December 2026: 1,024 passed, 9 failed, 630 s. All 9 failures are `tests/test_robust_*.py`, for the reason in the line above (two pin 15.25%, seven rebuild the price rules from total-return closes). They were 9 before the protocol too. No other test fails.
-- `v_bottom.py:30` still computes a Fed easing rule on WALCL. Only legacy research scripts call it. Left as it is.
+- **Tests:** `python -m pytest -q` on 15 December 2026, after the review fixes: 11 failed, 1043 passed in 625 seconds. All 11 failures are in `tests/test_robust_*.py` (ablation 3, bootstrap 1, history 5, tail 2), for the reason in the line above. The same 11 fail on the committed code before the review fixes (the four robust test files run alone on a copy of commit d03d868: 11 failed, 280 passed). No other test fails.
+- `v_bottom.py` now reads WSHOSHO for its Fed easing flag. The research scripts that call it (`liquidity.py`, `positioning.py`, `putcall.py`) were not run again.
 - `paper.py` and `toprisk.py` were not run: the Cboe history is not in `data/` (Q-21).
 - Q-02 now matters in history: 5 same-day cancel-and-fire days on the new default.
 - The body of the spec, `phases/04-RESULTS.md` and the Phase 5 results files still show the older figures.
@@ -278,6 +304,6 @@ Planning phase: no building beyond what the owner asks for explicitly.
 
 - Answers to Q-02 to Q-07, Q-24 and Q-26 in `OPEN-QUESTIONS.md` (Q-25 was answered on 13 December 2026; Q-01, Q-08, Q-09, Q-13, Q-19, Q-27 and Q-36 on 14 December 2026).
 - Phase 5: a re-run on the Amendment 2 default, then Q-28 (the three open wordings in the criteria), Q-29 (October 1987), Q-30 (the whipsaw candidate), Q-31 (dividend data).
-- New cards for the owner: Q-38 (top-risk threshold with 8 signals) and Q-39 (two stale-data limits that are not zero).
-- A live tracker run needs prices and FRED files fetched through `fetch_data.py` within 24 hours (Q-19, Q-22).
+- New cards for the owner: Q-38 (top-risk threshold with 8 signals) and Q-39 (RRPONTSYD limit 1; NFCI after 5 or 6 days).
+- A live tracker run needs prices and FRED files fetched through `fetch_data.py` within 24 hours (Q-19, Q-22). Spec section 7 and the Saturday task's prompt still describe the old flow, which now gives no signal.
 - Cboe put/call history is not yet in this session's `data/` (run `python fetch_data.py --cboe --cftc`).

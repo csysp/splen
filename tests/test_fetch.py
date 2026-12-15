@@ -23,6 +23,11 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(REPO, "fetch_data.py")
 KEY = "SECRETKEY0123456789abcdef"
 NOW = "2026-12-12T03:00:00Z"            # a Saturday, so the last bar (Friday) is finished
+
+
+def clock():
+    """The time now as the manifest writes it."""
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 ROWS = 5300                             # more than one page of 5000
 LAST_BAR = "2026-12-11"
 
@@ -228,6 +233,7 @@ ONE_OF_EACH = ["--tickers", "SPY", "--fred", "DFF", "DGS2"]
 
 
 def test_paged_download_writes_the_full_history_and_a_manifest(fake):
+    began = clock()
     r = fake.run(*ONE_OF_EACH)
     assert r.returncode == 0, r.stdout + r.stderr
     spy = pd.read_csv(fake.path("SPY.csv"), index_col=0, parse_dates=True)
@@ -243,7 +249,9 @@ def test_paged_download_writes_the_full_history_and_a_manifest(fake):
     assert m["SPY.csv"]["rows"] == ROWS and m["SPY.csv"]["last"] == LAST_BAR
     assert m["SPY.csv"]["dropped_unfinished_bar"] is None
     assert m["fred_DFF.csv"]["rows"] == 3 and m["fred_DFF.csv"]["downloaded"] == NOW
-    assert m["fred_DFF.csv"]["checked"] == NOW and m["SPY.csv"]["checked"] == NOW      # the tracker's download age
+    # the tracker's download age: "checked" is the clock of the run, whatever --now says (--now is NOW, in the past)
+    for name in ("fred_DFF.csv", "SPY.csv"):
+        assert began <= m[name]["checked"] <= clock() and m[name]["checked"] != NOW
     assert not os.path.exists(fake.path(".incoming"))
 
 
@@ -409,6 +417,7 @@ def requested_dates(call):
 
 
 def test_a_second_run_downloads_no_vintage_that_is_on_disk(fake):
+    began = clock()
     assert fake.run(*ONLY_VINTAGE).returncode == 0
     before = fake.snapshot()
     graphs_before = len(graph_calls(fake))
@@ -421,7 +430,7 @@ def test_a_second_run_downloads_no_vintage_that_is_on_disk(fake):
     assert sorted(after) == sorted(before)                                 # nothing replaced: no previous/ folder
     e = fake.manifest()["vintage/NFCI.csv"]
     assert e["downloaded"] == NOW                                          # the time of the download, carried forward
-    assert e["checked"] == "2026-12-13T03:00:00Z"                          # the time ALFRED was last asked
+    assert began <= e["checked"] <= clock()                                # the time ALFRED was last asked: the clock
     assert e["vintages_added"] == [] and e["vintages_carried_over"] == 14
 
 
@@ -495,6 +504,7 @@ def test_sahm_publication_days_are_written_with_a_manifest_entry(fake):
 
 
 def test_a_second_run_asks_for_no_sahm_vintage_and_a_later_run_only_for_the_new_one(fake):
+    began = clock()
     fake.plan(sahm_dates=SAHM_DATES[:-1])
     assert fake.run("--vintage").returncode == 0
     before = fake.read(SAHM_FILE)
@@ -502,7 +512,7 @@ def test_a_second_run_asks_for_no_sahm_vintage_and_a_later_run_only_for_the_new_
     assert r.returncode == 0 and "0 added" in r.stdout
     assert len(graph_calls(fake, "SAHMREALTIME")) == 1                      # only the list of dates was asked for
     assert fake.read(SAHM_FILE) == before and fake.manifest()[SAHM_FILE]["downloaded"] == NOW
-    assert fake.manifest()[SAHM_FILE]["checked"] == "2026-11-28T03:00:00Z"
+    assert began <= fake.manifest()[SAHM_FILE]["checked"] <= clock()        # the clock, not --now
     fake.plan()                                                            # the December report is out
     later = "2026-12-05T03:00:00Z"
     r = fake.run("--vintage", now=later)

@@ -1,3 +1,5 @@
+Baseline: the rules after Amendment 2 of 14 December 2026 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from its publication day). Run on 15 December 2026. The results on the baseline before Amendment 2 are in git history: `git show 04a8b14:.planning/phases/05-history.md`.
+
 # Phase 5: earlier history and other assets (ROB-05, ROB-07)
 
 ## How to read this
@@ -5,11 +7,12 @@
 Made by `python robust_history.py --markdown`. Measured values are set next to the pass and fail lines of `05-CRITERIA.md`. This file gives no overall verdict.
 
 - No rule, threshold or default was changed. Every case that was run is in a table.
-- Rules: spec section 4 with the finance flag from the NFCI as published (Amendment 1), 200% when no flag is on, volatility exit on.
+- Rules: spec section 4 with the finance flag from the NFCI as published (Amendment 1) and the three inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from its publication day), 200% when no flag is on, volatility exit on.
+- Before 2005 under Amendment 2. Price closes: the SPY and sector files hold a price close on every session they hold a dividend-adjusted close, so no fallback was needed. Sahm: the publication table starts with the value for December 2004. Every earlier month counts from 36 days after the 1st of the month, the documented fallback. So the yield leg of the gate before 2005 uses the fixed lag, not a publication day.
 - Spec account: spec section 4.8 (2 bp cost, margin at fed funds + 1.5%, reset to the target every day, no tax). Realistic account: the Phase 4 definition (5 bp cost, margin at fed funds + 2.5% on calendar days, cash at fed funds - 0.15%, 15% dividend withholding, positions drift between trades). In realistic rows buy and hold pays the same 15% withholding.
 - Sharpe above cash: mean daily return above fed funds, over the volatility of the daily return, per year.
 - `hold` columns are buy and hold of the traded asset on the same days. `d` columns are the rules minus buy and hold. Drawdown cut: 1 minus the rules' worst drawdown over buy and hold's, in percent.
-- Returns are total returns from dividend-adjusted closes (Twelve Data, `adjust=all`).
+- Returns are total returns from dividend-adjusted closes (Twelve Data, `adjust=all`). The trend flag, the volatility exit, the 20-day low, the rotation ratio and breadth read price closes (the `Close` column).
 - Nothing here is random, so there is no seed.
 
 **Choices fixed before any result was read**
@@ -42,7 +45,7 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 | WSHOSHO | 2002-12-18 | core liquidity: liquidity flag and re-entry gate | 2003-03-25 | treatments A to D below |
 | WTREGEN | 2002-12-18 | core liquidity |  | as WSHOSHO |
 | RRPONTSYD | 2003-02-07 | core liquidity |  | 0 before its first value (spec 4.2) |
-| WALCL | 2002-12-18 | fed_easing: 4-week rise of the balance sheet | 2003-01-17 | that leg off; the fed funds leg still works |
+| WSHOSHO | 2002-12-18 | fed_easing: 4-week rise of the balance sheet | 2003-01-17 | that leg off; the fed funds leg still works |
 | DFF | 1954-07-01 | fed_easing, cash and margin rates | 1993-03-02 | none needed |
 | DGS2 | 1976-06-01 | re-entry gate, yield leg | 1993-03-02 | none needed |
 | SAHMREALTIME | 1959-12-01 | re-entry gate, yield leg | 1993-01-29 | none needed |
@@ -61,14 +64,14 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 | treatment | window | average exposure % | days at 0% | days at 50% | days at 100% | days at 200% | re-entry fires | cancels | liquidity flag on, days |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| A | whole span before 2005 | 79.2 | 311 | 1114 | 1018 | 298 | 5 | 3 | 2293 |
-| A | 2000 to 2002 | 48.1 | 208 | 364 | 180 | 0 | 3 | 2 | 752 |
-| B | whole span before 2005 | 120.5 | 215 | 498 | 1001 | 1027 | 5 | 3 | 0 |
-| B | 2000 to 2002 | 73.7 | 133 | 201 | 382 | 36 | 3 | 2 | 0 |
-| C | whole span before 2005 | 85.8 | 227 | 922 | 1294 | 298 | 19 | 15 | 2293 |
-| C | 2000 to 2002 | 64.7 | 125 | 281 | 346 | 0 | 10 | 8 | 752 |
-| D | whole span before 2005 | 124.2 | 152 | 426 | 1136 | 1027 | 13 | 10 | 0 |
-| D | 2000 to 2002 | 84.7 | 70 | 162 | 484 | 36 | 8 | 6 | 0 |
+| A | whole span before 2005 | 79.4 | 313 | 1117 | 1005 | 306 | 5 | 3 | 2293 |
+| A | 2000 to 2002 | 47.1 | 210 | 375 | 167 | 0 | 3 | 2 | 752 |
+| B | whole span before 2005 | 121.0 | 212 | 484 | 1016 | 1029 | 5 | 3 | 0 |
+| B | 2000 to 2002 | 73.2 | 128 | 205 | 390 | 29 | 3 | 2 | 0 |
+| C | whole span before 2005 | 86.0 | 229 | 923 | 1283 | 306 | 19 | 15 | 2293 |
+| C | 2000 to 2002 | 63.9 | 127 | 289 | 336 | 0 | 10 | 8 | 752 |
+| D | whole span before 2005 | 124.4 | 154 | 414 | 1144 | 1029 | 13 | 10 | 0 |
+| D | 2000 to 2002 | 83.8 | 70 | 162 | 491 | 29 | 8 | 6 | 0 |
 
 ## 3. Before 2005: results, spec account
 
@@ -78,22 +81,22 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 | treatment | window | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on | hold return %/yr | hold vol % | hold Sharpe | hold drawdown % | d return | d Sharpe | drawdown cut % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| A | whole span before 2005 | 1994-02-14 | 2004-12-31 | 13.56 | 13.56 | 0.70 | -23.82 | 2003-03-11 | 10.55 | 18.50 | 0.41 | -47.52 | +3.01 | +0.29 | 49.87 |
+| A | whole span before 2005 | 1994-02-14 | 2004-12-31 | 13.46 | 13.62 | 0.69 | -25.81 | 2003-03-11 | 10.55 | 18.50 | 0.41 | -47.52 | +2.91 | +0.28 | 45.68 |
 | A | before 2000 | 1994-02-14 | 1999-12-31 | 19.62 | 11.15 | 1.19 | -8.22 | 1997-10-27 | 22.83 | 16.33 | 1.02 | -19.03 | -3.21 | +0.17 | 56.80 |
-| A | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -7.74 | 12.16 | -0.93 | -22.41 | 2002-07-02 | -14.60 | 24.19 | -0.69 | -47.52 | +6.86 | -0.23 | 52.84 |
-| A | every input exists | 2003-03-28 | 2004-12-31 | 36.67 | 21.15 | 1.52 | -14.13 | 2004-08-06 | 22.48 | 12.47 | 1.59 | -7.53 | +14.20 | -0.06 | -87.63 |
-| B | whole span before 2005 | 1994-02-14 | 2004-12-31 | 13.80 | 20.27 | 0.53 | -48.90 | 2003-03-11 | 10.55 | 18.50 | 0.41 | -47.52 | +3.25 | +0.12 | -2.90 |
-| B | before 2000 | 1994-02-14 | 1999-12-31 | 28.12 | 21.09 | 1.03 | -19.16 | 1998-01-09 | 22.83 | 16.33 | 1.02 | -19.03 | +5.29 | +0.01 | -0.68 |
-| B | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -18.52 | 18.37 | -1.24 | -47.93 | 2002-07-23 | -14.60 | 24.19 | -0.69 | -47.52 | -3.92 | -0.54 | -0.86 |
-| B | every input exists | 2003-03-28 | 2004-12-31 | 36.67 | 21.15 | 1.52 | -14.13 | 2004-08-06 | 22.48 | 12.47 | 1.59 | -7.53 | +14.20 | -0.06 | -87.63 |
-| C | whole span before 2005 | 1994-02-14 | 2004-12-31 | 11.17 | 15.07 | 0.50 | -32.63 | 2003-03-11 | 10.55 | 18.50 | 0.41 | -47.52 | +0.62 | +0.09 | 31.33 |
-| C | before 2000 | 1994-02-14 | 1999-12-31 | 17.63 | 12.06 | 0.97 | -11.80 | 1998-01-09 | 22.83 | 16.33 | 1.02 | -19.03 | -5.20 | -0.05 | 38.01 |
-| C | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -9.25 | 15.82 | -0.78 | -29.28 | 2002-08-05 | -14.60 | 24.19 | -0.69 | -47.52 | +5.34 | -0.09 | 38.38 |
-| C | every input exists | 2003-03-28 | 2004-12-31 | 36.67 | 21.15 | 1.52 | -14.13 | 2004-08-06 | 22.48 | 12.47 | 1.59 | -7.53 | +14.20 | -0.06 | -87.63 |
-| D | whole span before 2005 | 1994-02-14 | 2004-12-31 | 13.18 | 20.88 | 0.50 | -52.09 | 2003-03-11 | 10.55 | 18.50 | 0.41 | -47.52 | +2.64 | +0.09 | -9.61 |
-| D | before 2000 | 1994-02-14 | 1999-12-31 | 28.44 | 21.11 | 1.04 | -17.97 | 1998-01-09 | 22.83 | 16.33 | 1.02 | -19.03 | +5.60 | +0.02 | 5.56 |
-| D | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -18.47 | 20.36 | -1.10 | -48.92 | 2002-08-05 | -14.60 | 24.19 | -0.69 | -47.52 | -3.87 | -0.40 | -2.95 |
-| D | every input exists | 2003-03-28 | 2004-12-31 | 36.67 | 21.15 | 1.52 | -14.13 | 2004-08-06 | 22.48 | 12.47 | 1.59 | -7.53 | +14.20 | -0.06 | -87.63 |
+| A | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -8.55 | 12.01 | -1.01 | -24.44 | 2002-07-02 | -14.60 | 24.19 | -0.69 | -47.52 | +6.04 | -0.32 | 48.57 |
+| A | every input exists | 2003-03-28 | 2004-12-31 | 38.39 | 21.53 | 1.56 | -12.32 | 2004-03-23 | 22.48 | 12.47 | 1.59 | -7.53 | +15.91 | -0.03 | -63.58 |
+| B | whole span before 2005 | 1994-02-14 | 2004-12-31 | 13.91 | 20.37 | 0.54 | -47.43 | 2003-03-11 | 10.55 | 18.50 | 0.41 | -47.52 | +3.36 | +0.13 | 0.19 |
+| B | before 2000 | 1994-02-14 | 1999-12-31 | 27.65 | 21.10 | 1.01 | -19.16 | 1998-01-09 | 22.83 | 16.33 | 1.02 | -19.03 | +4.82 | -0.01 | -0.68 |
+| B | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -18.02 | 18.34 | -1.21 | -46.56 | 2002-07-23 | -14.60 | 24.19 | -0.69 | -47.52 | -3.42 | -0.51 | 2.02 |
+| B | every input exists | 2003-03-28 | 2004-12-31 | 38.39 | 21.53 | 1.56 | -12.32 | 2004-03-23 | 22.48 | 12.47 | 1.59 | -7.53 | +15.91 | -0.03 | -63.58 |
+| C | whole span before 2005 | 1994-02-14 | 2004-12-31 | 11.18 | 15.12 | 0.50 | -34.76 | 2003-03-11 | 10.55 | 18.50 | 0.41 | -47.52 | +0.63 | +0.09 | 26.86 |
+| C | before 2000 | 1994-02-14 | 1999-12-31 | 17.85 | 12.04 | 0.99 | -11.37 | 1997-10-27 | 22.83 | 16.33 | 1.02 | -19.03 | -4.98 | -0.03 | 40.27 |
+| C | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -10.22 | 15.71 | -0.86 | -31.51 | 2002-08-05 | -14.60 | 24.19 | -0.69 | -47.52 | +4.37 | -0.16 | 33.69 |
+| C | every input exists | 2003-03-28 | 2004-12-31 | 38.39 | 21.53 | 1.56 | -12.32 | 2004-03-23 | 22.48 | 12.47 | 1.59 | -7.53 | +15.91 | -0.03 | -63.58 |
+| D | whole span before 2005 | 1994-02-14 | 2004-12-31 | 13.68 | 20.93 | 0.52 | -49.31 | 2003-03-11 | 10.55 | 18.50 | 0.41 | -47.52 | +3.13 | +0.11 | -3.76 |
+| D | before 2000 | 1994-02-14 | 1999-12-31 | 27.85 | 21.15 | 1.02 | -17.97 | 1998-01-09 | 22.83 | 16.33 | 1.02 | -19.03 | +5.02 | -0.00 | 5.56 |
+| D | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -18.08 | 20.27 | -1.08 | -48.02 | 2002-08-05 | -14.60 | 24.19 | -0.69 | -47.52 | -3.49 | -0.38 | -1.05 |
+| D | every input exists | 2003-03-28 | 2004-12-31 | 38.39 | 21.53 | 1.56 | -12.32 | 2004-03-23 | 22.48 | 12.47 | 1.59 | -7.53 | +15.91 | -0.03 | -63.58 |
 
 ## 4. Before 2005: results, realistic account
 
@@ -101,22 +104,22 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 | treatment | window | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on | hold return %/yr | hold vol % | hold Sharpe | hold drawdown % | d return | d Sharpe | drawdown cut % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| A | whole span before 2005 | 1994-02-14 | 2004-12-31 | 12.82 | 13.39 | 0.66 | -24.84 | 2003-03-11 | 10.32 | 18.50 | 0.40 | -47.77 | +2.50 | +0.26 | 47.99 |
+| A | whole span before 2005 | 1994-02-14 | 2004-12-31 | 12.71 | 13.38 | 0.65 | -26.82 | 2003-03-11 | 10.32 | 18.50 | 0.40 | -47.77 | +2.39 | +0.25 | 43.85 |
 | A | before 2000 | 1994-02-14 | 1999-12-31 | 19.09 | 11.16 | 1.15 | -8.47 | 1997-10-27 | 22.60 | 16.33 | 1.01 | -19.03 | -3.50 | +0.14 | 55.51 |
-| A | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -8.13 | 12.09 | -0.97 | -22.99 | 2002-07-02 | -14.76 | 24.20 | -0.70 | -47.77 | +6.64 | -0.26 | 51.86 |
-| A | every input exists | 2003-03-28 | 2004-12-31 | 34.43 | 20.55 | 1.48 | -13.82 | 2004-08-06 | 22.16 | 12.48 | 1.57 | -7.63 | +12.27 | -0.08 | -81.15 |
-| B | whole span before 2005 | 1994-02-14 | 2004-12-31 | 12.46 | 19.90 | 0.48 | -49.95 | 2003-03-11 | 10.32 | 18.50 | 0.40 | -47.77 | +2.14 | +0.08 | -4.58 |
-| B | before 2000 | 1994-02-14 | 1999-12-31 | 26.42 | 20.60 | 0.99 | -19.30 | 1998-01-09 | 22.60 | 16.33 | 1.01 | -19.03 | +3.82 | -0.02 | -1.42 |
-| B | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -19.02 | 18.41 | -1.27 | -48.76 | 2002-07-23 | -14.76 | 24.20 | -0.70 | -47.77 | -4.26 | -0.57 | -2.09 |
-| B | every input exists | 2003-03-28 | 2004-12-31 | 34.43 | 20.55 | 1.48 | -13.82 | 2004-08-06 | 22.16 | 12.48 | 1.57 | -7.63 | +12.27 | -0.08 | -81.15 |
-| C | whole span before 2005 | 1994-02-14 | 2004-12-31 | 10.47 | 14.93 | 0.46 | -33.74 | 2003-03-11 | 10.32 | 18.50 | 0.40 | -47.77 | +0.15 | +0.06 | 29.37 |
-| C | before 2000 | 1994-02-14 | 1999-12-31 | 17.17 | 12.06 | 0.94 | -12.05 | 1998-01-09 | 22.60 | 16.33 | 1.01 | -19.03 | -5.42 | -0.07 | 36.66 |
-| C | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -9.71 | 15.78 | -0.82 | -30.23 | 2002-08-05 | -14.76 | 24.20 | -0.70 | -47.77 | +5.05 | -0.12 | 36.70 |
-| C | every input exists | 2003-03-28 | 2004-12-31 | 34.43 | 20.55 | 1.48 | -13.82 | 2004-08-06 | 22.16 | 12.48 | 1.57 | -7.63 | +12.27 | -0.08 | -81.15 |
-| D | whole span before 2005 | 1994-02-14 | 2004-12-31 | 11.87 | 20.53 | 0.45 | -53.12 | 2003-03-11 | 10.32 | 18.50 | 0.40 | -47.77 | +1.55 | +0.05 | -11.22 |
-| D | before 2000 | 1994-02-14 | 1999-12-31 | 26.75 | 20.63 | 1.00 | -18.06 | 1998-01-09 | 22.60 | 16.33 | 1.01 | -19.03 | +4.15 | -0.01 | 5.08 |
-| D | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -18.95 | 20.40 | -1.12 | -49.87 | 2002-08-05 | -14.76 | 24.20 | -0.70 | -47.77 | -4.19 | -0.42 | -4.40 |
-| D | every input exists | 2003-03-28 | 2004-12-31 | 34.43 | 20.55 | 1.48 | -13.82 | 2004-08-06 | 22.16 | 12.48 | 1.57 | -7.63 | +12.27 | -0.08 | -81.15 |
+| A | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -8.94 | 11.90 | -1.06 | -25.01 | 2002-07-02 | -14.76 | 24.20 | -0.70 | -47.77 | +5.82 | -0.36 | 47.63 |
+| A | every input exists | 2003-03-28 | 2004-12-31 | 35.97 | 20.67 | 1.53 | -11.42 | 2004-03-23 | 22.16 | 12.48 | 1.57 | -7.63 | +13.81 | -0.04 | -49.65 |
+| B | whole span before 2005 | 1994-02-14 | 2004-12-31 | 12.53 | 19.96 | 0.48 | -48.29 | 2003-03-11 | 10.32 | 18.50 | 0.40 | -47.77 | +2.21 | +0.08 | -1.10 |
+| B | before 2000 | 1994-02-14 | 1999-12-31 | 25.94 | 20.62 | 0.97 | -19.30 | 1998-01-09 | 22.60 | 16.33 | 1.01 | -19.03 | +3.34 | -0.04 | -1.42 |
+| B | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -18.53 | 18.38 | -1.24 | -47.42 | 2002-07-23 | -14.76 | 24.20 | -0.70 | -47.77 | -3.77 | -0.54 | 0.73 |
+| B | every input exists | 2003-03-28 | 2004-12-31 | 35.97 | 20.67 | 1.53 | -11.42 | 2004-03-23 | 22.16 | 12.48 | 1.57 | -7.63 | +13.81 | -0.04 | -49.65 |
+| C | whole span before 2005 | 1994-02-14 | 2004-12-31 | 10.45 | 14.91 | 0.46 | -35.83 | 2003-03-11 | 10.32 | 18.50 | 0.40 | -47.77 | +0.13 | +0.06 | 24.99 |
+| C | before 2000 | 1994-02-14 | 1999-12-31 | 17.38 | 12.04 | 0.96 | -11.53 | 1997-10-27 | 22.60 | 16.33 | 1.01 | -19.03 | -5.21 | -0.05 | 39.39 |
+| C | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -10.68 | 15.65 | -0.90 | -32.44 | 2002-08-05 | -14.76 | 24.20 | -0.70 | -47.77 | +4.08 | -0.19 | 32.09 |
+| C | every input exists | 2003-03-28 | 2004-12-31 | 35.97 | 20.67 | 1.53 | -11.42 | 2004-03-23 | 22.16 | 12.48 | 1.57 | -7.63 | +13.81 | -0.04 | -49.65 |
+| D | whole span before 2005 | 1994-02-14 | 2004-12-31 | 12.34 | 20.53 | 0.47 | -50.15 | 2003-03-11 | 10.32 | 18.50 | 0.40 | -47.77 | +2.02 | +0.07 | -4.99 |
+| D | before 2000 | 1994-02-14 | 1999-12-31 | 26.16 | 20.67 | 0.97 | -18.06 | 1998-01-09 | 22.60 | 16.33 | 1.01 | -19.03 | +3.57 | -0.03 | 5.08 |
+| D | 2000 to 2002 | 2000-01-03 | 2002-12-31 | -18.59 | 20.32 | -1.10 | -48.98 | 2002-08-05 | -14.76 | 24.20 | -0.70 | -47.77 | -3.82 | -0.40 | -2.53 |
+| D | every input exists | 2003-03-28 | 2004-12-31 | 35.97 | 20.67 | 1.53 | -11.42 | 2004-03-23 | 22.16 | 12.48 | 1.57 | -7.63 | +13.81 | -0.04 | -49.65 |
 
 ## 5. Before 2005: calendar years, spec account
 
@@ -127,49 +130,49 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 | 1994 | -1.5 | -6.1 | -2.6 | -6.1 | -3.4 |
 | 1995 | 35.3 | 69.0 | 35.3 | 69.0 | 37.3 |
 | 1996 | 17.6 | 26.0 | 17.6 | 26.0 | 22.5 |
-| 1997 | 19.4 | 23.9 | 12.6 | 25.8 | 33.5 |
-| 1998 | 26.4 | 36.9 | 25.9 | 36.9 | 28.7 |
-| 1999 | 21.5 | 27.0 | 18.6 | 27.0 | 20.4 |
-| 2000 | -8.6 | -12.4 | -11.8 | -13.8 | -9.7 |
+| 1997 | 19.4 | 23.9 | 13.8 | 25.8 | 33.5 |
+| 1998 | 26.4 | 36.7 | 25.9 | 36.7 | 28.7 |
+| 1999 | 21.5 | 24.4 | 18.6 | 23.7 | 20.4 |
+| 2000 | -11.9 | -12.7 | -15.0 | -14.8 | -9.7 |
 | 2001 | -6.3 | -19.9 | -4.9 | -15.3 | -11.8 |
-| 2002 | -8.2 | -22.6 | -10.8 | -25.6 | -21.6 |
-| 2003 | 58.7 | 57.1 | 46.1 | 45.7 | 28.2 |
-| 2004 | 11.1 | 11.1 | 11.1 | 11.1 | 10.7 |
+| 2002 | -7.2 | -21.0 | -10.3 | -23.6 | -21.6 |
+| 2003 | 58.1 | 56.0 | 46.3 | 51.5 | 28.2 |
+| 2004 | 13.5 | 13.5 | 13.5 | 13.5 | 10.7 |
 
 ## 6. Criterion C6
 
-- **How to carry C6 into the verdict: Pass on the pre-registered row; not informative for the 200% step (exposure could not pass 100% on 84% of the days); 2 of 4 treatments (B, D) meet the fail line on the whole span, and so does the one window where every input exists.** C6 is not evidence for or against the 200% level when no flag is on.
+- **How to carry C6 into the verdict: Pass on the pre-registered row; not informative for the 200% step (exposure could not pass 100% on 84% of the days); 1 of 4 treatments (D) meet the fail line on the whole span, and so does the one window where every input exists.** C6 is not evidence for or against the 200% level when no flag is on.
 - Pass line: drawdown shallower than SPY's and return no more than 1 point a year below SPY.
 - Fail line: deeper drawdown than SPY, or more than 3 points a year below.
 - The first row is the primary row named at the top. The others are for comparison.
 - A row can meet neither line: it then lies between pass and fail.
-- Primary row by part, return minus SPY in points a year: before 2000 -3.21; 2000 to 2002 +6.86; from 2003-03-28 (every input exists) +14.20.
+- Primary row by part, return minus SPY in points a year: before 2000 -3.21; 2000 to 2002 +6.04; from 2003-03-28 (every input exists) +15.91.
 - Under treatment A exposure cannot pass 100% before 2003-03-25, because the liquidity flag is on while its input is unknown. So the primary row tests the cuts, the volatility exit and the re-entry on 1994 to early 2003, but not the 200% step. The 200% step is in the primary row only from 2003-03-25 to 2004-12-31.
-- In numbers, primary row: core liquidity is unknown on 2293 of the 2741 sessions (84%). The rules held more than 100% on 0 of those sessions, and on 298 sessions of the whole span. With the liquidity flag always on, one fast flag is enough to cut to 50%.
-- Treatments that meet the fail line on the whole span: 2 of 4 on the spec account (B, D) and 2 of 4 on the realistic account (B, D). The window where every input exists meets the fail line on the spec account and meets it on the realistic account.
+- In numbers, primary row: core liquidity is unknown on 2293 of the 2741 sessions (84%). The rules held more than 100% on 0 of those sessions, and on 306 sessions of the whole span. With the liquidity flag always on, one fast flag is enough to cut to 50%.
+- Treatments that meet the fail line on the whole span: 1 of 4 on the spec account (D) and 2 of 4 on the realistic account (B, D). The window where every input exists meets the fail line on the spec account and meets it on the realistic account.
 - The pass is not a point-in-time result. The finance flag before 25 May 2011 uses the NFCI as revised today; the index was first published in 2011, so no value before that existed at the time. The finance flag is on for 856 of the 2741 sessions of the span, and for 175 of the 752 sessions of 2000 to 2002. No run with the finance flag off before 2005 was made.
-- The rotation flag ran on a partly padded mean from 1998-12-22 to the day before 1999-10-07 (section 1). With it held off there, the primary row's return minus SPY is +2.87 points a year instead of +3.01 (section 6b).
-- Treatments B and D switch the 200% step on for the whole span. Worst drawdown, spec account: B -48.90%, D -52.09%, SPY -47.52%. They are not the rules as written: they assume the liquidity flag was never on from 1994 to early 2003.
-- In the window where every input exists (2003-03-28 to 2004-12-31) the rules returned 36.67% a year against 22.48% for SPY, with a worst drawdown of -14.13% against -7.53%. It is a short window in a rising market.
+- The rotation flag ran on a partly padded mean from 1998-12-22 to the day before 1999-10-07 (section 1). With it held off there, the primary row's return minus SPY is +2.78 points a year instead of +2.91 (section 6b).
+- Treatments B and D switch the 200% step on for the whole span. Worst drawdown, spec account: B -47.43%, D -49.31%, SPY -47.52%. They are not the rules as written: they assume the liquidity flag was never on from 1994 to early 2003.
+- In the window where every input exists (2003-03-28 to 2004-12-31) the rules returned 38.39% a year against 22.48% for SPY, with a worst drawdown of -12.32% against -7.53%. It is a short window in a rising market.
 
 | treatment | account | window | primary | return minus SPY, points/yr | max drawdown % | SPY drawdown % | meets pass line | meets fail line |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| A | spec | whole span before 2005 | yes | 3.01 | -23.82 | -47.52 | yes | no |
-| A | spec | every input exists | no | 14.20 | -14.13 | -7.53 | no | yes |
-| B | spec | whole span before 2005 | no | 3.25 | -48.90 | -47.52 | no | yes |
-| B | spec | every input exists | no | 14.20 | -14.13 | -7.53 | no | yes |
-| C | spec | whole span before 2005 | no | 0.62 | -32.63 | -47.52 | yes | no |
-| C | spec | every input exists | no | 14.20 | -14.13 | -7.53 | no | yes |
-| D | spec | whole span before 2005 | no | 2.64 | -52.09 | -47.52 | no | yes |
-| D | spec | every input exists | no | 14.20 | -14.13 | -7.53 | no | yes |
-| A | realistic | whole span before 2005 | no | 2.50 | -24.84 | -47.77 | yes | no |
-| A | realistic | every input exists | no | 12.27 | -13.82 | -7.63 | no | yes |
-| B | realistic | whole span before 2005 | no | 2.14 | -49.95 | -47.77 | no | yes |
-| B | realistic | every input exists | no | 12.27 | -13.82 | -7.63 | no | yes |
-| C | realistic | whole span before 2005 | no | 0.15 | -33.74 | -47.77 | yes | no |
-| C | realistic | every input exists | no | 12.27 | -13.82 | -7.63 | no | yes |
-| D | realistic | whole span before 2005 | no | 1.55 | -53.12 | -47.77 | no | yes |
-| D | realistic | every input exists | no | 12.27 | -13.82 | -7.63 | no | yes |
+| A | spec | whole span before 2005 | yes | 2.91 | -25.81 | -47.52 | yes | no |
+| A | spec | every input exists | no | 15.91 | -12.32 | -7.53 | no | yes |
+| B | spec | whole span before 2005 | no | 3.36 | -47.43 | -47.52 | yes | no |
+| B | spec | every input exists | no | 15.91 | -12.32 | -7.53 | no | yes |
+| C | spec | whole span before 2005 | no | 0.63 | -34.76 | -47.52 | yes | no |
+| C | spec | every input exists | no | 15.91 | -12.32 | -7.53 | no | yes |
+| D | spec | whole span before 2005 | no | 3.13 | -49.31 | -47.52 | no | yes |
+| D | spec | every input exists | no | 15.91 | -12.32 | -7.53 | no | yes |
+| A | realistic | whole span before 2005 | no | 2.39 | -26.82 | -47.77 | yes | no |
+| A | realistic | every input exists | no | 13.81 | -11.42 | -7.63 | no | yes |
+| B | realistic | whole span before 2005 | no | 2.21 | -48.29 | -47.77 | no | yes |
+| B | realistic | every input exists | no | 13.81 | -11.42 | -7.63 | no | yes |
+| C | realistic | whole span before 2005 | no | 0.13 | -35.83 | -47.77 | yes | no |
+| C | realistic | every input exists | no | 13.81 | -11.42 | -7.63 | no | yes |
+| D | realistic | whole span before 2005 | no | 2.02 | -50.15 | -47.77 | no | yes |
+| D | realistic | every input exists | no | 13.81 | -11.42 | -7.63 | no | yes |
 
 ## 6b. Sensitivity: rotation flag off until its mean is complete
 
@@ -180,19 +183,19 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 | treatment | account | window | return minus SPY, points/yr | max drawdown % | SPY drawdown % | meets pass line | meets fail line |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| A | spec | whole span before 2005 | 3.01 | -23.82 | -47.52 | yes | no |
-| A | spec | every input exists | 14.20 | -14.13 | -7.53 | no | yes |
-| A-rot | spec | whole span before 2005 | 2.87 | -23.82 | -47.52 | yes | no |
-| A-rot | spec | every input exists | 14.20 | -14.13 | -7.53 | no | yes |
-| A | realistic | whole span before 2005 | 2.50 | -24.84 | -47.77 | yes | no |
-| A | realistic | every input exists | 12.27 | -13.82 | -7.63 | no | yes |
-| A-rot | realistic | whole span before 2005 | 2.37 | -24.84 | -47.77 | yes | no |
-| A-rot | realistic | every input exists | 12.27 | -13.82 | -7.63 | no | yes |
+| A | spec | whole span before 2005 | 2.91 | -25.81 | -47.52 | yes | no |
+| A | spec | every input exists | 15.91 | -12.32 | -7.53 | no | yes |
+| A-rot | spec | whole span before 2005 | 2.78 | -25.81 | -47.52 | yes | no |
+| A-rot | spec | every input exists | 15.91 | -12.32 | -7.53 | no | yes |
+| A | realistic | whole span before 2005 | 2.39 | -26.82 | -47.77 | yes | no |
+| A | realistic | every input exists | 13.81 | -11.42 | -7.63 | no | yes |
+| A-rot | realistic | whole span before 2005 | 2.26 | -26.82 | -47.77 | yes | no |
+| A-rot | realistic | every input exists | 13.81 | -11.42 | -7.63 | no | yes |
 
 ## 7. Other assets: what was run
 
 - Version `us`: every signal is the baseline's own (SPY and the US series). The target exposure is the baseline's on every day. Only the asset that is held changes.
-- Version `own`: the trend flag, the volatility exit and the 20-day-low cancel read the traded asset's dividend-adjusted closes. The other five stress flags, the recovery flags and the gate stay on the US inputs.
+- Version `own`: the trend flag, the volatility exit and the 20-day-low cancel read the traded asset's price closes (Amendment 2; its returns stay total-return). The other five stress flags, the recovery flags and the gate stay on the US inputs.
 - Cash and margin rates are US fed funds for every asset. Currency risk inside EFA and EWC is in their USD prices.
 - RSP: the file in `data/` starts in 2007 (cut at 5000 rows), so its full history was fetched into `data/extra/`. The fund was launched in late April 2003; Twelve Data's first bar is 2003-05-01.
 - QQQ starts on 1999-03-10 and EFA on 2001-08-27 in Twelve Data. Both have their own signals well before 2005.
@@ -202,10 +205,10 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 | asset | version | account | period | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| SPY | us | spec | 2005 to end | 2005-01-03 | 2026-12-11 | 15.25 | 17.04 | 0.81 | -22.87 | 2023-01-19 |
-| SPY | own | spec | 2005 to end | 2005-01-03 | 2026-12-11 | 15.25 | 17.04 | 0.81 | -22.87 | 2023-01-19 |
-| SPY | us | realistic | 2005 to end | 2005-01-03 | 2026-12-11 | 13.66 | 16.66 | 0.74 | -23.33 | 2023-01-19 |
-| SPY | own | realistic | 2005 to end | 2005-01-03 | 2026-12-11 | 13.66 | 16.66 | 0.74 | -23.33 | 2023-01-19 |
+| SPY | us | spec | 2005 to end | 2005-01-03 | 2026-12-11 | 14.82 | 17.11 | 0.78 | -22.16 | 2023-01-19 |
+| SPY | own | spec | 2005 to end | 2005-01-03 | 2026-12-11 | 14.82 | 17.11 | 0.78 | -22.16 | 2023-01-19 |
+| SPY | us | realistic | 2005 to end | 2005-01-03 | 2026-12-11 | 13.23 | 16.67 | 0.72 | -22.63 | 2023-01-19 |
+| SPY | own | realistic | 2005 to end | 2005-01-03 | 2026-12-11 | 13.23 | 16.67 | 0.72 | -22.63 | 2023-01-19 |
 
 ## 8. Other assets: results, spec account
 
@@ -213,15 +216,15 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 | asset | version | period | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on | hold return %/yr | hold vol % | hold Sharpe | hold drawdown % | d return | d Sharpe | drawdown cut % | average exposure % | re-entry fires |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| RSP | us | 2005 to end | 2005-01-03 | 2026-12-11 | 16.15 | 18.78 | 0.79 | -23.47 | 2010-08-26 | 9.70 | 20.08 | 0.47 | -59.93 | +6.44 | +0.32 | 60.84 | 109.45 | 26 |
-| RSP | own | 2005 to end | 2005-01-03 | 2026-12-11 | 16.18 | 19.09 | 0.78 | -22.52 | 2010-08-26 | 9.70 | 20.08 | 0.47 | -59.93 | +6.48 | +0.31 | 62.42 | 109.52 | 27 |
-| QQQ | us | 2005 to end | 2005-01-03 | 2026-12-11 | 18.80 | 21.42 | 0.82 | -32.10 | 2022-12-28 | 14.11 | 21.76 | 0.63 | -53.55 | +4.69 | +0.20 | 40.06 | 109.45 | 26 |
-| QQQ | own | 2005 to end | 2005-01-03 | 2026-12-11 | 17.69 | 21.36 | 0.78 | -33.73 | 2025-04-21 | 14.11 | 21.76 | 0.63 | -53.55 | +3.58 | +0.15 | 37.02 | 108.26 | 27 |
-| EFA | us | 2005 to end | 2005-01-03 | 2026-12-11 | 11.11 | 20.23 | 0.53 | -37.39 | 2012-06-01 | 5.74 | 20.94 | 0.28 | -61.08 | +5.37 | +0.25 | 38.79 | 109.45 | 26 |
-| EFA | own | 2005 to end | 2005-01-03 | 2026-12-11 | 12.79 | 19.80 | 0.61 | -29.92 | 2011-12-28 | 5.74 | 20.94 | 0.28 | -61.08 | +7.05 | +0.33 | 51.02 | 106.74 | 29 |
-| EWC | us | own signals exist to end | 2009-01-20 | 2026-12-11 | 10.80 | 22.17 | 0.51 | -52.50 | 2016-01-05 | 9.16 | 20.13 | 0.46 | -42.66 | +1.64 | +0.04 | -23.06 | 116.07 | 24 |
-| EWC | own | own signals exist to end | 2009-01-20 | 2026-12-11 | 11.30 | 22.03 | 0.53 | -46.05 | 2015-11-13 | 9.16 | 20.13 | 0.46 | -42.66 | +2.15 | +0.07 | -7.95 | 111.88 | 25 |
-| EWC | us | first bar to end | 2008-01-07 | 2026-12-11 | 10.30 | 21.58 | 0.49 | -52.50 | 2016-01-05 | 5.22 | 22.65 | 0.27 | -60.60 | +5.08 | +0.22 | 13.37 | 110.30 | 24 |
+| RSP | us | 2005 to end | 2005-01-03 | 2026-12-11 | 15.62 | 18.86 | 0.76 | -23.15 | 2009-07-08 | 9.70 | 20.08 | 0.47 | -59.93 | +5.92 | +0.30 | 61.37 | 110.12 | 34 |
+| RSP | own | 2005 to end | 2005-01-03 | 2026-12-11 | 16.38 | 19.22 | 0.79 | -23.74 | 2010-08-26 | 9.70 | 20.08 | 0.47 | -59.93 | +6.67 | +0.32 | 60.39 | 110.10 | 31 |
+| QQQ | us | 2005 to end | 2005-01-03 | 2026-12-11 | 18.47 | 21.51 | 0.81 | -30.98 | 2023-01-19 | 14.11 | 21.76 | 0.63 | -53.55 | +4.36 | +0.18 | 42.15 | 110.12 | 34 |
+| QQQ | own | 2005 to end | 2005-01-03 | 2026-12-11 | 17.31 | 21.54 | 0.76 | -34.31 | 2025-04-21 | 14.11 | 21.76 | 0.63 | -53.55 | +3.20 | +0.13 | 35.93 | 109.39 | 32 |
+| EFA | us | 2005 to end | 2005-01-03 | 2026-12-11 | 10.06 | 20.38 | 0.48 | -37.85 | 2012-06-01 | 5.74 | 20.94 | 0.28 | -61.08 | +4.33 | +0.20 | 38.04 | 110.12 | 34 |
+| EFA | own | 2005 to end | 2005-01-03 | 2026-12-11 | 11.23 | 19.80 | 0.54 | -33.01 | 2012-06-01 | 5.74 | 20.94 | 0.28 | -61.08 | +5.49 | +0.26 | 45.95 | 106.49 | 34 |
+| EWC | us | own signals exist to end | 2009-01-20 | 2026-12-11 | 9.67 | 22.29 | 0.46 | -49.82 | 2016-01-04 | 9.16 | 20.13 | 0.46 | -42.66 | +0.51 | -0.00 | -16.78 | 116.64 | 32 |
+| EWC | own | own signals exist to end | 2009-01-20 | 2026-12-11 | 11.12 | 22.18 | 0.52 | -42.58 | 2015-11-13 | 9.16 | 20.13 | 0.46 | -42.66 | +1.97 | +0.06 | 0.19 | 112.01 | 33 |
+| EWC | us | first bar to end | 2008-01-07 | 2026-12-11 | 9.26 | 21.70 | 0.45 | -49.82 | 2016-01-04 | 5.22 | 22.65 | 0.27 | -60.60 | +4.04 | +0.18 | 17.79 | 110.78 | 32 |
 
 ## 9. Other assets: results, realistic account
 
@@ -229,15 +232,15 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 | asset | version | period | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on | hold return %/yr | hold vol % | hold Sharpe | hold drawdown % | d return | d Sharpe | drawdown cut % | average exposure % | re-entry fires |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| RSP | us | 2005 to end | 2005-01-03 | 2026-12-11 | 14.43 | 18.23 | 0.73 | -24.25 | 2023-10-27 | 9.45 | 20.09 | 0.46 | -60.07 | +4.98 | +0.27 | 59.64 | 109.45 | 26 |
-| RSP | own | 2005 to end | 2005-01-03 | 2026-12-11 | 14.60 | 18.52 | 0.73 | -22.19 | 2023-10-27 | 9.45 | 20.09 | 0.46 | -60.07 | +5.15 | +0.27 | 63.07 | 109.52 | 27 |
-| QQQ | us | 2005 to end | 2005-01-03 | 2026-12-11 | 17.42 | 21.07 | 0.78 | -32.39 | 2022-12-28 | 14.02 | 21.76 | 0.63 | -53.55 | +3.40 | +0.15 | 39.51 | 109.45 | 26 |
-| QQQ | own | 2005 to end | 2005-01-03 | 2026-12-11 | 16.40 | 21.01 | 0.74 | -34.56 | 2025-04-21 | 14.02 | 21.76 | 0.63 | -53.55 | +2.38 | +0.11 | 35.47 | 108.26 | 27 |
-| EFA | us | 2005 to end | 2005-01-03 | 2026-12-11 | 9.67 | 19.79 | 0.47 | -36.59 | 2012-06-01 | 5.30 | 20.94 | 0.26 | -61.40 | +4.38 | +0.21 | 40.42 | 109.45 | 26 |
-| EFA | own | 2005 to end | 2005-01-03 | 2026-12-11 | 11.39 | 19.29 | 0.56 | -30.23 | 2012-07-24 | 5.30 | 20.94 | 0.26 | -61.40 | +6.09 | +0.30 | 50.76 | 106.74 | 29 |
-| EWC | us | own signals exist to end | 2009-01-20 | 2026-12-11 | 9.11 | 21.49 | 0.45 | -54.91 | 2016-01-05 | 8.83 | 20.13 | 0.45 | -42.66 | +0.27 | -0.00 | -28.72 | 116.07 | 24 |
-| EWC | own | own signals exist to end | 2009-01-20 | 2026-12-11 | 9.91 | 21.10 | 0.48 | -48.39 | 2015-11-13 | 8.83 | 20.13 | 0.45 | -42.66 | +1.08 | +0.04 | -13.44 | 111.88 | 25 |
-| EWC | us | first bar to end | 2008-01-07 | 2026-12-11 | 8.69 | 20.93 | 0.43 | -54.91 | 2016-01-05 | 4.91 | 22.65 | 0.26 | -60.73 | +3.78 | +0.17 | 9.59 | 110.30 | 24 |
+| RSP | us | 2005 to end | 2005-01-03 | 2026-12-11 | 13.88 | 18.20 | 0.70 | -24.10 | 2023-10-27 | 9.45 | 20.09 | 0.46 | -60.07 | +4.43 | +0.25 | 59.89 | 110.12 | 34 |
+| RSP | own | 2005 to end | 2005-01-03 | 2026-12-11 | 14.69 | 18.52 | 0.73 | -23.28 | 2009-03-03 | 9.45 | 20.09 | 0.46 | -60.07 | +5.24 | +0.27 | 61.24 | 110.10 | 31 |
+| QQQ | us | 2005 to end | 2005-01-03 | 2026-12-11 | 17.06 | 21.10 | 0.76 | -31.43 | 2023-01-19 | 14.02 | 21.76 | 0.63 | -53.55 | +3.04 | +0.14 | 41.31 | 110.12 | 34 |
+| QQQ | own | 2005 to end | 2005-01-03 | 2026-12-11 | 15.94 | 21.10 | 0.72 | -35.47 | 2025-04-21 | 14.02 | 21.76 | 0.63 | -53.55 | +1.92 | +0.09 | 33.76 | 109.39 | 32 |
+| EFA | us | 2005 to end | 2005-01-03 | 2026-12-11 | 8.75 | 19.79 | 0.43 | -36.18 | 2012-06-01 | 5.30 | 20.94 | 0.26 | -61.40 | +3.46 | +0.17 | 41.08 | 110.12 | 34 |
+| EFA | own | 2005 to end | 2005-01-03 | 2026-12-11 | 9.95 | 19.28 | 0.49 | -33.30 | 2012-06-01 | 5.30 | 20.94 | 0.26 | -61.40 | +4.65 | +0.23 | 45.77 | 106.49 | 34 |
+| EWC | us | own signals exist to end | 2009-01-20 | 2026-12-11 | 7.98 | 21.58 | 0.40 | -52.27 | 2016-01-04 | 8.83 | 20.13 | 0.45 | -42.66 | -0.85 | -0.05 | -22.53 | 116.64 | 32 |
+| EWC | own | own signals exist to end | 2009-01-20 | 2026-12-11 | 9.54 | 21.11 | 0.47 | -45.71 | 2017-06-21 | 8.83 | 20.13 | 0.45 | -42.66 | +0.71 | +0.02 | -7.16 | 112.01 | 33 |
+| EWC | us | first bar to end | 2008-01-07 | 2026-12-11 | 7.67 | 21.01 | 0.39 | -52.27 | 2016-01-04 | 4.91 | 22.65 | 0.26 | -60.73 | +2.76 | +0.13 | 13.94 | 110.78 | 32 |
 
 ## 10. Criterion C7
 
@@ -248,18 +251,18 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 | asset | version | account | drawdown cut % | cut is a third or more | Sharpe above cash | hold Sharpe | Sharpe at least hold | asset meets both |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| RSP | us | spec | 60.84 | yes | 0.79 | 0.47 | yes | yes |
-| RSP | own | spec | 62.42 | yes | 0.78 | 0.47 | yes | yes |
-| RSP | us | realistic | 59.64 | yes | 0.73 | 0.46 | yes | yes |
-| RSP | own | realistic | 63.07 | yes | 0.73 | 0.46 | yes | yes |
-| QQQ | us | spec | 40.06 | yes | 0.82 | 0.63 | yes | yes |
-| QQQ | own | spec | 37.02 | yes | 0.78 | 0.63 | yes | yes |
-| QQQ | us | realistic | 39.51 | yes | 0.78 | 0.63 | yes | yes |
-| QQQ | own | realistic | 35.47 | yes | 0.74 | 0.63 | yes | yes |
-| EFA | us | spec | 38.79 | yes | 0.53 | 0.28 | yes | yes |
-| EFA | own | spec | 51.02 | yes | 0.61 | 0.28 | yes | yes |
-| EFA | us | realistic | 40.42 | yes | 0.47 | 0.26 | yes | yes |
-| EFA | own | realistic | 50.76 | yes | 0.56 | 0.26 | yes | yes |
+| RSP | us | spec | 61.37 | yes | 0.76 | 0.47 | yes | yes |
+| RSP | own | spec | 60.39 | yes | 0.79 | 0.47 | yes | yes |
+| RSP | us | realistic | 59.89 | yes | 0.70 | 0.46 | yes | yes |
+| RSP | own | realistic | 61.24 | yes | 0.73 | 0.46 | yes | yes |
+| QQQ | us | spec | 42.15 | yes | 0.81 | 0.63 | yes | yes |
+| QQQ | own | spec | 35.93 | yes | 0.76 | 0.63 | yes | yes |
+| QQQ | us | realistic | 41.31 | yes | 0.76 | 0.63 | yes | yes |
+| QQQ | own | realistic | 33.76 | yes | 0.72 | 0.63 | yes | yes |
+| EFA | us | spec | 38.04 | yes | 0.48 | 0.28 | yes | yes |
+| EFA | own | spec | 45.95 | yes | 0.54 | 0.28 | yes | yes |
+| EFA | us | realistic | 41.08 | yes | 0.43 | 0.26 | yes | yes |
+| EFA | own | realistic | 45.77 | yes | 0.49 | 0.26 | yes | yes |
 
 ## 10b. Criterion C7: count
 
@@ -424,4 +427,4 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 ## Run
 
-- Built in 6 seconds. Data to 2026-12-11.
+- Built in 4 seconds. Data to 2026-12-11.

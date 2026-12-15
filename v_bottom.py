@@ -4,7 +4,9 @@ Recovery flags (data known at the prior close), fixed before the first run:
   r1 vol crush    : VIX at least 30% below its 20-day high, and that high was >= 25
   r2 breadth      : share of the sectors above their 10-day average went from <= 20% to >= 80% within 10 days
   r3 credit turn  : Baa-Treasury spread at least 0.15 pp below its 20-day high
-  r4 Fed easing   : fed funds down >= 0.25 pp over 30 days, or Fed balance sheet up >= 3% over 4 weeks
+  r4 Fed easing   : fed funds down >= 0.25 pp over 30 days, or the Fed's securities holdings (WSHOSHO) up >= 3%
+                    over 4 weeks. Until 14 December 2026 this read total assets, WALCL (card Q-01); the research
+                    outputs of liquidity.py, positioning.py and putcall.py were made with WALCL and not run again
 Override: while B is cut (stress flags >= 2), if 2+ recovery flags are on, go back to 100%.
 The override lasts 40 trading days, or until SPY closes at a new 20-day low (a failed bottom), whichever is first.
 """
@@ -27,7 +29,7 @@ def recovery_flags(P, idx):
     share = (C > ma)[valid].sum(axis=1) / valid.sum(axis=1).replace(0, np.nan)
     baa = S.asof(S.fred_raw("BAA10Y", 1), idx)
     dff = S.asof(S.fred_raw("DFF", 1), idx)
-    wal = S.fred_raw("WALCL", 2).sort_values("date")
+    wal = S.fred_raw("WSHOSHO", 2).sort_values("date")    # securities held outright (owner, 14 December 2026, Q-01)
     wal["chg"] = wal["v"].pct_change(4)
     walc = S.asof(wal, idx, "chg")
     r = pd.DataFrame(index=idx)

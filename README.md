@@ -17,8 +17,8 @@ One command fills `data/` (git-ignored):
 ```
 export TWELVEDATA_API_KEY=...        # never printed, stored or put on a command line
 python fetch_data.py                 # 13 ETF price files, 22 FRED series, the NFCI vintages, the Sahm publication days and the FactSet estimates
-python fetch_data.py --refresh       # later: prices and FRED again, plus the NFCI releases and FactSet reports since the last run
-python fetch_data.py --vintage --factset   # only the new NFCI releases and FactSet reports (run this before the tracker each week)
+python fetch_data.py --refresh       # later: prices and FRED again, plus the NFCI releases, Sahm days and FactSet reports since the last run (run this before the tracker each week)
+python fetch_data.py --vintage --factset   # only the new NFCI releases, Sahm publication days and FactSet reports
 python fetch_data.py --tickers --fred --cboe --cftc    # the extras only: Cboe put/call (data/sent/) and CFTC positioning (data/cot/)
 ```
 
@@ -45,7 +45,7 @@ python fetch_data.py --tickers --fred --cboe --cftc    # the extras only: Cboe p
   - A FactSet failure does not undo the other downloads. It runs last, prints "FACTSET FAILED", and is recorded under `factset` in the manifest. The exit code is 1 only when FactSet was all the run asked for. The weeks parsed before the failure are kept.
   - `--factset` on its own fetches only this. `--no-factset` skips it. `--factset-reparse` reads the "no sentence" and "conflict" reports again after a change to the sentence pattern.
   - `python revenue_estimates.py` prints the current reading; `--backtest` prints the table of spec 5.4 with the signal's rule (13 to 15 weeks back). `--backtest --spec-rule` prints it with the rule the spec's own table was made with (84 to 98 days back, which is 12 weeks). See card Q-34.
-- **Manifest** → `data/manifest.json` lists every file with its source, row count, first and last date, SHA-256 and download time. Since 14 December 2026 the price files, the FRED files, the NFCI vintages and the Sahm publication days also carry `checked`: the time the source was last asked. A live tracker run reads it (see `docs/STALE-DATA-PROTOCOL.md`).
+- **Manifest** → `data/manifest.json` lists every file with its source, row count, first and last date, SHA-256 and download time. Since 14 December 2026 the price files, the FRED files, the NFCI vintages and the Sahm publication days also carry `checked`: the time the source was last asked. A live tracker run reads it (see `docs/STALE-DATA-PROTOCOL.md`). `checked` always comes from the computer's clock; the test option `--now` does not set it.
 - **Existing files are safe.** The script stops if a requested price or FRED file is already there (new NFCI releases are still added, because they replace nothing). `--refresh` downloads again and keeps the replaced files in `data/previous/`. Cboe and CFTC files already present are kept, and only missing ones are downloaded, unless `--refresh` is given.
 - **All or nothing.** Downloads go to a temporary folder and move into `data/` only when every requested part succeeded. On any failure `data/` is unchanged and the exit code is 1. A price history shorter than the file in place is refused.
 - **Today's bar.** A price bar dated on the current UTC date is dropped as unfinished and noted in the manifest; `--keep-today` keeps it.
@@ -57,7 +57,7 @@ python fetch_data.py --tickers --fred --cboe --cftc    # the extras only: Cboe p
 python -m pytest -q
 ```
 
-Tests on real data are skipped when `data/SPY.csv` is absent. Tests on the synthetic dataset need no real file: the dataset carries its own made-up NFCI vintage file, Sahm publication days and jobs report days.
+Tests on real data are skipped when `data/SPY.csv` is absent. Tests on the synthetic dataset need no real file: the dataset carries its own made-up NFCI vintage file, Sahm publication days and jobs report days. Its sessions are the real exchange calendar and its daily FRED series are blank on the real holidays, because the tracker checks both.
 
 The golden-frame tests compare `ref.build` with saved frames in `data/golden/` (git-ignored; set `SPLEN_GOLDEN_DIR` for another folder). There are three sets:
 
@@ -156,28 +156,35 @@ The results files below were measured before Amendment 2 (baseline 15.25% a year
 ## Running the tracker
 
 ```
-python fetch_data.py --vintage --factset            # add the NFCI releases, Sahm publication days and FactSet reports since the last run
-python weekly_watch.py <price folder> [PREV_DATE]
+python fetch_data.py --refresh                              # into data/: prices, FRED, NFCI releases, Sahm days, FactSet; writes data/manifest.json with the fetch times
+python weekly_watch.py data [PREV_DATE] --fred-dir data     # reads everything from data/
 ```
 
-The tracker prints one JSON object. A good run has `"status": "ok"`.
+- Both commands are needed for a signal. A live run reads the fetch times from `manifest.json` in the folder. A price folder filled in another way has no manifest and gives `"status": "no_signal"`. So does `python fetch_data.py --vintage --factset` followed by the tracker: it does not fetch prices or FRED.
+- Another folder works too: `--out <folder>` on the first command and `<folder>` twice on the second. That folder also needs a copy of `data/events.json`, which is part of the repository and is not downloaded. The tracker stops without it.
+- Checked on 15 December 2026 on such a folder: fetched that day with `--out <folder> --refresh --no-factset`, `data/events.json` copied in, then the tracker with `--no-cboe`. It gave `"status": "ok"` and target 100% at the 14 December close. The same two commands on `data/` itself were not run: this session has no Twelve Data key.
+- Spec section 7 (steps 2 and 3) still describes the earlier flow, which now gives no signal. The Saturday task's prompt lives outside the repository (card Q-22). The spec's Amendment 2 block says so.
+
+The tracker prints one JSON object. Only `"status": "ok"` is a signal: a live run, the rules in force, every check passed. `"replay"` (a run date in the past) and `"comparison"` (`--revised-nfci`) also print a target, for study, with a field `not_a_signal`. `"no_signal"` prints no target.
 
 **Stale-data protocol (owner decision of 14 December 2026, card Q-19): `docs/STALE-DATA-PROTOCOL.md`.** In short:
 
 - Every rule input must be the newest one the rules read at the last close. The limit is zero missing sessions and zero missing observations. One series, RRPONTSYD, may lack one value; the protocol page gives the evidence.
-- A frozen feed stops the tracker: 5 identical closes in a row, 5 identical VIX values, 9 Baa spread values, 10 two-year yields, or a newest price bar equal to the bar before it.
-- A live run (run date = today) needs `manifest.json` to show that every rule input was fetched after the last close and at most 24 hours before the run. Run `python fetch_data.py --refresh` first. A run with `--today` in the past is a replay: the age is not checked and `data_checks` says so.
-- When a check fails the output has no target and no order. It is `{"status": "no_signal", "error": ..., "problems": [...], "instruction": ..., "protocol": ...}` with exit status 1. The instruction is always: "Hold the current position. Do not trade on old data. Fix the data and run again."
-- No option prints a target from inputs that failed a check. `--allow-stale` was removed.
+- No holes inside the window either: SPY has a row for every session of the calendar, each daily FRED rule series has a value on every day it is published for, and the weekly ones have rows 7 days apart.
+- The Sahm value of a month must be there by the close of the 11th of the next month. This check reads a calendar in the code, not the two Sahm files, so it also stops when both files are behind. A report that comes later stops the tracker until the month is named in `SAHM_LATE_REPORTS`.
+- A frozen feed stops the tracker: 5 identical closes in a row, 5 identical VIX values, 9 Baa spread values, 10 two-year yields, a newest price bar equal to the bar before it, or 5 of the 12 funds repeating their close on the newest day. A shorter freeze passes; the protocol page says how short.
+- A live run (run date = today) needs `manifest.json` to show that every rule input was fetched after the last close and at most 24 hours before the run. A run with `--today` in the past is a replay: the age is not checked, `status` is `"replay"` and never `"ok"`.
+- When a check fails the output has no target and no order. It is `{"status": "no_signal", "error": ..., "problems": [...], "instruction": ..., "protocol": ...}` with exit status 1. The instruction is always: "Hold the current position. Do not trade on old data. Fix the data and run again." An unknown option on the command line ends the same way.
+- No option gives `"status": "ok"` from inputs that failed a check. `--allow-stale` was removed. `--revised-nfci` is a rule switch: the NFCI vintage file and its checks are left out, and `status` is `"comparison"`.
 - `data_as_of` names the last date of every input. `data_checks` names the run date, live or replay, and the last close.
 
 **Judgment prompt (spec D11, card Q-27).** When the target is 200% and the top-risk score is 3 or more, the output has one more field, `d11_judgment_prompt`. It says the owner may choose 130% and add no new money, that this is not automatic, and that the tracker's target stays 200%. It changes no other field. It is absent on every other day.
 
-The finance flag is built from the NFCI vintage file, as in the backtest. The tracker only reads that file; `fetch_data.py --vintage` keeps it current. If the file is missing, or its newest release does not hold the latest week that should be public, the tracker stops and names that command. It also stops when a release is missing inside its price window (two releases more than 9 days apart, or a jump of more than one week between them), when a row is damaged, and when the file differs from the one recorded in `manifest.json` next to the vintage folder (if a manifest is there). Three weeks in history had no release (before the releases of 7 November 2012, 8 January 2020 and 5 January 2023); they are named in the code and pass. The release comes on Wednesday or on Thursday (117 of 808 releases), so a week is asked for once the Thursday after it has closed (changed on 14 December 2026; before, a Wednesday run stopped as stale; card Q-39). The revised FRED series is still downloaded and range-checked, but its staleness matters only when the price window reaches back before the first release. A past flag no longer changes between runs when the NFCI history is revised.
+The finance flag is built from the NFCI vintage file, as in the backtest. The tracker only reads that file; `fetch_data.py --vintage` keeps it current. If the file is missing, or its newest release does not hold the latest week that should be public, the tracker stops and names that command. It also stops when a release is missing inside its price window (two releases more than 9 days apart, or a jump of more than one week between them), when a row is damaged, and when the file differs from the one recorded in `manifest.json` next to the vintage folder (if a manifest is there). Three weeks in history had no release (before the releases of 7 November 2012, 8 January 2020 and 5 January 2023); they are named in the code and pass. The release comes on Wednesday or on Thursday (117 of 808 releases). A week is asked for 5 days after its Friday (card Q-25), so a run at the close of a Wednesday before a Thursday release stops as stale: 8 of the last 320 closes. A Saturday run is not affected. Card Q-39 asks whether to wait one day more. The revised FRED series is still downloaded and range-checked, but its staleness matters only when the price window reaches back before the first release. A past flag no longer changes between runs when the NFCI history is revised.
 
-Since Amendment 2 the tracker runs the same rules and inputs as the backtest (`strategy.Params()`). On the last 320 sessions to 11 December 2026 both give the same target on every day (`tests/test_real_data.py`). The tracker reads the Sahm publication days from `SAHMREALTIME_dates.csv` in the vintage folder and stops if the file is missing or cannot be read. `data_as_of.sahm_publication_days` shows the newest day on file. A Sahm value in the FRED file with no publication day on file is a failed check since 14 December 2026 (before, it counted from 36 days after the 1st with a warning). Only months before December 2004 still count from the 36-day lag, with a warning when the price window reaches them. Two differences from the backtest remain: the tracker's returns come from price closes without dividends, and it rolls the VIX median and the credit average over FRED rows, not trading days (card Q-11).
+Since Amendment 2 the tracker runs the same rules and inputs as the backtest (`strategy.Params()`). On the last 320 sessions to 11 December 2026 both give the same target on every day (`tests/test_real_data.py`). The tracker reads the Sahm publication days from `SAHMREALTIME_dates.csv` in the vintage folder and stops if the file is missing or cannot be read. `data_as_of.sahm_publication_days` shows the newest day on file. A Sahm value in the FRED file with no publication day on file is a failed check since 14 December 2026 (before, it counted from 36 days after the 1st with a warning). In the backtest a month inside the table's range with no publication day is an error too. Only months before December 2004 still count from the 36-day lag, with a warning when the price window reaches them. Two differences from the backtest remain: the tracker's returns come from price closes without dividends, and it rolls the VIX median and the credit average over FRED rows, not trading days (card Q-11).
 
-**Context inputs never stop the signal.** RSP, the Cboe put/call ratio and the FactSet estimates feed only `top_risk` and `institutional_hedging` (spec D11, D12, D16). When one is missing, unreadable or too old, the target is printed as usual, the reason is in `warnings`, and the top-risk signal it feeds is unknown: `null` in `top_risk.signals` (`narrow` is left out, as before), never `false`.
+**Context inputs never stop the signal.** RSP, the Cboe put/call ratio and the FactSet estimates feed only `top_risk` and `institutional_hedging` (spec D11, D12, D16). When one is missing, unreadable, damaged or too old, the target is printed as usual, the reason is in `warnings`, and the top-risk signal it feeds is unknown: `null` in `top_risk.signals` (`narrow` is left out, as before), never `false`. Until 15 December 2026 a damaged RSP file (a blank or zero close, a row on a weekend, on the run date or on a date SPY lacks) did stop the signal. One exception stays: the regime gauge series are context too, but an old one still stops the signal.
 
 - `top_risk.score` counts the signals that are on, while SPY is within 5% of its 52-week high. `top_risk.signals_evaluated` says out of how many (8 are defined), `signals_not_evaluated` names the rest, and `score_text` puts it in words, for example "1 of 7 signals evaluated (8 defined)".
 - `top_risk.revenue` is the FactSet reading: `calendar_year`, `revenue_growth_pct`, `eps_growth_pct`, `rev13_pts`, `bucket`, `report_date`, `compared_report_date`, `revenue_growth_13w_earlier_pct`, `age_days`, `status` and `revenue_raised`.
@@ -189,11 +196,13 @@ Since Amendment 2 the tracker runs the same rules and inputs as the backtest (`s
 Options:
 
 - `--close-is-final`: accept a price bar dated on the run date (use only after the close).
-- `--fred-dir <dir>`, `--no-cboe`, `--today YYYY-MM-DD`: offline and test runs.
+- `--fred-dir <dir>`: read the FRED files, and by default the vintage and FactSet folders, from `<dir>`.
+- `--no-cboe`: skip the Cboe download.
+- `--today YYYY-MM-DD`: run as of that date. A date in the past is a replay: `status` is `"replay"`.
 - `--vintage-dir <dir>`: the folder that holds `NFCI.csv` and `SAHMREALTIME_dates.csv`. Default: `<fred-dir>/vintage` when `--fred-dir` is given, otherwise `data/vintage`.
 - `--factset-dir <dir>`: the folder that holds the FactSet `estimates.csv`. Default: `<fred-dir>/factset` when `--fred-dir` is given, otherwise `data/factset`.
 - `--no-factset`: do not read the FactSet estimates; `revenue_raised` is then unknown.
-- `--revised-nfci`: the finance flag from today's revised NFCI, as before Amendment 1. For comparison only; the output carries a warning.
+- `--revised-nfci`: the finance flag from today's revised NFCI, as before Amendment 1. For comparison only: `status` is `"comparison"` and the output carries a warning.
 
 ## Final rules (as implemented in `strategy.py`)
 

@@ -39,10 +39,9 @@ def build(final=True, calm=2.0, volexit=True, nfci=None, fed_series=None, signal
 
 
 if __name__ == "__main__":
-    args = [a for a in sys.argv[1:] if a not in ("--revised-nfci", "--before-amendment-2")]
+    args = [a for a in sys.argv[1:] if a != "--revised-nfci"]
     yr = args[0] if args else "2019"
-    df = build(nfci="revised" if "--revised-nfci" in sys.argv else None,
-               **(BEFORE_AMENDMENT_2 if "--before-amendment-2" in sys.argv else {}))
+    df = build(nfci="revised" if "--revised-nfci" in sys.argv else None)
     d = df.loc[str(int(yr) - 1) + "-10-01": yr + "-12-31"]
     # segments of constant held exposure
     seg = (d["held"] != d["held"].shift()).cumsum()

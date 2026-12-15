@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 
 import revenue_estimates as RE
+import weekly_watch as ww
 
 SEED = 20261213
 FIRST_DAY = "2019-01-07"          # a Monday: the price history does not start at a week end
@@ -65,10 +66,10 @@ QT_PERIODS = [("2021-11-01", "2022-12-30"), ("2024-06-03", "2024-12-31"), ("2026
 
 
 def trading_days():
-    days = pd.bdate_range(FIRST_DAY, LAST_DAY)
-    holiday = ((days.month == 1) & (days.day == 1)) | ((days.month == 7) & (days.day == 4))
-    holiday = holiday | ((days.month == 12) & (days.day == 25)) | ((days.month == 11) & (days.day == 26))
-    return days[~holiday]
+    """The sessions of the made-up market: the real session calendar (weekly_watch.market_sessions, which
+    tests/test_tracker.py holds against the real SPY file). The tracker checks every session inside its price
+    window against that calendar, so a made-up market with holidays of its own would fail the check."""
+    return ww.market_sessions(FIRST_DAY, LAST_DAY)
 
 
 def smooth(x, halflife):
@@ -156,20 +157,23 @@ def write_dataset(folder):
     def on_days(x, calm_value):
         return np.where(before, calm_value, x[pos])
     noise = lambda scale: rng.normal(0, scale, len(days))
-    blank = rng.random(len(days)) < 0.03
+    # FRED leaves a holiday blank and has a value on every other weekday (the tracker counts a hole as a
+    # failed check): VIXCLS is blank when the stock market is shut, the Fed's series on a Fed holiday
+    market_shut = ~days.isin(ww.market_sessions(days[0], days[-1]))
+    fed_shut = ~days.isin(ww.fed_business_days(days[0], days[-1]))
     vix = 13 + 32 * on_days(fear, 0.0) + np.abs(noise(0.8))
-    write_fred(folder, "VIXCLS", days, vix, 2, blank)
+    write_fred(folder, "VIXCLS", days, vix, 2, market_shut)
     baa = 1.8 + 1.9 * on_days(strain, 0.0) + 0.5 * on_days(slow, 0.0) + noise(0.015)
-    write_fred(folder, "BAA10Y", days, baa, 2, blank)
+    write_fred(folder, "BAA10Y", days, baa, 2, fed_shut)
     dgs2 = 3.0 - 1.6 * on_days(strain, 0.0) - 0.8 * on_days(slow, 0.0) + noise(0.02)
-    write_fred(folder, "DGS2", days, dgs2, 2, blank)
+    write_fred(folder, "DGS2", days, dgs2, 2, fed_shut)
     cut = on_days(smooth(rescue, 1), 0.0) > 0.5
     dff = np.where(cut, 1.50, 2.50) - 0.5 * (on_days(slow, 0.0) > 0.35)
     write_fred(folder, "DFF", pd.date_range("2015-01-01", LAST_DAY), np.interp(
         pd.date_range("2015-01-01", LAST_DAY).asi8, days.asi8, dff).round(1), 2)
     rrp_days = days[days >= "2020-01-02"]                # the series starts after the prices do
     rrp = 300 + 200 * np.sin(np.arange(len(rrp_days)) / 90) + rng.normal(0, 5, len(rrp_days))
-    write_fred(folder, "RRPONTSYD", rrp_days, rrp, 3, rng.random(len(rrp_days)) < 0.03)
+    write_fred(folder, "RRPONTSYD", rrp_days, rrp, 3, fed_shut[days >= "2020-01-02"])
     t5_days = pd.bdate_range("2003-01-02", LAST_DAY)
     t5 = 2.0 + np.cumsum(rng.normal(0, 0.01, len(t5_days)))
     write_fred(folder, "T5YIE", t5_days, t5, 2)

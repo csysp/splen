@@ -1,3 +1,5 @@
+Baseline: the rules after Amendment 2 of 14 December 2026 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from its publication day). Run on 15 December 2026. The results on the baseline before Amendment 2 are in git history: `git show 04a8b14:.planning/phases/05-bootstrap.md`.
+
 # Phase 5: block bootstrap (ROB-03)
 
 Made by `python robust_bootstrap.py --markdown`. Measured values are set next to the pass and fail lines of `05-CRITERIA.md`. This file gives no overall verdict.
@@ -7,7 +9,7 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 - Periods: '2005-end' is 2005-01-03 to 2026-12-11, 5521 sessions; '2011-05-25-end' is 2011-05-25 to 2026-12-11, 3911 sessions.
 - From 2011-05-25 the finance flag is truly point-in-time (NFCI as published). Before that date it uses today's revised history, so the first period is not fully point-in-time.
 - The positions of the first two sessions of the period from 2011-05-25 were decided before that date (execution lag). This is 2 sessions of the period.
-- Baseline: spec section 4 rules with the finance flag from the NFCI as published (Amendment 1), 200% when no flag is on, volatility exit on. The rules were run once on the real history. No rule was changed and no parameter was tuned.
+- Baseline: spec section 4 rules with the finance flag from the NFCI as published (Amendment 1) and the three inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from its publication day), 200% when no flag is on, volatility exit on. The rules were run once on the real history. No rule was changed and no parameter was tuned.
 - Spec account: spec section 4.8 (2 bp cost, margin at fed funds + 1.5%, reset to the target every day, no tax). SPY carries no tax. The mixes lend and borrow at fed funds, as in report.py.
 - Realistic account: the Phase 4 definition (5 bp cost, margin at fed funds + 2.5% on calendar days, cash at fed funds - 0.15%, 15% dividend withholding, positions drift between trades). SPY and the mixes pay the same 15% withholding; the mixes pay the same cash and margin rates and no trading cost.
 - Sharpe above cash: mean daily return above fed funds, over the volatility of the daily return, per year. Worst drawdown: lowest value of the path against its own earlier high.
@@ -17,7 +19,7 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 - 05-CRITERIA.md says 'block bootstrap' and names no block length. These block lengths were chosen by the analyst after the criteria were written. None of them is preferred here. A criterion that stands differently at different block lengths is reported as depending on the block length.
 - Benchmarks are formed again inside every resample. Same-volatility mix: SPY weight = standard deviation of the resampled strategy returns / standard deviation of the resampled SPY returns. Same-exposure mix: SPY weight = mean of the resampled exposure. The mix return of a resampled day is weight x SPY + max(1 - weight, 0) x that day's cash return - max(weight - 1, 0) x that day's loan cost.
 - The same-volatility rule is report.py's. It ignores the small volatility of the cash rate, so the mix's own volatility is within a few hundredths of a point of the strategy's, not exactly equal.
-- Exposure of a day: in the spec account, the position held that day. In the realistic account, the leverage at that day's close, after the day's return, as in honest.py's same-exposure benchmark. It is not the leverage that earned the day's return. It only sets the same-exposure weight; it does not enter C1 or C2. 2005-end: mean leverage at the close 107.50%, at the previous close 107.50%; 2011-05-25-end: mean leverage at the close 109.61%, at the previous close 109.62%.
+- Exposure of a day: in the spec account, the position held that day. In the realistic account, the leverage at that day's close, after the day's return, as in honest.py's same-exposure benchmark. It is not the leverage that earned the day's return. It only sets the same-exposure weight; it does not enter C1 or C2. 2005-end: mean leverage at the close 108.01%, at the previous close 108.01%; 2011-05-25-end: mean leverage at the close 110.25%, at the previous close 110.25%.
 - Each statistic is worked out on the resampled path of the same length as the period: annual return is the compound growth rate of the path, drawdown is the worst drawdown of the path.
 - Columns 5% to 95% are points of the spread of the resamples (percentile intervals). 5% to 95% is a 90% interval. 'As it happened' is the value on the real order of days.
 - This file states measured values next to the pass and fail lines. It gives no overall verdict.
@@ -28,22 +30,22 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | period | account | series | SPY weight % | return %/yr | Sharpe above cash | max drawdown % |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2005-end | spec | strategy | - | 15.25 | 0.81 | -22.87 |
+| 2005-end | spec | strategy | - | 14.82 | 0.78 | -22.16 |
 | 2005-end | spec | SPY | 100.00 | 10.30 | 0.51 | -55.20 |
-| 2005-end | spec | same-volatility mix | 90.07 | 9.61 | 0.51 | -50.88 |
-| 2005-end | spec | same-exposure mix | 109.45 | 10.92 | 0.51 | -59.02 |
-| 2005-end | realistic | strategy | - | 13.66 | 0.74 | -23.33 |
+| 2005-end | spec | same-volatility mix | 90.46 | 9.64 | 0.51 | -51.06 |
+| 2005-end | spec | same-exposure mix | 110.12 | 10.96 | 0.51 | -59.29 |
+| 2005-end | realistic | strategy | - | 13.23 | 0.72 | -22.63 |
 | 2005-end | realistic | SPY | 100.00 | 10.01 | 0.50 | -55.39 |
-| 2005-end | realistic | same-volatility mix | 88.05 | 9.20 | 0.50 | -50.17 |
-| 2005-end | realistic | same-exposure mix | 107.50 | 10.27 | 0.49 | -58.56 |
-| 2011-05-25-end | spec | strategy | - | 15.11 | 0.85 | -22.87 |
+| 2005-end | realistic | same-volatility mix | 88.11 | 9.20 | 0.50 | -50.20 |
+| 2005-end | realistic | same-exposure mix | 108.01 | 10.29 | 0.49 | -58.77 |
+| 2011-05-25-end | spec | strategy | - | 14.80 | 0.83 | -22.16 |
 | 2011-05-25-end | spec | SPY | 100.00 | 13.32 | 0.72 | -33.72 |
-| 2011-05-25-end | spec | same-volatility mix | 93.99 | 12.68 | 0.72 | -31.94 |
-| 2011-05-25-end | spec | same-exposure mix | 110.85 | 14.46 | 0.72 | -36.85 |
-| 2011-05-25-end | realistic | strategy | - | 13.54 | 0.77 | -23.33 |
+| 2011-05-25-end | spec | same-volatility mix | 94.36 | 12.72 | 0.72 | -32.05 |
+| 2011-05-25-end | spec | same-exposure mix | 111.45 | 14.52 | 0.72 | -37.02 |
+| 2011-05-25-end | realistic | strategy | - | 13.24 | 0.75 | -22.63 |
 | 2011-05-25-end | realistic | SPY | 100.00 | 13.03 | 0.70 | -33.78 |
-| 2011-05-25-end | realistic | same-volatility mix | 93.05 | 12.30 | 0.70 | -31.71 |
-| 2011-05-25-end | realistic | same-exposure mix | 109.61 | 13.73 | 0.69 | -36.58 |
+| 2011-05-25-end | realistic | same-volatility mix | 93.46 | 12.35 | 0.70 | -31.84 |
+| 2011-05-25-end | realistic | same-exposure mix | 110.25 | 13.77 | 0.69 | -36.76 |
 
 ## 2. Criteria C1 and C2
 
@@ -57,34 +59,34 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | period | account | mean block | resamples | C1 measured % | C1 draw error | C1 pass line | C1 fail line | C1 stands | C2 measured % | C2 draw error | C2 pass line | C2 fail line | C2 stands | C2 against SPY with no tax % | C1 with the mix weight fixed % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2005-end | spec | 10 | 40000 | 3.36 | 0.09 | 10 or less | more than 25 | pass line met | 85.02 | 0.18 | 90 or more | under 75 | between the lines | 85.02 | 2.15 |
-| 2005-end | spec | 21 | 40000 | 3.55 | 0.09 | 10 or less | more than 25 | pass line met | 88.45 | 0.16 | 90 or more | under 75 | between the lines | 88.45 | 1.85 |
-| 2005-end | spec | 63 | 40000 | 4.15 | 0.10 | 10 or less | more than 25 | pass line met | 91.51 | 0.14 | 90 or more | under 75 | pass line met | 91.51 | 1.85 |
-| 2005-end | spec | 126 | 40000 | 4.55 | 0.10 | 10 or less | more than 25 | pass line met | 92.67 | 0.13 | 90 or more | under 75 | pass line met | 92.67 | 1.84 |
-| 2005-end | spec | 252 | 40000 | 4.40 | 0.10 | 10 or less | more than 25 | pass line met | 94.05 | 0.12 | 90 or more | under 75 | pass line met | 94.05 | 1.71 |
-| 2005-end | realistic | 10 | 40000 | 6.86 | 0.13 | 10 or less | more than 25 | pass line met | 83.95 | 0.18 | 90 or more | under 75 | between the lines | 83.24 | 5.10 |
-| 2005-end | realistic | 21 | 40000 | 7.16 | 0.13 | 10 or less | more than 25 | pass line met | 86.99 | 0.17 | 90 or more | under 75 | between the lines | 86.52 | 4.57 |
-| 2005-end | realistic | 63 | 40000 | 8.18 | 0.14 | 10 or less | more than 25 | pass line met | 90.14 | 0.15 | 90 or more | under 75 | on the 90% line | 89.84 | 4.48 |
-| 2005-end | realistic | 126 | 40000 | 8.90 | 0.14 | 10 or less | more than 25 | pass line met | 91.41 | 0.14 | 90 or more | under 75 | pass line met | 91.17 | 4.64 |
-| 2005-end | realistic | 252 | 40000 | 9.13 | 0.14 | 10 or less | more than 25 | pass line met | 93.00 | 0.13 | 90 or more | under 75 | pass line met | 92.82 | 4.58 |
-| 2011-05-25-end | spec | 10 | 10000 | 25.31 | 0.43 | 10 or less | more than 25 | on the 25% line | 69.91 | 0.46 | 90 or more | under 75 | fail line crossed | 69.91 | 21.55 |
-| 2011-05-25-end | spec | 21 | 10000 | 25.67 | 0.44 | 10 or less | more than 25 | on the 25% line | 73.11 | 0.44 | 90 or more | under 75 | fail line crossed | 73.11 | 20.83 |
-| 2011-05-25-end | spec | 63 | 10000 | 23.83 | 0.43 | 10 or less | more than 25 | between the lines | 76.23 | 0.43 | 90 or more | under 75 | between the lines | 76.23 | 18.80 |
-| 2011-05-25-end | spec | 126 | 10000 | 22.67 | 0.42 | 10 or less | more than 25 | between the lines | 77.67 | 0.42 | 90 or more | under 75 | between the lines | 77.67 | 17.99 |
-| 2011-05-25-end | spec | 252 | 10000 | 19.94 | 0.40 | 10 or less | more than 25 | between the lines | 81.65 | 0.39 | 90 or more | under 75 | between the lines | 81.65 | 16.73 |
-| 2011-05-25-end | realistic | 10 | 10000 | 37.47 | 0.48 | 10 or less | more than 25 | fail line crossed | 66.03 | 0.47 | 90 or more | under 75 | fail line crossed | 65.08 | 34.57 |
-| 2011-05-25-end | realistic | 21 | 10000 | 37.82 | 0.48 | 10 or less | more than 25 | fail line crossed | 69.20 | 0.46 | 90 or more | under 75 | fail line crossed | 68.57 | 33.82 |
-| 2011-05-25-end | realistic | 63 | 10000 | 36.35 | 0.48 | 10 or less | more than 25 | fail line crossed | 71.82 | 0.45 | 90 or more | under 75 | fail line crossed | 71.22 | 31.78 |
-| 2011-05-25-end | realistic | 126 | 10000 | 36.56 | 0.48 | 10 or less | more than 25 | fail line crossed | 73.20 | 0.44 | 90 or more | under 75 | fail line crossed | 72.38 | 32.29 |
-| 2011-05-25-end | realistic | 252 | 10000 | 34.65 | 0.48 | 10 or less | more than 25 | fail line crossed | 77.63 | 0.42 | 90 or more | under 75 | between the lines | 76.87 | 31.04 |
+| 2005-end | spec | 10 | 40000 | 4.78 | 0.11 | 10 or less | more than 25 | pass line met | 83.38 | 0.19 | 90 or more | under 75 | between the lines | 83.38 | 3.28 |
+| 2005-end | spec | 21 | 40000 | 5.04 | 0.11 | 10 or less | more than 25 | pass line met | 87.11 | 0.17 | 90 or more | under 75 | between the lines | 87.11 | 2.86 |
+| 2005-end | spec | 63 | 40000 | 5.51 | 0.11 | 10 or less | more than 25 | pass line met | 91.11 | 0.14 | 90 or more | under 75 | pass line met | 91.11 | 2.56 |
+| 2005-end | spec | 126 | 40000 | 6.08 | 0.12 | 10 or less | more than 25 | pass line met | 92.68 | 0.13 | 90 or more | under 75 | pass line met | 92.68 | 2.62 |
+| 2005-end | spec | 252 | 40000 | 5.99 | 0.12 | 10 or less | more than 25 | pass line met | 94.16 | 0.12 | 90 or more | under 75 | pass line met | 94.16 | 2.31 |
+| 2005-end | realistic | 10 | 40000 | 9.06 | 0.14 | 10 or less | more than 25 | pass line met | 82.49 | 0.19 | 90 or more | under 75 | between the lines | 81.69 | 6.97 |
+| 2005-end | realistic | 21 | 40000 | 9.50 | 0.15 | 10 or less | more than 25 | pass line met | 85.94 | 0.17 | 90 or more | under 75 | between the lines | 85.41 | 6.51 |
+| 2005-end | realistic | 63 | 40000 | 10.49 | 0.15 | 10 or less | more than 25 | between the lines | 89.94 | 0.15 | 90 or more | under 75 | on the 90% line | 89.63 | 6.00 |
+| 2005-end | realistic | 126 | 40000 | 11.21 | 0.16 | 10 or less | more than 25 | between the lines | 91.56 | 0.14 | 90 or more | under 75 | pass line met | 91.30 | 6.13 |
+| 2005-end | realistic | 252 | 40000 | 11.46 | 0.16 | 10 or less | more than 25 | between the lines | 93.25 | 0.13 | 90 or more | under 75 | pass line met | 93.04 | 5.96 |
+| 2011-05-25-end | spec | 10 | 10000 | 29.17 | 0.45 | 10 or less | more than 25 | fail line crossed | 68.24 | 0.47 | 90 or more | under 75 | fail line crossed | 68.24 | 25.36 |
+| 2011-05-25-end | spec | 21 | 10000 | 29.22 | 0.45 | 10 or less | more than 25 | fail line crossed | 71.17 | 0.45 | 90 or more | under 75 | fail line crossed | 71.17 | 24.47 |
+| 2011-05-25-end | spec | 63 | 10000 | 27.35 | 0.45 | 10 or less | more than 25 | fail line crossed | 74.60 | 0.44 | 90 or more | under 75 | on the 75% line | 74.60 | 22.09 |
+| 2011-05-25-end | spec | 126 | 10000 | 26.80 | 0.44 | 10 or less | more than 25 | fail line crossed | 76.40 | 0.42 | 90 or more | under 75 | between the lines | 76.40 | 22.10 |
+| 2011-05-25-end | spec | 252 | 10000 | 24.49 | 0.43 | 10 or less | more than 25 | on the 25% line | 80.67 | 0.39 | 90 or more | under 75 | between the lines | 80.67 | 20.83 |
+| 2011-05-25-end | realistic | 10 | 10000 | 41.34 | 0.49 | 10 or less | more than 25 | fail line crossed | 64.31 | 0.48 | 90 or more | under 75 | fail line crossed | 63.48 | 38.95 |
+| 2011-05-25-end | realistic | 21 | 10000 | 41.70 | 0.49 | 10 or less | more than 25 | fail line crossed | 67.37 | 0.47 | 90 or more | under 75 | fail line crossed | 66.71 | 37.96 |
+| 2011-05-25-end | realistic | 63 | 10000 | 40.95 | 0.49 | 10 or less | more than 25 | fail line crossed | 70.14 | 0.46 | 90 or more | under 75 | fail line crossed | 69.56 | 36.48 |
+| 2011-05-25-end | realistic | 126 | 10000 | 41.90 | 0.49 | 10 or less | more than 25 | fail line crossed | 71.63 | 0.45 | 90 or more | under 75 | fail line crossed | 71.00 | 37.52 |
+| 2011-05-25-end | realistic | 252 | 10000 | 40.40 | 0.49 | 10 or less | more than 25 | fail line crossed | 76.15 | 0.43 | 90 or more | under 75 | between the lines | 75.54 | 36.43 |
 
 ## 2a. How C1 and C2 stand across the block lengths
 
 - Period 2005-end, the period the criteria name. 40000 resamples per row.
-- Spec account, C1, 2005-end: block 10: 3.36% (pass line met); block 21: 3.55% (pass line met); block 63: 4.15% (pass line met); block 126: 4.55% (pass line met); block 252: 4.40% (pass line met). The pass line is met at every block length run.
-- Spec account, C2, 2005-end: block 10: 85.02% (between the lines); block 21: 88.45% (between the lines); block 63: 91.51% (pass line met); block 126: 92.67% (pass line met); block 252: 94.05% (pass line met). The standing depends on the block length, and the criteria name none. This is not a clear pass.
-- Realistic account, C1, 2005-end: block 10: 6.86% (pass line met); block 21: 7.16% (pass line met); block 63: 8.18% (pass line met); block 126: 8.90% (pass line met); block 252: 9.13% (pass line met). The pass line is met at every block length run.
-- Realistic account, C2, 2005-end: block 10: 83.95% (between the lines); block 21: 86.99% (between the lines); block 63: 90.14% (on the 90% line); block 126: 91.41% (pass line met); block 252: 93.00% (pass line met). The standing depends on the block length, and the criteria name none. This is not a clear pass.
+- Spec account, C1, 2005-end: block 10: 4.78% (pass line met); block 21: 5.04% (pass line met); block 63: 5.51% (pass line met); block 126: 6.08% (pass line met); block 252: 5.99% (pass line met). The pass line is met at every block length run.
+- Spec account, C2, 2005-end: block 10: 83.38% (between the lines); block 21: 87.11% (between the lines); block 63: 91.11% (pass line met); block 126: 92.68% (pass line met); block 252: 94.16% (pass line met). The standing depends on the block length, and the criteria name none. This is not a clear pass.
+- Realistic account, C1, 2005-end: block 10: 9.06% (pass line met); block 21: 9.50% (pass line met); block 63: 10.49% (between the lines); block 126: 11.21% (between the lines); block 252: 11.46% (between the lines). The standing depends on the block length, and the criteria name none. This is not a clear pass.
+- Realistic account, C2, 2005-end: block 10: 82.49% (between the lines); block 21: 85.94% (between the lines); block 63: 89.94% (on the 90% line); block 126: 91.56% (pass line met); block 252: 93.25% (pass line met). The standing depends on the block length, and the criteria name none. This is not a clear pass.
 
 ## 2b. The criteria rows seed by seed
 
@@ -92,16 +94,16 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | period | account | mean block | C1 % seed 20261213 | C1 % seed 20261214 | C1 % seed 20261215 | C1 % seed 20261216 | C1 % pooled | C2 % seed 20261213 | C2 % seed 20261214 | C2 % seed 20261215 | C2 % seed 20261216 | C2 % pooled |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2005-end | spec | 10 | 3.69 | 3.35 | 3.26 | 3.12 | 3.36 | 84.90 | 84.92 | 84.77 | 85.50 | 85.02 |
-| 2005-end | spec | 21 | 4.00 | 3.15 | 3.41 | 3.62 | 3.55 | 88.49 | 88.46 | 88.71 | 88.16 | 88.45 |
-| 2005-end | spec | 63 | 3.78 | 4.33 | 4.19 | 4.30 | 4.15 | 91.31 | 91.69 | 91.72 | 91.30 | 91.51 |
-| 2005-end | spec | 126 | 4.36 | 4.71 | 4.87 | 4.26 | 4.55 | 92.57 | 92.43 | 92.66 | 93.04 | 92.67 |
-| 2005-end | spec | 252 | 4.01 | 4.64 | 4.49 | 4.46 | 4.40 | 94.21 | 93.92 | 94.10 | 93.95 | 94.05 |
-| 2005-end | realistic | 10 | 7.18 | 6.76 | 6.74 | 6.76 | 6.86 | 83.94 | 83.91 | 83.72 | 84.23 | 83.95 |
-| 2005-end | realistic | 21 | 7.47 | 6.81 | 6.86 | 7.48 | 7.16 | 86.88 | 87.11 | 87.14 | 86.83 | 86.99 |
-| 2005-end | realistic | 63 | 7.91 | 8.19 | 8.17 | 8.46 | 8.18 | 90.09 | 90.18 | 90.35 | 89.96 | 90.14 |
-| 2005-end | realistic | 126 | 8.24 | 9.43 | 9.17 | 8.76 | 8.90 | 91.42 | 91.08 | 91.44 | 91.71 | 91.41 |
-| 2005-end | realistic | 252 | 9.08 | 9.50 | 9.01 | 8.94 | 9.13 | 93.10 | 92.92 | 93.04 | 92.95 | 93.00 |
+| 2005-end | spec | 10 | 5.08 | 4.83 | 4.64 | 4.58 | 4.78 | 83.18 | 83.09 | 83.34 | 83.90 | 83.38 |
+| 2005-end | spec | 21 | 5.31 | 4.83 | 4.85 | 5.16 | 5.04 | 86.95 | 87.41 | 87.30 | 86.77 | 87.11 |
+| 2005-end | spec | 63 | 5.08 | 5.73 | 5.51 | 5.74 | 5.51 | 91.01 | 91.33 | 91.16 | 90.94 | 91.11 |
+| 2005-end | spec | 126 | 5.68 | 6.30 | 6.44 | 5.91 | 6.08 | 92.66 | 92.35 | 92.80 | 92.91 | 92.68 |
+| 2005-end | spec | 252 | 5.63 | 6.29 | 6.27 | 5.76 | 5.99 | 94.44 | 94.01 | 94.16 | 94.03 | 94.16 |
+| 2005-end | realistic | 10 | 9.37 | 9.14 | 9.02 | 8.72 | 9.06 | 82.56 | 82.15 | 82.47 | 82.79 | 82.49 |
+| 2005-end | realistic | 21 | 9.66 | 9.13 | 9.38 | 9.85 | 9.50 | 85.70 | 86.13 | 86.16 | 85.77 | 85.94 |
+| 2005-end | realistic | 63 | 10.41 | 10.84 | 10.32 | 10.40 | 10.49 | 89.78 | 90.07 | 90.13 | 89.76 | 89.94 |
+| 2005-end | realistic | 126 | 10.72 | 11.72 | 11.49 | 10.90 | 11.21 | 91.61 | 91.16 | 91.57 | 91.90 | 91.56 |
+| 2005-end | realistic | 252 | 11.25 | 12.07 | 11.24 | 11.29 | 11.46 | 93.54 | 93.03 | 93.34 | 93.11 | 93.25 |
 
 ## 2c. A block length from the data (for information)
 
@@ -111,14 +113,14 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | period | account | daily series | automatic mean block, sessions |
 | --- | --- | --- | --- |
-| 2005-end | spec | strategy return | 2.8 |
+| 2005-end | spec | strategy return | 3.0 |
 | 2005-end | spec | SPY return | 7.3 |
-| 2005-end | spec | strategy minus SPY | 9.5 |
-| 2005-end | spec | strategy minus same-volatility mix | 8.9 |
-| 2005-end | realistic | strategy return | 2.8 |
+| 2005-end | spec | strategy minus SPY | 9.6 |
+| 2005-end | spec | strategy minus same-volatility mix | 9.1 |
+| 2005-end | realistic | strategy return | 3.0 |
 | 2005-end | realistic | SPY return | 7.3 |
-| 2005-end | realistic | strategy minus SPY | 9.7 |
-| 2005-end | realistic | strategy minus same-volatility mix | 9.0 |
+| 2005-end | realistic | strategy minus SPY | 9.9 |
+| 2005-end | realistic | strategy minus same-volatility mix | 9.2 |
 
 ## 3a. Intervals: spec account, 2005-end
 
@@ -129,66 +131,66 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | mean block | measure | as it happened | 5% | 25% | 50% | 75% | 95% | share at or below 0 % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 | strategy: return %/yr | 15.25 | 9.01 | 12.68 | 15.25 | 17.93 | 21.84 | - |
-| 10 | strategy: Sharpe above cash | 0.81 | 0.48 | 0.68 | 0.81 | 0.94 | 1.14 | - |
-| 10 | strategy: max drawdown % | -22.87 | -43.34 | -34.52 | -29.64 | -25.69 | -21.34 | - |
-| 10 | minus SPY: return %/yr | 4.96 | 0.08 | 2.89 | 4.92 | 6.97 | 9.96 | 4.74 |
-| 10 | minus SPY: Sharpe above cash | 0.29 | 0.03 | 0.18 | 0.29 | 0.40 | 0.55 | 3.34 |
-| 10 | minus SPY: max drawdown % | 32.33 | -5.12 | 3.14 | 9.31 | 16.12 | 27.25 | 14.98 |
-| 10 | minus same-volatility mix: return %/yr | 5.64 | 0.55 | 3.45 | 5.50 | 7.58 | 10.55 | 3.36 |
-| 10 | minus same-volatility mix: Sharpe above cash | 0.29 | 0.03 | 0.18 | 0.29 | 0.40 | 0.55 | 3.34 |
-| 10 | minus same-volatility mix: max drawdown % | 28.02 | -7.37 | 0.44 | 5.92 | 11.75 | 21.29 | 23.32 |
-| 10 | minus same-exposure mix: return %/yr | 4.33 | -0.88 | 2.09 | 4.24 | 6.40 | 9.57 | 8.87 |
-| 10 | minus same-exposure mix: Sharpe above cash | 0.29 | 0.03 | 0.18 | 0.29 | 0.40 | 0.55 | 3.34 |
-| 10 | minus same-exposure mix: max drawdown % | 36.16 | -2.28 | 6.18 | 12.50 | 19.54 | 30.90 | 8.34 |
-| 21 | strategy: return %/yr | 15.25 | 9.08 | 12.64 | 15.25 | 17.89 | 21.88 | - |
-| 21 | strategy: Sharpe above cash | 0.81 | 0.49 | 0.68 | 0.81 | 0.94 | 1.13 | - |
-| 21 | strategy: max drawdown % | -22.87 | -41.47 | -33.17 | -28.57 | -24.87 | -20.86 | - |
-| 21 | minus SPY: return %/yr | 4.96 | 0.24 | 2.90 | 4.87 | 6.89 | 9.96 | 4.15 |
-| 21 | minus SPY: Sharpe above cash | 0.29 | 0.03 | 0.17 | 0.28 | 0.39 | 0.55 | 3.53 |
-| 21 | minus SPY: max drawdown % | 32.33 | -4.00 | 4.82 | 11.33 | 18.30 | 29.53 | 11.54 |
-| 21 | minus same-volatility mix: return %/yr | 5.64 | 0.48 | 3.32 | 5.39 | 7.46 | 10.55 | 3.55 |
-| 21 | minus same-volatility mix: Sharpe above cash | 0.29 | 0.03 | 0.17 | 0.28 | 0.39 | 0.55 | 3.53 |
-| 21 | minus same-volatility mix: max drawdown % | 28.02 | -5.71 | 2.32 | 7.92 | 13.66 | 22.91 | 16.90 |
-| 21 | minus same-exposure mix: return %/yr | 4.33 | -0.72 | 2.06 | 4.14 | 6.28 | 9.53 | 8.32 |
-| 21 | minus same-exposure mix: Sharpe above cash | 0.29 | 0.03 | 0.17 | 0.28 | 0.39 | 0.55 | 3.53 |
-| 21 | minus same-exposure mix: max drawdown % | 36.16 | -1.20 | 7.79 | 14.63 | 21.77 | 33.19 | 6.54 |
-| 63 | strategy: return %/yr | 15.25 | 9.10 | 12.67 | 15.23 | 17.89 | 21.90 | - |
-| 63 | strategy: Sharpe above cash | 0.81 | 0.50 | 0.68 | 0.81 | 0.93 | 1.10 | - |
-| 63 | strategy: max drawdown % | -22.87 | -39.09 | -31.34 | -27.20 | -23.80 | -20.26 | - |
-| 63 | minus SPY: return %/yr | 4.96 | 0.30 | 2.90 | 4.82 | 6.92 | 10.04 | 3.96 |
-| 63 | minus SPY: Sharpe above cash | 0.29 | 0.01 | 0.16 | 0.27 | 0.39 | 0.55 | 4.14 |
-| 63 | minus SPY: max drawdown % | 32.33 | -2.55 | 7.35 | 14.93 | 23.19 | 34.90 | 8.49 |
-| 63 | minus same-volatility mix: return %/yr | 5.64 | 0.26 | 3.12 | 5.22 | 7.40 | 10.59 | 4.15 |
-| 63 | minus same-volatility mix: Sharpe above cash | 0.29 | 0.01 | 0.16 | 0.27 | 0.39 | 0.55 | 4.14 |
-| 63 | minus same-volatility mix: max drawdown % | 28.02 | -3.36 | 5.27 | 11.36 | 17.72 | 26.99 | 10.15 |
-| 63 | minus same-exposure mix: return %/yr | 4.33 | -0.76 | 1.95 | 3.99 | 6.22 | 9.55 | 8.39 |
-| 63 | minus same-exposure mix: Sharpe above cash | 0.29 | 0.01 | 0.16 | 0.27 | 0.39 | 0.55 | 4.14 |
-| 63 | minus same-exposure mix: max drawdown % | 36.16 | 0.22 | 10.50 | 18.33 | 26.48 | 37.85 | 4.77 |
-| 126 | strategy: return %/yr | 15.25 | 9.19 | 12.70 | 15.21 | 17.86 | 21.78 | - |
-| 126 | strategy: Sharpe above cash | 0.81 | 0.51 | 0.69 | 0.81 | 0.92 | 1.08 | - |
-| 126 | strategy: max drawdown % | -22.87 | -37.17 | -30.14 | -26.29 | -23.05 | -20.27 | - |
-| 126 | minus SPY: return %/yr | 4.96 | 0.22 | 2.84 | 4.82 | 6.90 | 10.25 | 4.15 |
-| 126 | minus SPY: Sharpe above cash | 0.29 | 0.01 | 0.16 | 0.27 | 0.38 | 0.55 | 4.54 |
-| 126 | minus SPY: max drawdown % | 32.33 | -1.76 | 8.77 | 18.34 | 26.98 | 37.41 | 7.32 |
-| 126 | minus same-volatility mix: return %/yr | 5.64 | 0.14 | 2.99 | 5.17 | 7.36 | 10.71 | 4.55 |
-| 126 | minus same-volatility mix: Sharpe above cash | 0.29 | 0.01 | 0.16 | 0.27 | 0.38 | 0.55 | 4.54 |
-| 126 | minus same-volatility mix: max drawdown % | 28.02 | -2.06 | 6.99 | 14.06 | 20.95 | 29.69 | 7.79 |
-| 126 | minus same-exposure mix: return %/yr | 4.33 | -0.84 | 1.81 | 3.93 | 6.20 | 9.78 | 9.32 |
-| 126 | minus same-exposure mix: Sharpe above cash | 0.29 | 0.01 | 0.16 | 0.27 | 0.38 | 0.55 | 4.54 |
-| 126 | minus same-exposure mix: max drawdown % | 36.16 | 1.01 | 12.04 | 21.47 | 30.21 | 40.32 | 3.96 |
-| 252 | strategy: return %/yr | 15.25 | 9.75 | 12.89 | 15.23 | 17.64 | 21.20 | - |
-| 252 | strategy: Sharpe above cash | 0.81 | 0.54 | 0.70 | 0.81 | 0.91 | 1.05 | - |
-| 252 | strategy: max drawdown % | -22.87 | -34.70 | -28.51 | -24.81 | -22.80 | -20.30 | - |
-| 252 | minus SPY: return %/yr | 4.96 | 0.23 | 2.81 | 4.79 | 6.92 | 10.32 | 4.12 |
-| 252 | minus SPY: Sharpe above cash | 0.29 | 0.01 | 0.16 | 0.28 | 0.38 | 0.54 | 4.40 |
-| 252 | minus SPY: max drawdown % | 32.33 | -0.76 | 10.76 | 22.85 | 30.15 | 38.52 | 5.96 |
-| 252 | minus same-volatility mix: return %/yr | 5.64 | 0.16 | 2.98 | 5.21 | 7.43 | 10.72 | 4.40 |
-| 252 | minus same-volatility mix: Sharpe above cash | 0.29 | 0.01 | 0.16 | 0.28 | 0.38 | 0.54 | 4.39 |
-| 252 | minus same-volatility mix: max drawdown % | 28.02 | -0.67 | 8.99 | 17.26 | 24.19 | 31.40 | 5.83 |
-| 252 | minus same-exposure mix: return %/yr | 4.33 | -0.93 | 1.71 | 3.92 | 6.26 | 9.93 | 10.05 |
-| 252 | minus same-exposure mix: Sharpe above cash | 0.29 | 0.01 | 0.16 | 0.28 | 0.38 | 0.54 | 4.40 |
-| 252 | minus same-exposure mix: max drawdown % | 36.16 | 2.15 | 13.92 | 25.70 | 33.39 | 41.27 | 3.05 |
+| 10 | strategy: return %/yr | 14.82 | 8.60 | 12.27 | 14.82 | 17.49 | 21.38 | - |
+| 10 | strategy: Sharpe above cash | 0.78 | 0.46 | 0.65 | 0.78 | 0.92 | 1.11 | - |
+| 10 | strategy: max drawdown % | -22.16 | -44.14 | -35.13 | -30.16 | -26.14 | -21.70 | - |
+| 10 | minus SPY: return %/yr | 4.52 | -0.35 | 2.45 | 4.48 | 6.52 | 9.53 | 6.42 |
+| 10 | minus SPY: Sharpe above cash | 0.27 | 0.00 | 0.16 | 0.26 | 0.37 | 0.53 | 4.76 |
+| 10 | minus SPY: max drawdown % | 33.04 | -5.72 | 2.64 | 8.80 | 15.58 | 26.73 | 16.62 |
+| 10 | minus same-volatility mix: return %/yr | 5.18 | 0.07 | 2.99 | 5.04 | 7.12 | 10.10 | 4.78 |
+| 10 | minus same-volatility mix: Sharpe above cash | 0.27 | 0.00 | 0.16 | 0.26 | 0.37 | 0.53 | 4.76 |
+| 10 | minus same-volatility mix: max drawdown % | 28.90 | -7.81 | 0.02 | 5.53 | 11.39 | 21.03 | 24.91 |
+| 10 | minus same-exposure mix: return %/yr | 3.86 | -1.39 | 1.61 | 3.76 | 5.93 | 9.11 | 11.76 |
+| 10 | minus same-exposure mix: Sharpe above cash | 0.27 | 0.00 | 0.16 | 0.26 | 0.37 | 0.53 | 4.76 |
+| 10 | minus same-exposure mix: max drawdown % | 37.13 | -2.69 | 5.83 | 12.20 | 19.28 | 30.65 | 9.08 |
+| 21 | strategy: return %/yr | 14.82 | 8.73 | 12.23 | 14.80 | 17.43 | 21.38 | - |
+| 21 | strategy: Sharpe above cash | 0.78 | 0.47 | 0.65 | 0.78 | 0.91 | 1.10 | - |
+| 21 | strategy: max drawdown % | -22.16 | -42.21 | -33.74 | -29.11 | -25.29 | -21.12 | - |
+| 21 | minus SPY: return %/yr | 4.52 | -0.22 | 2.48 | 4.43 | 6.46 | 9.51 | 5.91 |
+| 21 | minus SPY: Sharpe above cash | 0.27 | -0.00 | 0.15 | 0.26 | 0.37 | 0.53 | 5.02 |
+| 21 | minus SPY: max drawdown % | 33.04 | -4.57 | 4.27 | 10.85 | 17.83 | 29.10 | 12.89 |
+| 21 | minus same-volatility mix: return %/yr | 5.18 | -0.01 | 2.86 | 4.91 | 7.01 | 10.09 | 5.04 |
+| 21 | minus same-volatility mix: Sharpe above cash | 0.27 | -0.00 | 0.15 | 0.26 | 0.37 | 0.53 | 5.02 |
+| 21 | minus same-volatility mix: max drawdown % | 28.90 | -6.19 | 1.92 | 7.56 | 13.37 | 22.68 | 18.32 |
+| 21 | minus same-exposure mix: return %/yr | 3.86 | -1.26 | 1.58 | 3.67 | 5.81 | 9.07 | 11.38 |
+| 21 | minus same-exposure mix: Sharpe above cash | 0.27 | -0.00 | 0.15 | 0.26 | 0.37 | 0.53 | 5.02 |
+| 21 | minus same-exposure mix: max drawdown % | 37.13 | -1.59 | 7.48 | 14.36 | 21.52 | 32.97 | 7.05 |
+| 63 | strategy: return %/yr | 14.82 | 8.82 | 12.30 | 14.81 | 17.37 | 21.27 | - |
+| 63 | strategy: Sharpe above cash | 0.78 | 0.48 | 0.66 | 0.79 | 0.90 | 1.08 | - |
+| 63 | strategy: max drawdown % | -22.16 | -39.35 | -31.61 | -27.44 | -24.02 | -20.47 | - |
+| 63 | minus SPY: return %/yr | 4.52 | -0.06 | 2.48 | 4.39 | 6.45 | 9.55 | 5.25 |
+| 63 | minus SPY: Sharpe above cash | 0.27 | -0.01 | 0.14 | 0.25 | 0.36 | 0.52 | 5.51 |
+| 63 | minus SPY: max drawdown % | 33.04 | -2.77 | 7.11 | 14.68 | 22.96 | 34.65 | 8.89 |
+| 63 | minus same-volatility mix: return %/yr | 5.18 | -0.14 | 2.69 | 4.77 | 6.91 | 10.08 | 5.51 |
+| 63 | minus same-volatility mix: Sharpe above cash | 0.27 | -0.01 | 0.14 | 0.25 | 0.36 | 0.52 | 5.51 |
+| 63 | minus same-volatility mix: max drawdown % | 28.90 | -3.40 | 5.19 | 11.31 | 17.62 | 26.88 | 10.39 |
+| 63 | minus same-exposure mix: return %/yr | 3.86 | -1.22 | 1.48 | 3.52 | 5.75 | 9.09 | 11.51 |
+| 63 | minus same-exposure mix: Sharpe above cash | 0.27 | -0.01 | 0.14 | 0.25 | 0.36 | 0.52 | 5.51 |
+| 63 | minus same-exposure mix: max drawdown % | 37.13 | 0.17 | 10.49 | 18.34 | 26.48 | 37.85 | 4.81 |
+| 126 | strategy: return %/yr | 14.82 | 8.93 | 12.35 | 14.78 | 17.34 | 21.16 | - |
+| 126 | strategy: Sharpe above cash | 0.78 | 0.49 | 0.67 | 0.78 | 0.90 | 1.05 | - |
+| 126 | strategy: max drawdown % | -22.16 | -37.14 | -30.22 | -26.35 | -23.13 | -20.27 | - |
+| 126 | minus SPY: return %/yr | 4.52 | -0.09 | 2.47 | 4.40 | 6.43 | 9.66 | 5.38 |
+| 126 | minus SPY: Sharpe above cash | 0.27 | -0.01 | 0.14 | 0.25 | 0.36 | 0.52 | 6.06 |
+| 126 | minus SPY: max drawdown % | 33.04 | -1.73 | 8.69 | 18.26 | 26.81 | 37.42 | 7.32 |
+| 126 | minus same-volatility mix: return %/yr | 5.18 | -0.26 | 2.59 | 4.73 | 6.87 | 10.10 | 6.08 |
+| 126 | minus same-volatility mix: Sharpe above cash | 0.27 | -0.01 | 0.14 | 0.25 | 0.36 | 0.52 | 6.06 |
+| 126 | minus same-volatility mix: max drawdown % | 28.90 | -1.94 | 7.13 | 14.13 | 21.06 | 29.89 | 7.67 |
+| 126 | minus same-exposure mix: return %/yr | 3.86 | -1.31 | 1.37 | 3.45 | 5.69 | 9.18 | 12.32 |
+| 126 | minus same-exposure mix: Sharpe above cash | 0.27 | -0.01 | 0.14 | 0.25 | 0.36 | 0.52 | 6.06 |
+| 126 | minus same-exposure mix: max drawdown % | 37.13 | 1.25 | 12.30 | 21.67 | 30.32 | 40.49 | 3.73 |
+| 252 | strategy: return %/yr | 14.82 | 9.48 | 12.53 | 14.79 | 17.12 | 20.58 | - |
+| 252 | strategy: Sharpe above cash | 0.78 | 0.52 | 0.68 | 0.78 | 0.89 | 1.03 | - |
+| 252 | strategy: max drawdown % | -22.16 | -34.54 | -28.47 | -24.78 | -22.16 | -20.23 | - |
+| 252 | minus SPY: return %/yr | 4.52 | -0.05 | 2.46 | 4.36 | 6.42 | 9.66 | 5.23 |
+| 252 | minus SPY: Sharpe above cash | 0.27 | -0.01 | 0.14 | 0.25 | 0.36 | 0.50 | 5.97 |
+| 252 | minus SPY: max drawdown % | 33.04 | -0.79 | 10.77 | 22.85 | 30.24 | 38.72 | 5.84 |
+| 252 | minus same-volatility mix: return %/yr | 5.18 | -0.23 | 2.60 | 4.77 | 6.91 | 10.04 | 5.99 |
+| 252 | minus same-volatility mix: Sharpe above cash | 0.27 | -0.01 | 0.14 | 0.25 | 0.36 | 0.50 | 5.97 |
+| 252 | minus same-volatility mix: max drawdown % | 28.90 | -0.41 | 9.26 | 17.48 | 24.43 | 31.70 | 5.57 |
+| 252 | minus same-exposure mix: return %/yr | 3.86 | -1.32 | 1.30 | 3.44 | 5.74 | 9.28 | 12.89 |
+| 252 | minus same-exposure mix: Sharpe above cash | 0.27 | -0.01 | 0.14 | 0.25 | 0.36 | 0.50 | 5.97 |
+| 252 | minus same-exposure mix: max drawdown % | 37.13 | 2.39 | 14.27 | 26.11 | 33.71 | 41.73 | 2.83 |
 
 ## 3b. Intervals: realistic account, 2005-end
 
@@ -199,66 +201,66 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | mean block | measure | as it happened | 5% | 25% | 50% | 75% | 95% | share at or below 0 % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 | strategy: return %/yr | 13.66 | 7.61 | 11.18 | 13.66 | 16.23 | 20.00 | - |
-| 10 | strategy: Sharpe above cash | 0.74 | 0.41 | 0.61 | 0.74 | 0.88 | 1.07 | - |
-| 10 | strategy: max drawdown % | -23.33 | -44.42 | -35.27 | -30.21 | -26.11 | -21.58 | - |
-| 10 | minus SPY: return %/yr | 3.65 | -1.12 | 1.62 | 3.61 | 5.61 | 8.52 | 10.66 |
-| 10 | minus SPY: Sharpe above cash | 0.24 | -0.02 | 0.13 | 0.23 | 0.34 | 0.50 | 6.93 |
-| 10 | minus SPY: max drawdown % | 32.06 | -5.60 | 2.78 | 9.00 | 15.87 | 27.02 | 16.05 |
-| 10 | minus same-volatility mix: return %/yr | 4.46 | -0.45 | 2.35 | 4.32 | 6.33 | 9.19 | 6.86 |
-| 10 | minus same-volatility mix: Sharpe above cash | 0.24 | -0.02 | 0.13 | 0.23 | 0.34 | 0.50 | 6.84 |
-| 10 | minus same-volatility mix: max drawdown % | 26.84 | -8.56 | -0.59 | 4.90 | 10.71 | 20.19 | 27.36 |
-| 10 | minus same-exposure mix: return %/yr | 3.39 | -1.65 | 1.22 | 3.31 | 5.39 | 8.45 | 13.98 |
-| 10 | minus same-exposure mix: Sharpe above cash | 0.25 | -0.02 | 0.14 | 0.24 | 0.35 | 0.51 | 6.06 |
-| 10 | minus same-exposure mix: max drawdown % | 35.23 | -3.17 | 5.39 | 11.75 | 18.80 | 30.19 | 9.94 |
-| 21 | strategy: return %/yr | 13.66 | 7.72 | 11.14 | 13.65 | 16.19 | 20.01 | - |
-| 21 | strategy: Sharpe above cash | 0.74 | 0.42 | 0.61 | 0.74 | 0.87 | 1.06 | - |
-| 21 | strategy: max drawdown % | -23.33 | -42.79 | -34.10 | -29.25 | -25.35 | -21.16 | - |
-| 21 | minus SPY: return %/yr | 3.65 | -0.97 | 1.63 | 3.56 | 5.53 | 8.54 | 10.12 |
-| 21 | minus SPY: Sharpe above cash | 0.24 | -0.03 | 0.12 | 0.23 | 0.33 | 0.50 | 7.27 |
-| 21 | minus SPY: max drawdown % | 32.06 | -4.73 | 4.27 | 10.85 | 17.88 | 29.22 | 13.01 |
-| 21 | minus same-volatility mix: return %/yr | 4.46 | -0.51 | 2.22 | 4.22 | 6.22 | 9.20 | 7.16 |
-| 21 | minus same-volatility mix: Sharpe above cash | 0.24 | -0.03 | 0.12 | 0.23 | 0.34 | 0.50 | 7.14 |
-| 21 | minus same-volatility mix: max drawdown % | 26.84 | -7.23 | 1.08 | 6.73 | 12.51 | 21.75 | 21.01 |
-| 21 | minus same-exposure mix: return %/yr | 3.39 | -1.52 | 1.20 | 3.21 | 5.27 | 8.43 | 13.75 |
-| 21 | minus same-exposure mix: Sharpe above cash | 0.25 | -0.02 | 0.13 | 0.24 | 0.34 | 0.51 | 6.46 |
-| 21 | minus same-exposure mix: max drawdown % | 35.23 | -2.38 | 6.82 | 13.68 | 20.88 | 32.31 | 8.19 |
-| 63 | strategy: return %/yr | 13.66 | 7.75 | 11.19 | 13.64 | 16.18 | 19.99 | - |
-| 63 | strategy: Sharpe above cash | 0.74 | 0.43 | 0.61 | 0.74 | 0.86 | 1.04 | - |
-| 63 | strategy: max drawdown % | -23.33 | -40.56 | -32.42 | -28.00 | -24.42 | -20.42 | - |
-| 63 | minus SPY: return %/yr | 3.65 | -0.89 | 1.64 | 3.50 | 5.56 | 8.63 | 9.80 |
-| 63 | minus SPY: Sharpe above cash | 0.24 | -0.04 | 0.11 | 0.22 | 0.33 | 0.49 | 8.54 |
-| 63 | minus SPY: max drawdown % | 32.06 | -3.48 | 6.65 | 14.30 | 22.68 | 34.49 | 9.86 |
-| 63 | minus same-volatility mix: return %/yr | 4.46 | -0.68 | 2.06 | 4.06 | 6.17 | 9.26 | 8.18 |
-| 63 | minus same-volatility mix: Sharpe above cash | 0.24 | -0.04 | 0.11 | 0.22 | 0.33 | 0.50 | 8.17 |
-| 63 | minus same-volatility mix: max drawdown % | 26.84 | -5.10 | 3.85 | 10.03 | 16.38 | 25.69 | 13.60 |
-| 63 | minus same-exposure mix: return %/yr | 3.39 | -1.52 | 1.10 | 3.07 | 5.23 | 8.46 | 14.02 |
-| 63 | minus same-exposure mix: Sharpe above cash | 0.25 | -0.03 | 0.12 | 0.23 | 0.34 | 0.50 | 7.38 |
-| 63 | minus same-exposure mix: max drawdown % | 35.23 | -1.17 | 9.27 | 17.13 | 25.36 | 36.90 | 6.30 |
-| 126 | strategy: return %/yr | 13.66 | 7.84 | 11.22 | 13.62 | 16.15 | 19.87 | - |
-| 126 | strategy: Sharpe above cash | 0.74 | 0.44 | 0.62 | 0.74 | 0.86 | 1.02 | - |
-| 126 | strategy: max drawdown % | -23.33 | -38.66 | -31.19 | -27.15 | -23.75 | -20.17 | - |
-| 126 | minus SPY: return %/yr | 3.65 | -0.95 | 1.57 | 3.51 | 5.54 | 8.83 | 10.35 |
-| 126 | minus SPY: Sharpe above cash | 0.24 | -0.05 | 0.10 | 0.22 | 0.33 | 0.49 | 9.35 |
-| 126 | minus SPY: max drawdown % | 32.06 | -2.74 | 8.00 | 17.57 | 26.48 | 37.04 | 8.59 |
-| 126 | minus same-volatility mix: return %/yr | 4.46 | -0.80 | 1.93 | 4.03 | 6.15 | 9.37 | 8.90 |
-| 126 | minus same-volatility mix: Sharpe above cash | 0.24 | -0.04 | 0.11 | 0.22 | 0.33 | 0.49 | 8.88 |
-| 126 | minus same-volatility mix: max drawdown % | 26.84 | -3.72 | 5.56 | 12.63 | 19.58 | 28.42 | 10.52 |
-| 126 | minus same-exposure mix: return %/yr | 3.39 | -1.59 | 0.99 | 3.02 | 5.20 | 8.65 | 15.29 |
-| 126 | minus same-exposure mix: Sharpe above cash | 0.25 | -0.04 | 0.11 | 0.23 | 0.34 | 0.50 | 8.02 |
-| 126 | minus same-exposure mix: max drawdown % | 35.23 | -0.33 | 10.77 | 20.18 | 29.01 | 39.35 | 5.31 |
-| 252 | strategy: return %/yr | 13.66 | 8.38 | 11.41 | 13.64 | 15.94 | 19.36 | - |
-| 252 | strategy: Sharpe above cash | 0.74 | 0.47 | 0.63 | 0.74 | 0.84 | 0.99 | - |
-| 252 | strategy: max drawdown % | -23.33 | -36.09 | -29.55 | -25.64 | -23.33 | -20.17 | - |
-| 252 | minus SPY: return %/yr | 3.65 | -0.96 | 1.53 | 3.48 | 5.57 | 8.92 | 10.66 |
-| 252 | minus SPY: Sharpe above cash | 0.24 | -0.05 | 0.10 | 0.22 | 0.33 | 0.48 | 9.64 |
-| 252 | minus SPY: max drawdown % | 32.06 | -1.56 | 9.99 | 22.09 | 29.70 | 38.22 | 7.00 |
-| 252 | minus same-volatility mix: return %/yr | 4.46 | -0.80 | 1.91 | 4.06 | 6.20 | 9.36 | 9.13 |
-| 252 | minus same-volatility mix: Sharpe above cash | 0.24 | -0.04 | 0.10 | 0.22 | 0.33 | 0.49 | 9.13 |
-| 252 | minus same-volatility mix: max drawdown % | 26.84 | -2.21 | 7.61 | 15.80 | 22.79 | 30.07 | 8.00 |
-| 252 | minus same-exposure mix: return %/yr | 3.39 | -1.66 | 0.89 | 3.02 | 5.25 | 8.77 | 16.18 |
-| 252 | minus same-exposure mix: Sharpe above cash | 0.25 | -0.04 | 0.11 | 0.23 | 0.34 | 0.49 | 8.18 |
-| 252 | minus same-exposure mix: max drawdown % | 35.23 | 1.03 | 12.74 | 24.29 | 32.23 | 40.32 | 4.08 |
+| 10 | strategy: return %/yr | 13.23 | 7.23 | 10.77 | 13.23 | 15.80 | 19.54 | - |
+| 10 | strategy: Sharpe above cash | 0.72 | 0.39 | 0.58 | 0.72 | 0.85 | 1.04 | - |
+| 10 | strategy: max drawdown % | -22.63 | -45.20 | -35.82 | -30.60 | -26.43 | -21.84 | - |
+| 10 | minus SPY: return %/yr | 3.22 | -1.55 | 1.20 | 3.17 | 5.17 | 8.11 | 13.61 |
+| 10 | minus SPY: Sharpe above cash | 0.22 | -0.05 | 0.10 | 0.21 | 0.32 | 0.47 | 9.16 |
+| 10 | minus SPY: max drawdown % | 32.76 | -6.16 | 2.36 | 8.60 | 15.46 | 26.62 | 17.51 |
+| 10 | minus same-volatility mix: return %/yr | 4.03 | -0.90 | 1.92 | 3.89 | 5.89 | 8.75 | 9.06 |
+| 10 | minus same-volatility mix: Sharpe above cash | 0.22 | -0.05 | 0.10 | 0.21 | 0.32 | 0.47 | 9.03 |
+| 10 | minus same-volatility mix: max drawdown % | 27.57 | -9.04 | -1.04 | 4.50 | 10.31 | 19.78 | 29.20 |
+| 10 | minus same-exposure mix: return %/yr | 2.94 | -2.13 | 0.77 | 2.86 | 4.95 | 8.03 | 17.74 |
+| 10 | minus same-exposure mix: Sharpe above cash | 0.23 | -0.04 | 0.11 | 0.22 | 0.33 | 0.48 | 8.09 |
+| 10 | minus same-exposure mix: max drawdown % | 36.14 | -3.53 | 5.16 | 11.55 | 18.59 | 29.96 | 10.66 |
+| 21 | strategy: return %/yr | 13.23 | 7.36 | 10.74 | 13.22 | 15.75 | 19.54 | - |
+| 21 | strategy: Sharpe above cash | 0.72 | 0.40 | 0.58 | 0.72 | 0.85 | 1.04 | - |
+| 21 | strategy: max drawdown % | -22.63 | -43.59 | -34.57 | -29.68 | -25.73 | -21.35 | - |
+| 21 | minus SPY: return %/yr | 3.22 | -1.41 | 1.20 | 3.13 | 5.10 | 8.10 | 13.20 |
+| 21 | minus SPY: Sharpe above cash | 0.22 | -0.05 | 0.10 | 0.20 | 0.31 | 0.47 | 9.64 |
+| 21 | minus SPY: max drawdown % | 32.76 | -5.26 | 3.84 | 10.52 | 17.52 | 28.93 | 14.06 |
+| 21 | minus same-volatility mix: return %/yr | 4.03 | -0.97 | 1.80 | 3.78 | 5.79 | 8.76 | 9.50 |
+| 21 | minus same-volatility mix: Sharpe above cash | 0.22 | -0.05 | 0.10 | 0.20 | 0.31 | 0.47 | 9.46 |
+| 21 | minus same-volatility mix: max drawdown % | 27.57 | -7.72 | 0.69 | 6.35 | 12.16 | 21.44 | 22.50 |
+| 21 | minus same-exposure mix: return %/yr | 2.94 | -2.00 | 0.75 | 2.77 | 4.84 | 7.99 | 17.53 |
+| 21 | minus same-exposure mix: Sharpe above cash | 0.23 | -0.04 | 0.11 | 0.21 | 0.32 | 0.48 | 8.52 |
+| 21 | minus same-exposure mix: max drawdown % | 36.14 | -2.70 | 6.56 | 13.48 | 20.66 | 32.13 | 8.70 |
+| 63 | strategy: return %/yr | 13.23 | 7.46 | 10.82 | 13.22 | 15.69 | 19.41 | - |
+| 63 | strategy: Sharpe above cash | 0.72 | 0.41 | 0.59 | 0.72 | 0.84 | 1.01 | - |
+| 63 | strategy: max drawdown % | -22.63 | -40.77 | -32.59 | -28.15 | -24.57 | -20.82 | - |
+| 63 | minus SPY: return %/yr | 3.22 | -1.26 | 1.21 | 3.08 | 5.12 | 8.17 | 12.73 |
+| 63 | minus SPY: Sharpe above cash | 0.22 | -0.06 | 0.09 | 0.20 | 0.31 | 0.47 | 10.89 |
+| 63 | minus SPY: max drawdown % | 32.76 | -3.65 | 6.47 | 14.14 | 22.49 | 34.29 | 10.06 |
+| 63 | minus same-volatility mix: return %/yr | 4.03 | -1.06 | 1.65 | 3.64 | 5.73 | 8.77 | 10.49 |
+| 63 | minus same-volatility mix: Sharpe above cash | 0.22 | -0.06 | 0.09 | 0.20 | 0.31 | 0.47 | 10.47 |
+| 63 | minus same-volatility mix: max drawdown % | 27.57 | -5.16 | 3.74 | 9.90 | 16.24 | 25.53 | 13.92 |
+| 63 | minus same-exposure mix: return %/yr | 2.94 | -1.94 | 0.65 | 2.63 | 4.80 | 8.03 | 18.14 |
+| 63 | minus same-exposure mix: Sharpe above cash | 0.23 | -0.05 | 0.10 | 0.21 | 0.32 | 0.48 | 9.45 |
+| 63 | minus same-exposure mix: max drawdown % | 36.14 | -1.12 | 9.32 | 17.23 | 25.40 | 36.89 | 6.23 |
+| 126 | strategy: return %/yr | 13.23 | 7.59 | 10.87 | 13.19 | 15.63 | 19.32 | - |
+| 126 | strategy: Sharpe above cash | 0.72 | 0.42 | 0.60 | 0.72 | 0.83 | 0.99 | - |
+| 126 | strategy: max drawdown % | -22.63 | -38.60 | -31.19 | -27.12 | -23.75 | -20.70 | - |
+| 126 | minus SPY: return %/yr | 3.22 | -1.29 | 1.20 | 3.09 | 5.08 | 8.27 | 13.00 |
+| 126 | minus SPY: Sharpe above cash | 0.22 | -0.07 | 0.08 | 0.19 | 0.30 | 0.47 | 11.73 |
+| 126 | minus SPY: max drawdown % | 32.76 | -2.60 | 8.04 | 17.60 | 26.33 | 37.02 | 8.44 |
+| 126 | minus same-volatility mix: return %/yr | 4.03 | -1.16 | 1.56 | 3.62 | 5.68 | 8.80 | 11.21 |
+| 126 | minus same-volatility mix: Sharpe above cash | 0.22 | -0.06 | 0.08 | 0.20 | 0.31 | 0.47 | 11.19 |
+| 126 | minus same-volatility mix: max drawdown % | 27.57 | -3.64 | 5.63 | 12.66 | 19.59 | 28.47 | 10.50 |
+| 126 | minus same-exposure mix: return %/yr | 2.94 | -2.02 | 0.58 | 2.58 | 4.73 | 8.10 | 19.10 |
+| 126 | minus same-exposure mix: Sharpe above cash | 0.23 | -0.06 | 0.09 | 0.20 | 0.31 | 0.47 | 10.04 |
+| 126 | minus same-exposure mix: max drawdown % | 36.14 | -0.05 | 11.05 | 20.40 | 29.10 | 39.50 | 5.04 |
+| 252 | strategy: return %/yr | 13.23 | 8.11 | 11.04 | 13.19 | 15.44 | 18.76 | - |
+| 252 | strategy: Sharpe above cash | 0.72 | 0.45 | 0.61 | 0.72 | 0.82 | 0.96 | - |
+| 252 | strategy: max drawdown % | -22.63 | -35.93 | -29.45 | -25.55 | -22.63 | -20.47 | - |
+| 252 | minus SPY: return %/yr | 3.22 | -1.28 | 1.18 | 3.05 | 5.08 | 8.30 | 13.17 |
+| 252 | minus SPY: Sharpe above cash | 0.22 | -0.07 | 0.08 | 0.20 | 0.31 | 0.46 | 11.95 |
+| 252 | minus SPY: max drawdown % | 32.76 | -1.58 | 10.06 | 22.16 | 29.70 | 38.41 | 6.74 |
+| 252 | minus same-volatility mix: return %/yr | 4.03 | -1.17 | 1.55 | 3.64 | 5.72 | 8.75 | 11.46 |
+| 252 | minus same-volatility mix: Sharpe above cash | 0.22 | -0.07 | 0.09 | 0.20 | 0.31 | 0.46 | 11.45 |
+| 252 | minus same-volatility mix: max drawdown % | 27.57 | -1.98 | 7.81 | 15.95 | 22.92 | 30.18 | 7.74 |
+| 252 | minus same-exposure mix: return %/yr | 2.94 | -2.04 | 0.52 | 2.57 | 4.77 | 8.16 | 19.76 |
+| 252 | minus same-exposure mix: Sharpe above cash | 0.23 | -0.05 | 0.10 | 0.21 | 0.31 | 0.46 | 10.18 |
+| 252 | minus same-exposure mix: max drawdown % | 36.14 | 1.21 | 13.10 | 24.66 | 32.51 | 40.65 | 3.82 |
 
 ## 3c. Intervals: spec account, 2011-05-25-end
 
@@ -269,66 +271,66 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | mean block | measure | as it happened | 5% | 25% | 50% | 75% | 95% | share at or below 0 % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 | strategy: return %/yr | 15.11 | 8.01 | 12.12 | 15.12 | 18.17 | 22.53 | - |
-| 10 | strategy: Sharpe above cash | 0.85 | 0.45 | 0.69 | 0.85 | 1.01 | 1.24 | - |
-| 10 | strategy: max drawdown % | -22.87 | -39.78 | -31.01 | -26.28 | -22.70 | -18.54 | - |
-| 10 | minus SPY: return %/yr | 1.79 | -3.28 | -0.38 | 1.72 | 3.88 | 6.98 | 28.86 |
-| 10 | minus SPY: Sharpe above cash | 0.13 | -0.17 | -0.00 | 0.12 | 0.24 | 0.42 | 25.30 |
-| 10 | minus SPY: max drawdown % | 10.85 | -8.32 | -1.06 | 4.25 | 10.42 | 19.43 | 30.09 |
-| 10 | minus same-volatility mix: return %/yr | 2.43 | -3.09 | -0.03 | 2.23 | 4.42 | 7.73 | 25.31 |
-| 10 | minus same-volatility mix: Sharpe above cash | 0.13 | -0.17 | -0.00 | 0.12 | 0.24 | 0.42 | 25.30 |
-| 10 | minus same-volatility mix: max drawdown % | 9.07 | -9.20 | -2.04 | 2.73 | 7.99 | 15.62 | 35.46 |
-| 10 | minus same-exposure mix: return %/yr | 0.65 | -4.87 | -1.70 | 0.48 | 2.80 | 6.08 | 44.16 |
-| 10 | minus same-exposure mix: Sharpe above cash | 0.13 | -0.17 | -0.00 | 0.12 | 0.24 | 0.42 | 25.30 |
-| 10 | minus same-exposure mix: max drawdown % | 13.99 | -5.75 | 1.61 | 7.29 | 13.79 | 23.15 | 18.63 |
-| 21 | strategy: return %/yr | 15.11 | 8.05 | 12.17 | 15.16 | 18.14 | 22.48 | - |
-| 21 | strategy: Sharpe above cash | 0.85 | 0.46 | 0.69 | 0.86 | 1.01 | 1.23 | - |
-| 21 | strategy: max drawdown % | -22.87 | -38.57 | -30.32 | -25.83 | -22.27 | -18.37 | - |
-| 21 | minus SPY: return %/yr | 1.79 | -3.09 | -0.29 | 1.77 | 3.79 | 6.84 | 28.20 |
-| 21 | minus SPY: Sharpe above cash | 0.13 | -0.17 | -0.00 | 0.12 | 0.24 | 0.41 | 25.66 |
-| 21 | minus SPY: max drawdown % | 10.85 | -7.91 | -0.47 | 5.35 | 11.81 | 20.32 | 26.89 |
-| 21 | minus same-volatility mix: return %/yr | 2.43 | -3.10 | -0.08 | 2.14 | 4.42 | 7.59 | 25.67 |
-| 21 | minus same-volatility mix: Sharpe above cash | 0.13 | -0.17 | -0.00 | 0.12 | 0.24 | 0.41 | 25.66 |
-| 21 | minus same-volatility mix: max drawdown % | 9.07 | -8.75 | -1.34 | 3.69 | 9.09 | 16.47 | 31.12 |
-| 21 | minus same-exposure mix: return %/yr | 0.65 | -4.52 | -1.61 | 0.51 | 2.63 | 5.80 | 43.61 |
-| 21 | minus same-exposure mix: Sharpe above cash | 0.13 | -0.17 | -0.00 | 0.12 | 0.24 | 0.41 | 25.66 |
-| 21 | minus same-exposure mix: max drawdown % | 13.99 | -5.51 | 2.15 | 8.32 | 15.15 | 24.03 | 17.27 |
-| 63 | strategy: return %/yr | 15.11 | 7.99 | 12.07 | 15.13 | 18.19 | 22.76 | - |
-| 63 | strategy: Sharpe above cash | 0.85 | 0.47 | 0.69 | 0.85 | 1.00 | 1.21 | - |
-| 63 | strategy: max drawdown % | -22.87 | -37.89 | -29.84 | -25.36 | -21.91 | -18.47 | - |
-| 63 | minus SPY: return %/yr | 1.79 | -2.59 | -0.06 | 1.81 | 3.74 | 6.55 | 25.83 |
-| 63 | minus SPY: Sharpe above cash | 0.13 | -0.14 | 0.01 | 0.12 | 0.23 | 0.38 | 23.83 |
-| 63 | minus SPY: max drawdown % | 10.85 | -6.96 | 0.28 | 6.07 | 11.82 | 18.43 | 23.77 |
-| 63 | minus same-volatility mix: return %/yr | 2.43 | -2.61 | 0.11 | 2.11 | 4.17 | 7.23 | 23.83 |
-| 63 | minus same-volatility mix: Sharpe above cash | 0.13 | -0.14 | 0.01 | 0.12 | 0.23 | 0.38 | 23.83 |
-| 63 | minus same-volatility mix: max drawdown % | 9.07 | -8.21 | -0.78 | 4.22 | 9.41 | 15.87 | 28.42 |
-| 63 | minus same-exposure mix: return %/yr | 0.65 | -3.80 | -1.32 | 0.48 | 2.35 | 5.09 | 43.15 |
-| 63 | minus same-exposure mix: Sharpe above cash | 0.13 | -0.14 | 0.01 | 0.12 | 0.23 | 0.38 | 23.83 |
-| 63 | minus same-exposure mix: max drawdown % | 13.99 | -5.10 | 2.79 | 9.01 | 15.25 | 22.48 | 14.79 |
-| 126 | strategy: return %/yr | 15.11 | 7.88 | 12.14 | 15.22 | 18.39 | 23.09 | - |
-| 126 | strategy: Sharpe above cash | 0.85 | 0.47 | 0.70 | 0.86 | 1.00 | 1.21 | - |
-| 126 | strategy: max drawdown % | -22.87 | -37.03 | -29.17 | -24.91 | -21.75 | -18.90 | - |
-| 126 | minus SPY: return %/yr | 1.79 | -2.59 | -0.03 | 1.77 | 3.63 | 6.43 | 25.42 |
-| 126 | minus SPY: Sharpe above cash | 0.13 | -0.13 | 0.01 | 0.11 | 0.22 | 0.36 | 22.63 |
-| 126 | minus SPY: max drawdown % | 10.85 | -6.41 | 0.65 | 6.25 | 11.59 | 16.75 | 22.33 |
-| 126 | minus same-volatility mix: return %/yr | 2.43 | -2.31 | 0.18 | 2.05 | 4.00 | 7.03 | 22.67 |
-| 126 | minus same-volatility mix: Sharpe above cash | 0.13 | -0.13 | 0.01 | 0.11 | 0.22 | 0.36 | 22.63 |
-| 126 | minus same-volatility mix: max drawdown % | 9.07 | -7.97 | -0.48 | 4.33 | 9.31 | 15.52 | 26.98 |
-| 126 | minus same-exposure mix: return %/yr | 0.65 | -3.43 | -1.24 | 0.38 | 2.07 | 4.75 | 43.99 |
-| 126 | minus same-exposure mix: Sharpe above cash | 0.13 | -0.13 | 0.01 | 0.11 | 0.22 | 0.36 | 22.63 |
-| 126 | minus same-exposure mix: max drawdown % | 13.99 | -4.65 | 3.05 | 9.03 | 15.08 | 21.64 | 14.02 |
-| 252 | strategy: return %/yr | 15.11 | 8.38 | 12.31 | 15.11 | 17.92 | 22.25 | - |
-| 252 | strategy: Sharpe above cash | 0.85 | 0.51 | 0.72 | 0.85 | 0.98 | 1.16 | - |
-| 252 | strategy: max drawdown % | -22.87 | -34.96 | -27.88 | -23.78 | -21.61 | -19.43 | - |
-| 252 | minus SPY: return %/yr | 1.79 | -2.17 | 0.08 | 1.80 | 3.50 | 6.10 | 23.88 |
-| 252 | minus SPY: Sharpe above cash | 0.13 | -0.11 | 0.02 | 0.12 | 0.21 | 0.34 | 19.94 |
-| 252 | minus SPY: max drawdown % | 10.85 | -4.75 | 1.63 | 6.89 | 11.24 | 15.63 | 18.35 |
-| 252 | minus same-volatility mix: return %/yr | 2.43 | -1.87 | 0.42 | 2.16 | 3.93 | 6.69 | 19.94 |
-| 252 | minus same-volatility mix: Sharpe above cash | 0.13 | -0.11 | 0.02 | 0.12 | 0.21 | 0.34 | 19.94 |
-| 252 | minus same-volatility mix: max drawdown % | 9.07 | -6.42 | 0.35 | 4.75 | 9.47 | 14.60 | 23.53 |
-| 252 | minus same-exposure mix: return %/yr | 0.65 | -3.10 | -1.09 | 0.45 | 2.04 | 4.46 | 42.28 |
-| 252 | minus same-exposure mix: Sharpe above cash | 0.13 | -0.11 | 0.02 | 0.12 | 0.21 | 0.34 | 19.94 |
-| 252 | minus same-exposure mix: max drawdown % | 13.99 | -3.27 | 3.95 | 9.52 | 15.03 | 20.54 | 10.96 |
+| 10 | strategy: return %/yr | 14.80 | 7.68 | 11.82 | 14.83 | 17.85 | 22.29 | - |
+| 10 | strategy: Sharpe above cash | 0.83 | 0.43 | 0.67 | 0.83 | 0.99 | 1.22 | - |
+| 10 | strategy: max drawdown % | -22.16 | -40.24 | -31.46 | -26.62 | -22.93 | -18.70 | - |
+| 10 | minus SPY: return %/yr | 1.48 | -3.63 | -0.72 | 1.42 | 3.57 | 6.76 | 32.61 |
+| 10 | minus SPY: Sharpe above cash | 0.11 | -0.19 | -0.02 | 0.10 | 0.22 | 0.41 | 29.14 |
+| 10 | minus SPY: max drawdown % | 11.56 | -8.79 | -1.47 | 3.95 | 10.17 | 19.15 | 31.76 |
+| 10 | minus same-volatility mix: return %/yr | 2.08 | -3.46 | -0.39 | 1.87 | 4.11 | 7.48 | 29.17 |
+| 10 | minus same-volatility mix: Sharpe above cash | 0.11 | -0.19 | -0.02 | 0.10 | 0.22 | 0.41 | 29.14 |
+| 10 | minus same-volatility mix: max drawdown % | 9.89 | -9.43 | -2.33 | 2.48 | 7.74 | 15.61 | 37.06 |
+| 10 | minus same-exposure mix: return %/yr | 0.28 | -5.25 | -2.12 | 0.11 | 2.47 | 5.81 | 48.63 |
+| 10 | minus same-exposure mix: Sharpe above cash | 0.11 | -0.19 | -0.02 | 0.10 | 0.22 | 0.41 | 29.14 |
+| 10 | minus same-exposure mix: max drawdown % | 14.87 | -6.05 | 1.40 | 7.14 | 13.62 | 23.12 | 19.54 |
+| 21 | strategy: return %/yr | 14.80 | 7.69 | 11.87 | 14.85 | 17.88 | 22.23 | - |
+| 21 | strategy: Sharpe above cash | 0.83 | 0.44 | 0.67 | 0.84 | 0.99 | 1.21 | - |
+| 21 | strategy: max drawdown % | -22.16 | -39.04 | -30.83 | -26.22 | -22.55 | -18.53 | - |
+| 21 | minus SPY: return %/yr | 1.48 | -3.39 | -0.59 | 1.48 | 3.51 | 6.54 | 31.70 |
+| 21 | minus SPY: Sharpe above cash | 0.11 | -0.19 | -0.02 | 0.10 | 0.22 | 0.39 | 29.20 |
+| 21 | minus SPY: max drawdown % | 11.56 | -8.47 | -0.96 | 5.00 | 11.46 | 19.71 | 28.83 |
+| 21 | minus same-volatility mix: return %/yr | 2.08 | -3.43 | -0.44 | 1.83 | 4.08 | 7.26 | 29.22 |
+| 21 | minus same-volatility mix: Sharpe above cash | 0.11 | -0.19 | -0.02 | 0.10 | 0.22 | 0.39 | 29.20 |
+| 21 | minus same-volatility mix: max drawdown % | 9.89 | -9.10 | -1.67 | 3.44 | 8.91 | 16.24 | 32.53 |
+| 21 | minus same-exposure mix: return %/yr | 0.28 | -4.91 | -1.95 | 0.16 | 2.27 | 5.50 | 47.99 |
+| 21 | minus same-exposure mix: Sharpe above cash | 0.11 | -0.19 | -0.02 | 0.10 | 0.22 | 0.39 | 29.20 |
+| 21 | minus same-exposure mix: max drawdown % | 14.87 | -5.86 | 1.84 | 8.09 | 15.05 | 23.81 | 18.15 |
+| 63 | strategy: return %/yr | 14.80 | 7.67 | 11.75 | 14.80 | 17.94 | 22.42 | - |
+| 63 | strategy: Sharpe above cash | 0.83 | 0.45 | 0.68 | 0.83 | 0.99 | 1.19 | - |
+| 63 | strategy: max drawdown % | -22.16 | -38.60 | -30.22 | -25.75 | -22.16 | -18.60 | - |
+| 63 | minus SPY: return %/yr | 1.48 | -2.89 | -0.36 | 1.49 | 3.44 | 6.24 | 29.17 |
+| 63 | minus SPY: Sharpe above cash | 0.11 | -0.16 | -0.01 | 0.10 | 0.21 | 0.36 | 27.34 |
+| 63 | minus SPY: max drawdown % | 11.56 | -7.52 | -0.12 | 5.75 | 11.55 | 18.03 | 25.40 |
+| 63 | minus same-volatility mix: return %/yr | 2.08 | -2.94 | -0.21 | 1.78 | 3.85 | 6.90 | 27.35 |
+| 63 | minus same-volatility mix: Sharpe above cash | 0.11 | -0.16 | -0.01 | 0.10 | 0.21 | 0.36 | 27.34 |
+| 63 | minus same-volatility mix: max drawdown % | 9.89 | -8.53 | -1.08 | 4.00 | 9.16 | 15.61 | 29.93 |
+| 63 | minus same-exposure mix: return %/yr | 0.28 | -4.11 | -1.70 | 0.10 | 1.96 | 4.74 | 48.61 |
+| 63 | minus same-exposure mix: Sharpe above cash | 0.11 | -0.16 | -0.01 | 0.10 | 0.21 | 0.36 | 27.34 |
+| 63 | minus same-exposure mix: max drawdown % | 14.87 | -5.24 | 2.62 | 8.79 | 15.13 | 22.25 | 15.51 |
+| 126 | strategy: return %/yr | 14.80 | 7.54 | 11.80 | 14.92 | 18.10 | 22.88 | - |
+| 126 | strategy: Sharpe above cash | 0.83 | 0.44 | 0.68 | 0.84 | 0.98 | 1.19 | - |
+| 126 | strategy: max drawdown % | -22.16 | -37.38 | -29.51 | -25.22 | -21.92 | -19.10 | - |
+| 126 | minus SPY: return %/yr | 1.48 | -2.83 | -0.33 | 1.45 | 3.32 | 6.15 | 29.54 |
+| 126 | minus SPY: Sharpe above cash | 0.11 | -0.15 | -0.01 | 0.09 | 0.19 | 0.34 | 26.81 |
+| 126 | minus SPY: max drawdown % | 11.56 | -6.73 | 0.32 | 5.83 | 11.56 | 16.61 | 23.60 |
+| 126 | minus same-volatility mix: return %/yr | 2.08 | -2.60 | -0.16 | 1.67 | 3.65 | 6.76 | 26.80 |
+| 126 | minus same-volatility mix: Sharpe above cash | 0.11 | -0.15 | -0.01 | 0.09 | 0.19 | 0.34 | 26.81 |
+| 126 | minus same-volatility mix: max drawdown % | 9.89 | -8.20 | -0.64 | 4.08 | 9.16 | 15.29 | 28.12 |
+| 126 | minus same-exposure mix: return %/yr | 0.28 | -3.78 | -1.62 | 0.01 | 1.70 | 4.37 | 49.86 |
+| 126 | minus same-exposure mix: Sharpe above cash | 0.11 | -0.15 | -0.01 | 0.09 | 0.19 | 0.34 | 26.81 |
+| 126 | minus same-exposure mix: max drawdown % | 14.87 | -4.81 | 2.90 | 8.94 | 14.91 | 21.53 | 14.45 |
+| 252 | strategy: return %/yr | 14.80 | 8.04 | 11.99 | 14.76 | 17.61 | 22.08 | - |
+| 252 | strategy: Sharpe above cash | 0.83 | 0.49 | 0.69 | 0.83 | 0.96 | 1.14 | - |
+| 252 | strategy: max drawdown % | -22.16 | -35.20 | -28.15 | -23.98 | -21.80 | -20.09 | - |
+| 252 | minus SPY: return %/yr | 1.48 | -2.46 | -0.25 | 1.45 | 3.17 | 5.85 | 28.41 |
+| 252 | minus SPY: Sharpe above cash | 0.11 | -0.13 | 0.00 | 0.10 | 0.19 | 0.32 | 24.49 |
+| 252 | minus SPY: max drawdown % | 11.56 | -5.14 | 1.44 | 6.58 | 11.56 | 15.85 | 19.33 |
+| 252 | minus same-volatility mix: return %/yr | 2.08 | -2.18 | 0.03 | 1.78 | 3.61 | 6.45 | 24.49 |
+| 252 | minus same-volatility mix: Sharpe above cash | 0.11 | -0.13 | 0.00 | 0.10 | 0.19 | 0.32 | 24.49 |
+| 252 | minus same-volatility mix: max drawdown % | 9.89 | -6.77 | 0.16 | 4.62 | 9.49 | 14.33 | 24.29 |
+| 252 | minus same-exposure mix: return %/yr | 0.28 | -3.43 | -1.46 | 0.07 | 1.68 | 4.12 | 48.84 |
+| 252 | minus same-exposure mix: Sharpe above cash | 0.11 | -0.13 | 0.00 | 0.10 | 0.19 | 0.32 | 24.49 |
+| 252 | minus same-exposure mix: max drawdown % | 14.87 | -3.36 | 3.84 | 9.40 | 15.13 | 20.39 | 11.38 |
 
 ## 3d. Intervals: realistic account, 2011-05-25-end
 
@@ -339,66 +341,66 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | mean block | measure | as it happened | 5% | 25% | 50% | 75% | 95% | share at or below 0 % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 10 | strategy: return %/yr | 13.54 | 6.58 | 10.61 | 13.56 | 16.54 | 20.81 | - |
-| 10 | strategy: Sharpe above cash | 0.77 | 0.37 | 0.61 | 0.77 | 0.93 | 1.17 | - |
-| 10 | strategy: max drawdown % | -23.33 | -41.45 | -32.31 | -27.29 | -23.46 | -19.05 | - |
-| 10 | minus SPY: return %/yr | 0.51 | -4.49 | -1.62 | 0.44 | 2.55 | 5.60 | 44.31 |
-| 10 | minus SPY: Sharpe above cash | 0.07 | -0.23 | -0.07 | 0.06 | 0.18 | 0.36 | 37.73 |
-| 10 | minus SPY: max drawdown % | 10.44 | -9.56 | -1.92 | 3.50 | 9.74 | 18.83 | 33.97 |
-| 10 | minus same-volatility mix: return %/yr | 1.24 | -4.15 | -1.15 | 1.06 | 3.22 | 6.47 | 37.47 |
-| 10 | minus same-volatility mix: Sharpe above cash | 0.07 | -0.23 | -0.06 | 0.06 | 0.18 | 0.36 | 37.44 |
-| 10 | minus same-volatility mix: max drawdown % | 8.38 | -10.68 | -3.12 | 1.71 | 7.00 | 14.70 | 41.16 |
-| 10 | minus same-exposure mix: return %/yr | -0.19 | -5.59 | -2.50 | -0.33 | 1.92 | 5.13 | 54.31 |
-| 10 | minus same-exposure mix: Sharpe above cash | 0.08 | -0.22 | -0.05 | 0.07 | 0.19 | 0.37 | 34.97 |
-| 10 | minus same-exposure mix: max drawdown % | 13.24 | -7.09 | 0.65 | 6.37 | 12.91 | 22.36 | 22.53 |
-| 21 | strategy: return %/yr | 13.54 | 6.66 | 10.69 | 13.60 | 16.51 | 20.75 | - |
-| 21 | strategy: Sharpe above cash | 0.77 | 0.38 | 0.61 | 0.78 | 0.93 | 1.15 | - |
-| 21 | strategy: max drawdown % | -23.33 | -40.45 | -31.64 | -26.81 | -23.03 | -18.92 | - |
-| 21 | minus SPY: return %/yr | 0.51 | -4.33 | -1.52 | 0.49 | 2.48 | 5.48 | 43.64 |
-| 21 | minus SPY: Sharpe above cash | 0.07 | -0.23 | -0.07 | 0.05 | 0.18 | 0.35 | 38.20 |
-| 21 | minus SPY: max drawdown % | 10.44 | -9.28 | -1.46 | 4.52 | 11.04 | 19.59 | 30.80 |
-| 21 | minus same-volatility mix: return %/yr | 1.24 | -4.12 | -1.16 | 0.99 | 3.23 | 6.32 | 37.82 |
-| 21 | minus same-volatility mix: Sharpe above cash | 0.07 | -0.23 | -0.06 | 0.06 | 0.18 | 0.35 | 37.79 |
-| 21 | minus same-volatility mix: max drawdown % | 8.38 | -10.38 | -2.57 | 2.62 | 8.07 | 15.54 | 36.69 |
-| 21 | minus same-exposure mix: return %/yr | -0.19 | -5.28 | -2.40 | -0.33 | 1.77 | 4.88 | 53.97 |
-| 21 | minus same-exposure mix: Sharpe above cash | 0.08 | -0.22 | -0.05 | 0.07 | 0.19 | 0.36 | 35.44 |
-| 21 | minus same-exposure mix: max drawdown % | 13.24 | -7.16 | 1.01 | 7.19 | 14.14 | 23.10 | 21.15 |
-| 63 | strategy: return %/yr | 13.54 | 6.62 | 10.58 | 13.56 | 16.56 | 20.95 | - |
-| 63 | strategy: Sharpe above cash | 0.77 | 0.39 | 0.62 | 0.78 | 0.93 | 1.13 | - |
-| 63 | strategy: max drawdown % | -23.33 | -39.77 | -31.24 | -26.45 | -22.77 | -19.08 | - |
-| 63 | minus SPY: return %/yr | 0.51 | -3.75 | -1.29 | 0.54 | 2.41 | 5.19 | 42.14 |
-| 63 | minus SPY: Sharpe above cash | 0.07 | -0.21 | -0.06 | 0.05 | 0.16 | 0.32 | 37.05 |
-| 63 | minus SPY: max drawdown % | 10.44 | -8.51 | -0.75 | 5.09 | 10.98 | 17.70 | 28.18 |
-| 63 | minus same-volatility mix: return %/yr | 1.24 | -3.56 | -0.99 | 0.99 | 2.96 | 5.96 | 36.35 |
-| 63 | minus same-volatility mix: Sharpe above cash | 0.07 | -0.20 | -0.06 | 0.06 | 0.16 | 0.32 | 36.34 |
-| 63 | minus same-volatility mix: max drawdown % | 8.38 | -10.02 | -2.05 | 3.06 | 8.34 | 14.82 | 34.58 |
-| 63 | minus same-exposure mix: return %/yr | -0.19 | -4.56 | -2.11 | -0.33 | 1.50 | 4.22 | 55.02 |
-| 63 | minus same-exposure mix: Sharpe above cash | 0.08 | -0.19 | -0.04 | 0.07 | 0.18 | 0.33 | 34.24 |
-| 63 | minus same-exposure mix: max drawdown % | 13.24 | -6.70 | 1.60 | 7.79 | 14.17 | 21.45 | 19.12 |
-| 126 | strategy: return %/yr | 13.54 | 6.53 | 10.65 | 13.65 | 16.74 | 21.27 | - |
-| 126 | strategy: Sharpe above cash | 0.77 | 0.38 | 0.62 | 0.78 | 0.92 | 1.13 | - |
-| 126 | strategy: max drawdown % | -23.33 | -38.82 | -30.61 | -26.04 | -22.65 | -19.51 | - |
-| 126 | minus SPY: return %/yr | 0.51 | -3.73 | -1.26 | 0.50 | 2.29 | 5.00 | 42.75 |
-| 126 | minus SPY: Sharpe above cash | 0.07 | -0.20 | -0.05 | 0.05 | 0.15 | 0.30 | 37.41 |
-| 126 | minus SPY: max drawdown % | 10.44 | -8.08 | -0.44 | 5.24 | 10.79 | 16.07 | 26.80 |
-| 126 | minus same-volatility mix: return %/yr | 1.24 | -3.31 | -0.89 | 0.91 | 2.81 | 5.81 | 36.56 |
-| 126 | minus same-volatility mix: Sharpe above cash | 0.07 | -0.20 | -0.05 | 0.05 | 0.15 | 0.30 | 36.56 |
-| 126 | minus same-volatility mix: max drawdown % | 8.38 | -9.93 | -1.79 | 3.12 | 8.21 | 14.52 | 33.51 |
-| 126 | minus same-exposure mix: return %/yr | -0.19 | -4.23 | -2.04 | -0.44 | 1.24 | 3.90 | 56.87 |
-| 126 | minus same-exposure mix: Sharpe above cash | 0.08 | -0.19 | -0.04 | 0.06 | 0.17 | 0.32 | 34.36 |
-| 126 | minus same-exposure mix: max drawdown % | 13.24 | -6.48 | 1.85 | 7.85 | 13.95 | 20.70 | 18.68 |
-| 252 | strategy: return %/yr | 13.54 | 7.00 | 10.81 | 13.55 | 16.27 | 20.48 | - |
-| 252 | strategy: Sharpe above cash | 0.77 | 0.43 | 0.64 | 0.77 | 0.90 | 1.08 | - |
-| 252 | strategy: max drawdown % | -23.33 | -36.61 | -29.21 | -24.84 | -22.60 | -20.17 | - |
-| 252 | minus SPY: return %/yr | 0.51 | -3.30 | -1.14 | 0.50 | 2.17 | 4.75 | 41.84 |
-| 252 | minus SPY: Sharpe above cash | 0.07 | -0.18 | -0.04 | 0.05 | 0.15 | 0.28 | 35.67 |
-| 252 | minus SPY: max drawdown % | 10.44 | -6.37 | 0.67 | 5.75 | 10.44 | 14.89 | 22.37 |
-| 252 | minus same-volatility mix: return %/yr | 1.24 | -2.92 | -0.70 | 1.00 | 2.73 | 5.50 | 34.65 |
-| 252 | minus same-volatility mix: Sharpe above cash | 0.07 | -0.18 | -0.04 | 0.06 | 0.15 | 0.28 | 34.61 |
-| 252 | minus same-volatility mix: max drawdown % | 8.38 | -8.22 | -0.97 | 3.66 | 8.48 | 13.69 | 29.51 |
-| 252 | minus same-exposure mix: return %/yr | -0.19 | -3.88 | -1.91 | -0.38 | 1.20 | 3.69 | 56.58 |
-| 252 | minus same-exposure mix: Sharpe above cash | 0.08 | -0.17 | -0.03 | 0.07 | 0.16 | 0.30 | 31.96 |
-| 252 | minus same-exposure mix: max drawdown % | 13.24 | -4.94 | 2.79 | 8.30 | 13.93 | 19.58 | 15.00 |
+| 10 | strategy: return %/yr | 13.24 | 6.28 | 10.33 | 13.27 | 16.22 | 20.58 | - |
+| 10 | strategy: Sharpe above cash | 0.75 | 0.36 | 0.59 | 0.75 | 0.91 | 1.15 | - |
+| 10 | strategy: max drawdown % | -22.63 | -42.09 | -32.70 | -27.64 | -23.71 | -19.22 | - |
+| 10 | minus SPY: return %/yr | 0.21 | -4.82 | -1.97 | 0.14 | 2.26 | 5.41 | 48.19 |
+| 10 | minus SPY: Sharpe above cash | 0.05 | -0.25 | -0.09 | 0.04 | 0.16 | 0.34 | 41.65 |
+| 10 | minus SPY: max drawdown % | 11.15 | -9.91 | -2.40 | 3.14 | 9.41 | 18.52 | 35.69 |
+| 10 | minus same-volatility mix: return %/yr | 0.90 | -4.51 | -1.51 | 0.69 | 2.92 | 6.21 | 41.34 |
+| 10 | minus same-volatility mix: Sharpe above cash | 0.05 | -0.24 | -0.08 | 0.04 | 0.16 | 0.34 | 41.32 |
+| 10 | minus same-volatility mix: max drawdown % | 9.21 | -11.10 | -3.49 | 1.45 | 6.69 | 14.64 | 42.56 |
+| 10 | minus same-exposure mix: return %/yr | -0.53 | -5.94 | -2.90 | -0.70 | 1.61 | 4.90 | 57.90 |
+| 10 | minus same-exposure mix: Sharpe above cash | 0.06 | -0.23 | -0.07 | 0.05 | 0.17 | 0.36 | 38.69 |
+| 10 | minus same-exposure mix: max drawdown % | 14.13 | -7.35 | 0.40 | 6.13 | 12.71 | 22.29 | 23.29 |
+| 21 | strategy: return %/yr | 13.24 | 6.25 | 10.38 | 13.29 | 16.25 | 20.49 | - |
+| 21 | strategy: Sharpe above cash | 0.75 | 0.36 | 0.59 | 0.76 | 0.91 | 1.13 | - |
+| 21 | strategy: max drawdown % | -22.63 | -40.93 | -32.12 | -27.24 | -23.32 | -19.08 | - |
+| 21 | minus SPY: return %/yr | 0.21 | -4.57 | -1.82 | 0.20 | 2.20 | 5.17 | 47.30 |
+| 21 | minus SPY: Sharpe above cash | 0.05 | -0.25 | -0.09 | 0.04 | 0.16 | 0.33 | 42.23 |
+| 21 | minus SPY: max drawdown % | 11.15 | -9.85 | -1.89 | 4.16 | 10.67 | 19.05 | 32.63 |
+| 21 | minus same-volatility mix: return %/yr | 0.90 | -4.45 | -1.52 | 0.67 | 2.89 | 5.99 | 41.70 |
+| 21 | minus same-volatility mix: Sharpe above cash | 0.05 | -0.24 | -0.08 | 0.04 | 0.16 | 0.33 | 41.69 |
+| 21 | minus same-volatility mix: max drawdown % | 9.21 | -10.82 | -2.93 | 2.38 | 7.87 | 15.32 | 38.14 |
+| 21 | minus same-exposure mix: return %/yr | -0.53 | -5.61 | -2.73 | -0.63 | 1.43 | 4.58 | 58.32 |
+| 21 | minus same-exposure mix: Sharpe above cash | 0.06 | -0.24 | -0.07 | 0.05 | 0.17 | 0.34 | 39.24 |
+| 21 | minus same-exposure mix: max drawdown % | 14.13 | -7.46 | 0.70 | 7.05 | 14.03 | 22.92 | 22.34 |
+| 63 | strategy: return %/yr | 13.24 | 6.33 | 10.29 | 13.26 | 16.30 | 20.63 | - |
+| 63 | strategy: Sharpe above cash | 0.75 | 0.37 | 0.60 | 0.75 | 0.91 | 1.11 | - |
+| 63 | strategy: max drawdown % | -22.63 | -40.45 | -31.64 | -26.82 | -22.99 | -19.20 | - |
+| 63 | minus SPY: return %/yr | 0.21 | -4.03 | -1.57 | 0.22 | 2.13 | 4.85 | 46.43 |
+| 63 | minus SPY: Sharpe above cash | 0.05 | -0.23 | -0.08 | 0.03 | 0.14 | 0.30 | 41.78 |
+| 63 | minus SPY: max drawdown % | 11.15 | -8.96 | -1.19 | 4.77 | 10.73 | 17.43 | 29.86 |
+| 63 | minus same-volatility mix: return %/yr | 0.90 | -3.90 | -1.28 | 0.65 | 2.65 | 5.61 | 40.95 |
+| 63 | minus same-volatility mix: Sharpe above cash | 0.05 | -0.22 | -0.07 | 0.04 | 0.14 | 0.30 | 40.95 |
+| 63 | minus same-volatility mix: max drawdown % | 9.21 | -10.38 | -2.42 | 2.82 | 8.12 | 14.62 | 35.98 |
+| 63 | minus same-exposure mix: return %/yr | -0.53 | -4.86 | -2.46 | -0.70 | 1.16 | 3.88 | 59.95 |
+| 63 | minus same-exposure mix: Sharpe above cash | 0.06 | -0.21 | -0.06 | 0.05 | 0.16 | 0.31 | 38.36 |
+| 63 | minus same-exposure mix: max drawdown % | 14.13 | -6.86 | 1.35 | 7.65 | 14.02 | 21.38 | 19.97 |
+| 126 | strategy: return %/yr | 13.24 | 6.22 | 10.33 | 13.34 | 16.43 | 21.08 | - |
+| 126 | strategy: Sharpe above cash | 0.75 | 0.36 | 0.60 | 0.76 | 0.91 | 1.12 | - |
+| 126 | strategy: max drawdown % | -22.63 | -39.33 | -30.96 | -26.35 | -22.63 | -19.79 | - |
+| 126 | minus SPY: return %/yr | 0.21 | -3.98 | -1.56 | 0.17 | 1.98 | 4.75 | 47.49 |
+| 126 | minus SPY: Sharpe above cash | 0.05 | -0.22 | -0.07 | 0.03 | 0.13 | 0.29 | 42.89 |
+| 126 | minus SPY: max drawdown % | 11.15 | -8.31 | -0.76 | 4.79 | 10.74 | 16.07 | 28.37 |
+| 126 | minus same-volatility mix: return %/yr | 0.90 | -3.60 | -1.24 | 0.52 | 2.45 | 5.50 | 41.90 |
+| 126 | minus same-volatility mix: Sharpe above cash | 0.05 | -0.21 | -0.07 | 0.03 | 0.13 | 0.29 | 41.89 |
+| 126 | minus same-volatility mix: max drawdown % | 9.21 | -10.04 | -2.03 | 2.89 | 8.08 | 14.35 | 34.46 |
+| 126 | minus same-exposure mix: return %/yr | -0.53 | -4.54 | -2.39 | -0.78 | 0.90 | 3.59 | 62.26 |
+| 126 | minus same-exposure mix: Sharpe above cash | 0.06 | -0.21 | -0.06 | 0.04 | 0.15 | 0.30 | 38.99 |
+| 126 | minus same-exposure mix: max drawdown % | 14.13 | -6.60 | 1.64 | 7.71 | 13.84 | 20.55 | 18.91 |
+| 252 | strategy: return %/yr | 13.24 | 6.66 | 10.49 | 13.20 | 15.97 | 20.29 | - |
+| 252 | strategy: Sharpe above cash | 0.75 | 0.40 | 0.61 | 0.75 | 0.88 | 1.07 | - |
+| 252 | strategy: max drawdown % | -22.63 | -36.86 | -29.52 | -25.08 | -22.63 | -20.86 | - |
+| 252 | minus SPY: return %/yr | 0.21 | -3.62 | -1.49 | 0.17 | 1.87 | 4.51 | 47.12 |
+| 252 | minus SPY: Sharpe above cash | 0.05 | -0.20 | -0.06 | 0.03 | 0.13 | 0.27 | 41.21 |
+| 252 | minus SPY: max drawdown % | 11.15 | -6.79 | 0.28 | 5.44 | 11.15 | 15.00 | 23.85 |
+| 252 | minus same-volatility mix: return %/yr | 0.90 | -3.24 | -1.07 | 0.64 | 2.43 | 5.26 | 40.40 |
+| 252 | minus same-volatility mix: Sharpe above cash | 0.05 | -0.20 | -0.06 | 0.04 | 0.13 | 0.27 | 40.40 |
+| 252 | minus same-volatility mix: max drawdown % | 9.21 | -8.54 | -1.23 | 3.50 | 8.49 | 13.43 | 30.34 |
+| 252 | minus same-exposure mix: return %/yr | -0.53 | -4.23 | -2.28 | -0.73 | 0.86 | 3.37 | 62.58 |
+| 252 | minus same-exposure mix: Sharpe above cash | 0.06 | -0.19 | -0.05 | 0.05 | 0.14 | 0.28 | 37.25 |
+| 252 | minus same-exposure mix: max drawdown % | 14.13 | -5.00 | 2.55 | 8.10 | 14.10 | 19.46 | 15.49 |
 
 ## 4. Benchmark weights across the resamples
 
@@ -406,46 +408,46 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | period | account | mean block | benchmark | weight as it happened % | 5% | 25% | 50% | 75% | 95% |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2005-end | spec | 10 | same-volatility mix | 90.1 | 80.3 | 86.2 | 90.5 | 94.8 | 101.1 |
-| 2005-end | spec | 10 | same-exposure mix | 109.4 | 103.7 | 107.1 | 109.5 | 111.8 | 115.2 |
-| 2005-end | spec | 21 | same-volatility mix | 90.1 | 78.1 | 85.4 | 90.7 | 96.2 | 104.2 |
-| 2005-end | spec | 21 | same-exposure mix | 109.4 | 101.6 | 106.3 | 109.6 | 112.7 | 117.2 |
-| 2005-end | spec | 63 | same-volatility mix | 90.1 | 75.3 | 84.0 | 90.8 | 98.0 | 108.5 |
-| 2005-end | spec | 63 | same-exposure mix | 109.4 | 98.3 | 104.9 | 109.5 | 114.1 | 120.6 |
-| 2005-end | spec | 126 | same-volatility mix | 90.1 | 74.4 | 83.7 | 90.9 | 98.5 | 109.8 |
-| 2005-end | spec | 126 | same-exposure mix | 109.4 | 96.6 | 104.2 | 109.5 | 114.7 | 122.1 |
-| 2005-end | spec | 252 | same-volatility mix | 90.1 | 75.2 | 84.1 | 90.8 | 98.0 | 108.9 |
-| 2005-end | spec | 252 | same-exposure mix | 109.4 | 97.1 | 104.4 | 109.5 | 114.5 | 121.7 |
-| 2005-end | realistic | 10 | same-volatility mix | 88.0 | 78.6 | 84.3 | 88.5 | 92.6 | 98.7 |
-| 2005-end | realistic | 10 | same-exposure mix | 107.5 | 102.0 | 105.3 | 107.5 | 109.8 | 113.0 |
-| 2005-end | realistic | 21 | same-volatility mix | 88.0 | 76.5 | 83.5 | 88.7 | 94.0 | 101.6 |
-| 2005-end | realistic | 21 | same-exposure mix | 107.5 | 100.0 | 104.5 | 107.6 | 110.6 | 114.9 |
-| 2005-end | realistic | 63 | same-volatility mix | 88.0 | 73.9 | 82.3 | 88.8 | 95.7 | 105.7 |
-| 2005-end | realistic | 63 | same-exposure mix | 107.5 | 96.9 | 103.2 | 107.5 | 111.9 | 118.0 |
-| 2005-end | realistic | 126 | same-volatility mix | 88.0 | 73.1 | 82.0 | 88.9 | 96.2 | 106.9 |
-| 2005-end | realistic | 126 | same-exposure mix | 107.5 | 95.3 | 102.5 | 107.5 | 112.5 | 119.5 |
-| 2005-end | realistic | 252 | same-volatility mix | 88.0 | 73.8 | 82.3 | 88.8 | 95.8 | 106.2 |
-| 2005-end | realistic | 252 | same-exposure mix | 107.5 | 95.6 | 102.7 | 107.6 | 112.4 | 119.1 |
-| 2011-05-25-end | spec | 10 | same-volatility mix | 94.0 | 83.5 | 89.8 | 94.6 | 99.2 | 105.6 |
-| 2011-05-25-end | spec | 10 | same-exposure mix | 110.9 | 104.4 | 108.2 | 110.9 | 113.5 | 117.1 |
-| 2011-05-25-end | spec | 21 | same-volatility mix | 94.0 | 82.1 | 89.2 | 94.6 | 100.1 | 108.0 |
-| 2011-05-25-end | spec | 21 | same-exposure mix | 110.9 | 102.4 | 107.3 | 110.8 | 114.3 | 119.4 |
-| 2011-05-25-end | spec | 63 | same-volatility mix | 94.0 | 80.4 | 88.2 | 94.2 | 100.9 | 111.3 |
-| 2011-05-25-end | spec | 63 | same-exposure mix | 110.9 | 98.7 | 105.8 | 110.8 | 115.8 | 123.4 |
-| 2011-05-25-end | spec | 126 | same-volatility mix | 94.0 | 80.6 | 88.1 | 94.3 | 100.9 | 111.9 |
-| 2011-05-25-end | spec | 126 | same-exposure mix | 110.9 | 97.1 | 105.3 | 110.8 | 116.7 | 124.9 |
-| 2011-05-25-end | spec | 252 | same-volatility mix | 94.0 | 81.4 | 88.7 | 94.2 | 100.0 | 109.7 |
-| 2011-05-25-end | spec | 252 | same-exposure mix | 110.9 | 98.1 | 105.6 | 110.8 | 116.0 | 124.0 |
-| 2011-05-25-end | realistic | 10 | same-volatility mix | 93.1 | 82.6 | 88.9 | 93.7 | 98.2 | 104.5 |
-| 2011-05-25-end | realistic | 10 | same-exposure mix | 109.6 | 103.4 | 107.0 | 109.6 | 112.2 | 115.7 |
-| 2011-05-25-end | realistic | 21 | same-volatility mix | 93.1 | 81.4 | 88.4 | 93.7 | 99.0 | 106.8 |
-| 2011-05-25-end | realistic | 21 | same-exposure mix | 109.6 | 101.4 | 106.2 | 109.6 | 112.9 | 117.9 |
-| 2011-05-25-end | realistic | 63 | same-volatility mix | 93.1 | 79.8 | 87.4 | 93.3 | 99.8 | 110.0 |
-| 2011-05-25-end | realistic | 63 | same-exposure mix | 109.6 | 97.8 | 104.7 | 109.6 | 114.4 | 121.7 |
-| 2011-05-25-end | realistic | 126 | same-volatility mix | 93.1 | 80.1 | 87.4 | 93.5 | 99.8 | 110.6 |
-| 2011-05-25-end | realistic | 126 | same-exposure mix | 109.6 | 96.4 | 104.2 | 109.6 | 115.2 | 123.1 |
-| 2011-05-25-end | realistic | 252 | same-volatility mix | 93.1 | 80.7 | 87.9 | 93.2 | 99.0 | 108.5 |
-| 2011-05-25-end | realistic | 252 | same-exposure mix | 109.6 | 97.2 | 104.5 | 109.5 | 114.6 | 122.4 |
+| 2005-end | spec | 10 | same-volatility mix | 90.5 | 80.7 | 86.6 | 90.9 | 95.2 | 101.4 |
+| 2005-end | spec | 10 | same-exposure mix | 110.1 | 104.3 | 107.7 | 110.1 | 112.5 | 115.9 |
+| 2005-end | spec | 21 | same-volatility mix | 90.5 | 78.5 | 85.8 | 91.1 | 96.6 | 104.5 |
+| 2005-end | spec | 21 | same-exposure mix | 110.1 | 102.2 | 107.0 | 110.2 | 113.4 | 117.9 |
+| 2005-end | spec | 63 | same-volatility mix | 90.5 | 75.7 | 84.5 | 91.2 | 98.4 | 108.8 |
+| 2005-end | spec | 63 | same-exposure mix | 110.1 | 98.9 | 105.6 | 110.1 | 114.8 | 121.3 |
+| 2005-end | spec | 126 | same-volatility mix | 90.5 | 74.9 | 84.1 | 91.3 | 98.9 | 110.1 |
+| 2005-end | spec | 126 | same-exposure mix | 110.1 | 97.2 | 104.9 | 110.1 | 115.4 | 122.9 |
+| 2005-end | spec | 252 | same-volatility mix | 90.5 | 75.7 | 84.5 | 91.2 | 98.4 | 109.3 |
+| 2005-end | spec | 252 | same-exposure mix | 110.1 | 97.6 | 105.0 | 110.2 | 115.3 | 122.4 |
+| 2005-end | realistic | 10 | same-volatility mix | 88.1 | 78.7 | 84.4 | 88.5 | 92.6 | 98.6 |
+| 2005-end | realistic | 10 | same-exposure mix | 108.0 | 102.4 | 105.8 | 108.0 | 110.3 | 113.5 |
+| 2005-end | realistic | 21 | same-volatility mix | 88.1 | 76.7 | 83.7 | 88.8 | 94.0 | 101.5 |
+| 2005-end | realistic | 21 | same-exposure mix | 108.0 | 100.5 | 105.0 | 108.1 | 111.2 | 115.4 |
+| 2005-end | realistic | 63 | same-volatility mix | 88.1 | 74.1 | 82.5 | 88.9 | 95.7 | 105.6 |
+| 2005-end | realistic | 63 | same-exposure mix | 108.0 | 97.3 | 103.7 | 108.0 | 112.4 | 118.5 |
+| 2005-end | realistic | 126 | same-volatility mix | 88.1 | 73.4 | 82.2 | 89.0 | 96.1 | 106.7 |
+| 2005-end | realistic | 126 | same-exposure mix | 108.0 | 95.7 | 103.0 | 108.1 | 113.0 | 120.1 |
+| 2005-end | realistic | 252 | same-volatility mix | 88.1 | 74.1 | 82.5 | 88.9 | 95.8 | 106.1 |
+| 2005-end | realistic | 252 | same-exposure mix | 108.0 | 96.0 | 103.2 | 108.1 | 112.9 | 119.6 |
+| 2011-05-25-end | spec | 10 | same-volatility mix | 94.4 | 83.8 | 90.2 | 94.9 | 99.6 | 106.1 |
+| 2011-05-25-end | spec | 10 | same-exposure mix | 111.5 | 105.0 | 108.8 | 111.5 | 114.1 | 117.8 |
+| 2011-05-25-end | spec | 21 | same-volatility mix | 94.4 | 82.5 | 89.5 | 95.0 | 100.5 | 108.4 |
+| 2011-05-25-end | spec | 21 | same-exposure mix | 111.5 | 102.9 | 107.9 | 111.4 | 114.9 | 120.1 |
+| 2011-05-25-end | spec | 63 | same-volatility mix | 94.4 | 80.7 | 88.5 | 94.6 | 101.4 | 111.7 |
+| 2011-05-25-end | spec | 63 | same-exposure mix | 111.5 | 99.2 | 106.4 | 111.4 | 116.5 | 124.0 |
+| 2011-05-25-end | spec | 126 | same-volatility mix | 94.4 | 80.9 | 88.5 | 94.8 | 101.3 | 112.3 |
+| 2011-05-25-end | spec | 126 | same-exposure mix | 111.5 | 97.6 | 105.8 | 111.5 | 117.3 | 125.6 |
+| 2011-05-25-end | spec | 252 | same-volatility mix | 94.4 | 81.7 | 89.1 | 94.5 | 100.4 | 110.1 |
+| 2011-05-25-end | spec | 252 | same-exposure mix | 111.5 | 98.6 | 106.1 | 111.4 | 116.7 | 124.8 |
+| 2011-05-25-end | realistic | 10 | same-volatility mix | 93.5 | 83.0 | 89.4 | 94.0 | 98.6 | 104.9 |
+| 2011-05-25-end | realistic | 10 | same-exposure mix | 110.2 | 104.0 | 107.6 | 110.3 | 112.8 | 116.4 |
+| 2011-05-25-end | realistic | 21 | same-volatility mix | 93.5 | 81.8 | 88.7 | 94.1 | 99.5 | 107.3 |
+| 2011-05-25-end | realistic | 21 | same-exposure mix | 110.2 | 102.0 | 106.8 | 110.2 | 113.6 | 118.6 |
+| 2011-05-25-end | realistic | 63 | same-volatility mix | 93.5 | 80.1 | 87.8 | 93.8 | 100.3 | 110.4 |
+| 2011-05-25-end | realistic | 63 | same-exposure mix | 110.2 | 98.4 | 105.4 | 110.2 | 115.1 | 122.4 |
+| 2011-05-25-end | realistic | 126 | same-volatility mix | 93.5 | 80.5 | 87.8 | 93.9 | 100.2 | 111.0 |
+| 2011-05-25-end | realistic | 126 | same-exposure mix | 110.2 | 96.9 | 104.8 | 110.2 | 115.9 | 123.9 |
+| 2011-05-25-end | realistic | 252 | same-volatility mix | 93.5 | 81.1 | 88.4 | 93.6 | 99.4 | 108.8 |
+| 2011-05-25-end | realistic | 252 | same-exposure mix | 110.2 | 97.8 | 105.1 | 110.2 | 115.3 | 123.0 |
 
 ## 5. t-statistics of the mean daily return difference
 
@@ -454,25 +456,25 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 - Plain t = mean / (standard deviation / square root of the number of days). It assumes the days are independent.
 - Newey-West t allows for serial correlation with Bartlett weights. Rule lag = floor(4 x (days / 100) ^ (2/9)). Lags 21 and 63 are shown as well.
 - The mean daily difference is an arithmetic mean. It is not the same number as the difference of compound annual returns in section 3.
-- plain t: 0 of 12 rows reach 2 (largest 1.64).
-- Newey-West t, rule lag: 0 of 12 rows reach 2 (largest 1.99).
-- Newey-West t, lag 21: 1 of 12 rows reach 2 (largest 2.11).
-- Newey-West t, lag 63: 1 of 12 rows reach 2 (largest 2.10).
+- plain t: 0 of 12 rows reach 2 (largest 1.51).
+- Newey-West t, rule lag: 0 of 12 rows reach 2 (largest 1.82).
+- Newey-West t, lag 21: 0 of 12 rows reach 2 (largest 1.93).
+- Newey-West t, lag 63: 0 of 12 rows reach 2 (largest 1.95).
 
 | period | account | strategy minus | sessions | mean daily difference bp | the same per year % | plain t | Newey-West t, rule lag | rule lag | Newey-West t, lag 21 | Newey-West t, lag 63 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2005-end | spec | SPY | 5521 | 1.61 | 4.06 | 1.25 | 1.54 | 9 | 1.63 | 1.65 |
-| 2005-end | spec | same-volatility mix | 5521 | 1.99 | 5.03 | 1.64 | 1.99 | 9 | 2.11 | 2.10 |
-| 2005-end | spec | same-exposure mix | 5521 | 1.25 | 3.15 | 0.91 | 1.13 | 9 | 1.20 | 1.23 |
-| 2005-end | realistic | SPY | 5521 | 1.14 | 2.86 | 0.89 | 1.10 | 9 | 1.17 | 1.19 |
-| 2005-end | realistic | same-volatility mix | 5521 | 1.59 | 4.01 | 1.35 | 1.63 | 9 | 1.73 | 1.72 |
-| 2005-end | realistic | same-exposure mix | 5521 | 0.93 | 2.35 | 0.70 | 0.86 | 9 | 0.92 | 0.94 |
-| 2011-05-25-end | spec | SPY | 3911 | 0.55 | 1.39 | 0.42 | 0.50 | 9 | 0.53 | 0.56 |
-| 2011-05-25-end | spec | same-volatility mix | 3911 | 0.85 | 2.13 | 0.67 | 0.78 | 9 | 0.83 | 0.86 |
-| 2011-05-25-end | spec | same-exposure mix | 3911 | 0.02 | 0.06 | 0.02 | 0.02 | 9 | 0.02 | 0.02 |
-| 2011-05-25-end | realistic | SPY | 3911 | 0.10 | 0.25 | 0.08 | 0.09 | 9 | 0.10 | 0.10 |
-| 2011-05-25-end | realistic | same-volatility mix | 3911 | 0.44 | 1.10 | 0.35 | 0.41 | 9 | 0.44 | 0.45 |
-| 2011-05-25-end | realistic | same-exposure mix | 3911 | -0.26 | -0.66 | -0.19 | -0.23 | 9 | -0.24 | -0.27 |
+| 2005-end | spec | SPY | 5521 | 1.47 | 3.70 | 1.14 | 1.40 | 9 | 1.48 | 1.51 |
+| 2005-end | spec | same-volatility mix | 5521 | 1.84 | 4.62 | 1.51 | 1.82 | 9 | 1.93 | 1.95 |
+| 2005-end | spec | same-exposure mix | 5521 | 1.08 | 2.72 | 0.78 | 0.97 | 9 | 1.03 | 1.06 |
+| 2005-end | realistic | SPY | 5521 | 0.99 | 2.49 | 0.78 | 0.96 | 9 | 1.01 | 1.04 |
+| 2005-end | realistic | same-volatility mix | 5521 | 1.44 | 3.63 | 1.22 | 1.48 | 9 | 1.56 | 1.57 |
+| 2005-end | realistic | same-exposure mix | 5521 | 0.77 | 1.94 | 0.57 | 0.71 | 9 | 0.75 | 0.78 |
+| 2011-05-25-end | spec | SPY | 3911 | 0.45 | 1.14 | 0.34 | 0.41 | 9 | 0.43 | 0.46 |
+| 2011-05-25-end | spec | same-volatility mix | 3911 | 0.73 | 1.83 | 0.57 | 0.67 | 9 | 0.71 | 0.74 |
+| 2011-05-25-end | spec | same-exposure mix | 3911 | -0.11 | -0.28 | -0.08 | -0.09 | 9 | -0.10 | -0.11 |
+| 2011-05-25-end | realistic | SPY | 3911 | -0.00 | -0.00 | -0.00 | -0.00 | 9 | -0.00 | -0.00 |
+| 2011-05-25-end | realistic | same-volatility mix | 3911 | 0.32 | 0.79 | 0.25 | 0.29 | 9 | 0.31 | 0.33 |
+| 2011-05-25-end | realistic | same-exposure mix | 3911 | -0.39 | -0.98 | -0.28 | -0.33 | 9 | -0.35 | -0.39 |
 
 ## 6a. The lead by calendar year: spec account
 
@@ -483,29 +485,29 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | year | sessions | strategy % | SPY % | lead over SPY, log points | share of lead over SPY % | lead over same-volatility mix, log points | share of lead over same-volatility mix % | lead over same-exposure mix, log points | share of lead over same-exposure mix % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2005 | 252 | 8.14 | 4.27 | 3.65 | 3.79 | 3.70 | 3.36 | 3.61 | 4.30 |
-| 2006 | 251 | 11.68 | 15.84 | -3.66 | -3.80 | -2.73 | -2.49 | -4.53 | -5.39 |
-| 2007 | 251 | 5.44 | 5.14 | 0.28 | 0.29 | 0.17 | 0.16 | 0.41 | 0.49 |
-| 2008 | 253 | -4.12 | -36.80 | 41.68 | 43.29 | 36.17 | 32.88 | 47.08 | 56.06 |
-| 2009 | 252 | 59.88 | 26.34 | 23.55 | 24.45 | 25.54 | 23.21 | 21.72 | 25.86 |
-| 2010 | 252 | 18.12 | 15.05 | 2.63 | 2.74 | 3.86 | 3.51 | 1.49 | 1.78 |
-| 2011 | 252 | -6.52 | 1.88 | -8.60 | -8.94 | -8.67 | -7.88 | -8.50 | -10.12 |
-| 2012 | 250 | 19.29 | 15.36 | 3.35 | 3.48 | 4.68 | 4.25 | 2.09 | 2.49 |
-| 2013 | 252 | 53.39 | 32.29 | 14.80 | 15.37 | 17.51 | 15.92 | 12.23 | 14.56 |
-| 2014 | 252 | 6.08 | 13.45 | -6.72 | -6.98 | -5.53 | -5.03 | -7.84 | -9.34 |
-| 2015 | 252 | -15.38 | 1.22 | -17.92 | -18.61 | -17.92 | -16.29 | -17.90 | -21.31 |
-| 2016 | 252 | 10.28 | 11.99 | -1.53 | -1.59 | -0.53 | -0.48 | -2.48 | -2.95 |
-| 2017 | 251 | 33.41 | 21.69 | 9.19 | 9.54 | 11.02 | 10.02 | 7.45 | 8.88 |
-| 2018 | 251 | -1.92 | -4.58 | 2.74 | 2.85 | 1.97 | 1.79 | 3.51 | 4.18 |
-| 2019 | 252 | 14.91 | 31.21 | -13.27 | -13.78 | -10.86 | -9.87 | -15.55 | -18.51 |
-| 2020 | 253 | 43.06 | 18.32 | 18.99 | 19.72 | 20.11 | 18.28 | 18.02 | 21.46 |
-| 2021 | 252 | 52.74 | 28.72 | 17.11 | 17.77 | 19.53 | 17.76 | 14.82 | 17.64 |
-| 2022 | 251 | -20.50 | -18.18 | -2.87 | -2.98 | -5.30 | -4.81 | -0.52 | -0.62 |
-| 2023 | 250 | 33.49 | 26.17 | 5.64 | 5.86 | 7.38 | 6.71 | 4.01 | 4.77 |
-| 2024 | 252 | 24.69 | 24.88 | -0.16 | -0.16 | 1.47 | 1.34 | -1.69 | -2.01 |
-| 2025 | 250 | 16.33 | 17.71 | -1.18 | -1.23 | -0.14 | -0.13 | -2.14 | -2.55 |
-| 2026 | 238 | 13.61 | 4.23 | 8.61 | 8.94 | 8.57 | 7.79 | 8.67 | 10.32 |
-| whole period | 5521 | 2142.85 | 756.21 | 96.30 | 100.00 | 110.00 | 100.00 | 83.99 | 100.00 |
+| 2005 | 252 | 7.35 | 4.27 | 2.91 | 3.31 | 2.96 | 2.93 | 2.88 | 3.84 |
+| 2006 | 251 | 11.25 | 15.84 | -4.04 | -4.59 | -3.16 | -3.12 | -4.98 | -6.64 |
+| 2007 | 251 | 5.99 | 5.14 | 0.81 | 0.92 | 0.70 | 0.69 | 0.95 | 1.27 |
+| 2008 | 253 | -1.17 | -36.80 | 44.71 | 50.79 | 39.41 | 38.95 | 50.50 | 67.44 |
+| 2009 | 252 | 47.08 | 26.34 | 15.20 | 17.27 | 17.12 | 16.91 | 13.25 | 17.69 |
+| 2010 | 252 | 19.21 | 15.05 | 3.56 | 4.04 | 4.74 | 4.68 | 2.34 | 3.12 |
+| 2011 | 252 | -5.71 | 1.88 | -7.75 | -8.80 | -7.81 | -7.71 | -7.63 | -10.19 |
+| 2012 | 250 | 18.74 | 15.36 | 2.89 | 3.28 | 4.17 | 4.12 | 1.54 | 2.06 |
+| 2013 | 252 | 54.82 | 32.29 | 15.73 | 17.86 | 18.33 | 18.12 | 12.98 | 17.33 |
+| 2014 | 252 | 7.43 | 13.45 | -5.46 | -6.20 | -4.32 | -4.26 | -6.65 | -8.89 |
+| 2015 | 252 | -14.47 | 1.22 | -16.85 | -19.14 | -16.85 | -16.65 | -16.82 | -22.47 |
+| 2016 | 252 | 9.65 | 11.99 | -2.11 | -2.39 | -1.14 | -1.12 | -3.12 | -4.16 |
+| 2017 | 251 | 31.51 | 21.69 | 7.75 | 8.81 | 9.51 | 9.40 | 5.89 | 7.87 |
+| 2018 | 251 | -2.44 | -4.58 | 2.21 | 2.51 | 1.47 | 1.45 | 3.03 | 4.05 |
+| 2019 | 252 | 16.24 | 31.21 | -12.11 | -13.76 | -9.80 | -9.68 | -14.55 | -19.44 |
+| 2020 | 253 | 45.62 | 18.32 | 20.76 | 23.58 | 21.84 | 21.58 | 19.73 | 26.35 |
+| 2021 | 252 | 49.91 | 28.72 | 15.24 | 17.31 | 17.56 | 17.36 | 12.78 | 17.07 |
+| 2022 | 251 | -19.64 | -18.18 | -1.80 | -2.04 | -4.13 | -4.08 | 0.73 | 0.97 |
+| 2023 | 250 | 31.03 | 26.17 | 3.78 | 4.29 | 5.45 | 5.38 | 2.03 | 2.71 |
+| 2024 | 252 | 22.75 | 24.88 | -1.72 | -1.95 | -0.16 | -0.16 | -3.36 | -4.48 |
+| 2025 | 250 | 14.75 | 17.71 | -2.55 | -2.90 | -1.55 | -1.53 | -3.57 | -4.77 |
+| 2026 | 238 | 11.65 | 4.23 | 6.87 | 7.80 | 6.83 | 6.75 | 6.93 | 9.26 |
+| whole period | 5521 | 1965.08 | 756.21 | 88.04 | 100.00 | 101.19 | 100.00 | 74.88 | 100.00 |
 
 ## 6b. The lead by calendar year: realistic account
 
@@ -516,29 +518,29 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | year | sessions | strategy % | SPY % | lead over SPY, log points | share of lead over SPY % | lead over same-volatility mix, log points | share of lead over same-volatility mix % | lead over same-exposure mix, log points | share of lead over same-exposure mix % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2005 | 252 | 7.04 | 4.08 | 2.80 | 3.92 | 2.86 | 3.26 | 2.98 | 4.50 |
-| 2006 | 251 | 10.42 | 15.52 | -4.51 | -6.32 | -3.42 | -3.89 | -4.99 | -7.53 |
-| 2007 | 251 | 4.59 | 4.85 | -0.25 | -0.35 | -0.40 | -0.45 | 0.07 | 0.11 |
-| 2008 | 253 | -4.43 | -37.03 | 41.72 | 58.38 | 35.08 | 39.99 | 46.21 | 69.71 |
-| 2009 | 252 | 52.45 | 25.91 | 19.13 | 26.77 | 21.51 | 24.52 | 17.89 | 26.99 |
-| 2010 | 252 | 16.98 | 14.71 | 1.96 | 2.74 | 3.43 | 3.91 | 1.26 | 1.91 |
-| 2011 | 252 | -7.19 | 1.57 | -9.02 | -12.62 | -9.11 | -10.39 | -8.72 | -13.16 |
-| 2012 | 250 | 18.28 | 15.08 | 2.74 | 3.84 | 4.34 | 4.94 | 1.96 | 2.95 |
-| 2013 | 252 | 50.11 | 31.90 | 12.93 | 18.09 | 16.17 | 18.44 | 11.10 | 16.75 |
-| 2014 | 252 | 5.30 | 13.13 | -7.17 | -10.03 | -5.76 | -6.57 | -7.85 | -11.84 |
-| 2015 | 252 | -16.69 | 0.92 | -19.17 | -26.82 | -19.18 | -21.87 | -18.94 | -28.57 |
-| 2016 | 252 | 9.22 | 11.63 | -2.18 | -3.05 | -0.99 | -1.13 | -2.72 | -4.10 |
-| 2017 | 251 | 30.75 | 21.35 | 7.47 | 10.45 | 9.65 | 11.01 | 6.30 | 9.51 |
-| 2018 | 251 | -2.74 | -4.84 | 2.19 | 3.06 | 1.24 | 1.42 | 3.01 | 4.54 |
-| 2019 | 252 | 13.81 | 30.85 | -13.95 | -19.52 | -11.06 | -12.61 | -15.55 | -23.45 |
-| 2020 | 253 | 41.94 | 18.00 | 18.48 | 25.86 | 19.82 | 22.60 | 17.92 | 27.03 |
-| 2021 | 252 | 50.08 | 28.47 | 15.55 | 21.76 | 18.45 | 21.04 | 13.93 | 21.02 |
-| 2022 | 251 | -20.89 | -18.38 | -3.12 | -4.37 | -6.04 | -6.89 | -1.05 | -1.58 |
-| 2023 | 250 | 30.30 | 25.89 | 3.45 | 4.83 | 5.53 | 6.31 | 2.36 | 3.56 |
-| 2024 | 252 | 21.89 | 24.64 | -2.24 | -3.13 | -0.29 | -0.33 | -3.24 | -4.89 |
-| 2025 | 250 | 14.44 | 17.51 | -2.64 | -3.70 | -1.39 | -1.58 | -3.19 | -4.82 |
-| 2026 | 238 | 11.99 | 4.11 | 7.30 | 10.21 | 7.26 | 8.27 | 7.53 | 11.36 |
-| whole period | 5521 | 1551.96 | 708.45 | 71.46 | 100.00 | 87.71 | 100.00 | 66.29 | 100.00 |
+| 2005 | 252 | 6.45 | 4.08 | 2.25 | 3.56 | 2.30 | 2.90 | 2.44 | 4.22 |
+| 2006 | 251 | 10.03 | 15.52 | -4.87 | -7.70 | -3.78 | -4.76 | -5.38 | -9.32 |
+| 2007 | 251 | 5.15 | 4.85 | 0.28 | 0.45 | 0.14 | 0.17 | 0.63 | 1.09 |
+| 2008 | 253 | -1.47 | -37.03 | 44.76 | 70.79 | 38.16 | 48.05 | 49.56 | 85.86 |
+| 2009 | 252 | 41.50 | 25.91 | 11.67 | 18.46 | 14.04 | 17.68 | 10.35 | 17.93 |
+| 2010 | 252 | 16.90 | 14.71 | 1.88 | 2.98 | 3.35 | 4.21 | 1.14 | 1.98 |
+| 2011 | 252 | -6.47 | 1.57 | -8.24 | -13.04 | -8.34 | -10.50 | -7.93 | -13.73 |
+| 2012 | 250 | 17.73 | 15.08 | 2.28 | 3.60 | 3.86 | 4.87 | 1.44 | 2.49 |
+| 2013 | 252 | 51.47 | 31.90 | 13.84 | 21.88 | 17.06 | 21.49 | 11.88 | 20.59 |
+| 2014 | 252 | 6.70 | 13.13 | -5.85 | -9.24 | -4.44 | -5.60 | -6.57 | -11.38 |
+| 2015 | 252 | -15.75 | 0.92 | -18.06 | -28.55 | -18.07 | -22.76 | -17.81 | -30.85 |
+| 2016 | 252 | 8.57 | 11.63 | -2.78 | -4.40 | -1.59 | -2.01 | -3.36 | -5.81 |
+| 2017 | 251 | 28.99 | 21.35 | 6.11 | 9.66 | 8.28 | 10.43 | 4.86 | 8.42 |
+| 2018 | 251 | -3.28 | -4.84 | 1.63 | 2.57 | 0.69 | 0.86 | 2.50 | 4.34 |
+| 2019 | 252 | 15.31 | 30.85 | -12.64 | -19.98 | -9.76 | -12.29 | -14.34 | -24.85 |
+| 2020 | 253 | 44.51 | 18.00 | 20.27 | 32.05 | 21.61 | 27.21 | 19.67 | 34.08 |
+| 2021 | 252 | 46.97 | 28.47 | 13.45 | 21.27 | 16.34 | 20.58 | 11.73 | 20.32 |
+| 2022 | 251 | -20.06 | -18.38 | -2.08 | -3.29 | -4.99 | -6.28 | 0.13 | 0.23 |
+| 2023 | 250 | 28.00 | 25.89 | 1.67 | 2.63 | 3.74 | 4.71 | 0.50 | 0.87 |
+| 2024 | 252 | 19.99 | 24.64 | -3.81 | -6.02 | -1.87 | -2.35 | -4.88 | -8.45 |
+| 2025 | 250 | 12.88 | 17.51 | -4.02 | -6.36 | -2.78 | -3.50 | -4.61 | -7.99 |
+| 2026 | 238 | 10.00 | 4.11 | 5.50 | 8.70 | 5.46 | 6.88 | 5.75 | 9.96 |
+| whole period | 5521 | 1421.54 | 708.45 | 63.24 | 100.00 | 79.41 | 100.00 | 57.73 | 100.00 |
 
 ## 7a. The five largest SPY drawdown episodes: spec account
 
@@ -549,11 +551,11 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | peak | trough | recovery | sessions | SPY depth % | strategy, peak to trough % | strategy, trough to recovery % | SPY, trough to recovery % | share of lead over SPY: fall % | share of lead over SPY: recovery % | share of lead over same-volatility mix: fall % | share of lead over same-volatility mix: recovery % | share of lead over same-exposure mix: fall % | share of lead over same-exposure mix: recovery % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2007-10-09 | 2009-03-09 | 2012-08-16 | 1224 | -55.20 | -20.32 | 136.51 | 124.09 | 59.78 | 5.60 | 43.98 | 11.57 | 79.18 | -1.73 |
-| 2020-02-19 | 2020-03-23 | 2020-08-10 | 120 | -33.72 | -7.54 | 30.26 | 51.17 | 34.57 | -15.47 | 26.29 | -9.97 | 44.65 | -22.14 |
-| 2022-01-03 | 2022-10-12 | 2023-12-13 | 489 | -24.50 | -19.45 | 27.76 | 34.02 | 6.72 | -4.97 | 3.08 | -2.33 | 11.25 | -8.19 |
-| 2018-09-20 | 2018-12-24 | 2019-04-12 | 140 | -19.35 | -6.60 | 13.57 | 24.36 | 15.25 | -9.42 | 11.31 | -6.38 | 20.04 | -13.13 |
-| 2025-02-19 | 2025-04-08 | 2025-06-26 | 88 | -18.76 | -15.66 | 20.66 | 23.60 | 3.89 | -2.50 | 1.43 | -0.43 | 6.93 | -5.04 |
+| 2007-10-09 | 2009-03-09 | 2012-08-16 | 1224 | -55.20 | -19.56 | 122.79 | 124.09 | 66.47 | -0.66 | 49.10 | 6.38 | 90.93 | -10.56 |
+| 2020-02-19 | 2020-03-23 | 2020-08-10 | 120 | -33.72 | -7.54 | 32.97 | 51.17 | 37.81 | -14.57 | 28.75 | -8.95 | 50.48 | -22.42 |
+| 2022-01-03 | 2022-10-12 | 2023-12-13 | 489 | -24.50 | -19.61 | 27.01 | 34.02 | 7.13 | -6.11 | 3.27 | -3.20 | 12.63 | -10.17 |
+| 2018-09-20 | 2018-12-24 | 2019-04-12 | 140 | -19.35 | -6.60 | 13.34 | 24.36 | 16.68 | -10.54 | 12.38 | -7.21 | 22.68 | -15.19 |
+| 2025-02-19 | 2025-04-08 | 2025-06-26 | 88 | -18.76 | -16.80 | 20.66 | 23.60 | 2.70 | -2.74 | 0.29 | -0.55 | 6.14 | -5.82 |
 
 ## 7b. The five largest SPY drawdown episodes: realistic account
 
@@ -564,11 +566,11 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | peak | trough | recovery | sessions | SPY depth % | strategy, peak to trough % | strategy, trough to recovery % | SPY, trough to recovery % | share of lead over SPY: fall % | share of lead over SPY: recovery % | share of lead over same-volatility mix: fall % | share of lead over same-volatility mix: recovery % | share of lead over same-exposure mix: fall % | share of lead over same-exposure mix: recovery % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2007-10-09 | 2009-03-09 | 2012-08-16 | 1224 | -55.20 | -20.65 | 120.88 | 121.68 | 80.59 | -0.51 | 53.04 | 9.58 | 98.01 | -7.65 |
-| 2020-02-19 | 2020-03-23 | 2020-08-10 | 120 | -33.72 | -7.58 | 30.12 | 51.07 | 46.64 | -20.89 | 32.01 | -11.63 | 55.36 | -26.84 |
-| 2022-01-03 | 2022-10-12 | 2023-12-13 | 489 | -24.50 | -19.71 | 24.85 | 33.71 | 8.85 | -9.60 | 2.98 | -4.77 | 13.34 | -12.48 |
-| 2018-09-20 | 2018-12-24 | 2019-04-12 | 140 | -19.35 | -6.74 | 13.47 | 24.28 | 20.54 | -12.74 | 13.64 | -7.55 | 24.81 | -15.98 |
-| 2025-02-19 | 2025-04-08 | 2025-06-26 | 88 | -18.76 | -16.03 | 20.29 | 23.55 | 4.68 | -3.74 | 0.84 | -0.39 | 7.57 | -6.15 |
+| 2007-10-09 | 2009-03-09 | 2012-08-16 | 1224 | -55.20 | -20.02 | 107.94 | 121.68 | 92.33 | -10.12 | 59.66 | 2.92 | 114.79 | -19.79 |
+| 2020-02-19 | 2020-03-23 | 2020-08-10 | 120 | -33.72 | -7.58 | 32.86 | 51.07 | 52.71 | -20.32 | 35.39 | -10.26 | 63.96 | -27.55 |
+| 2022-01-03 | 2022-10-12 | 2023-12-13 | 489 | -24.50 | -19.92 | 24.23 | 33.71 | 9.59 | -11.64 | 2.99 | -5.91 | 15.17 | -15.36 |
+| 2018-09-20 | 2018-12-24 | 2019-04-12 | 140 | -19.35 | -6.74 | 13.20 | 24.28 | 23.22 | -14.77 | 15.09 | -8.65 | 28.70 | -18.93 |
+| 2025-02-19 | 2025-04-08 | 2025-06-26 | 88 | -18.76 | -17.18 | 20.29 | 23.55 | 3.11 | -4.23 | -0.80 | -0.45 | 6.50 | -7.22 |
 
 ## 8a. Leave one episode out: spec account
 
@@ -579,17 +581,17 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | days removed | sessions removed | sessions left | strategy %/yr | SPY %/yr | lead over SPY | lead over same-volatility mix | lead over same-exposure mix | Sharpe above cash | Sharpe minus SPY's |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| none | 0 | 5521 | 15.25 | 10.30 | 4.96 | 5.64 | 4.33 | 0.81 | 0.29 |
-| episode 2007-10-09 to 2012-08-16 | 1224 | 4297 | 15.63 | 13.39 | 2.24 | 2.57 | 1.05 | 0.87 | 0.15 |
-| episode 2020-02-19 to 2020-08-10 | 120 | 5401 | 14.62 | 10.53 | 4.09 | 4.52 | 3.38 | 0.78 | 0.24 |
-| episode 2022-01-03 to 2023-12-13 | 489 | 5032 | 16.69 | 11.29 | 5.40 | 6.08 | 4.45 | 0.88 | 0.31 |
-| episode 2018-09-20 to 2019-04-12 | 140 | 5381 | 15.36 | 10.56 | 4.80 | 5.46 | 4.06 | 0.81 | 0.28 |
-| episode 2025-02-19 to 2025-06-26 | 88 | 5433 | 15.43 | 10.45 | 4.97 | 5.64 | 4.33 | 0.82 | 0.30 |
-| all 5 episodes | 2061 | 3460 | 17.25 | 16.72 | 0.54 | -2.70 | -2.30 | 0.98 | -0.15 |
-| calendar 2008-09 | 505 | 5016 | 14.43 | 12.66 | 1.77 | 1.85 | 0.58 | 0.79 | 0.10 |
-| calendar 2020 | 253 | 5268 | 14.07 | 9.93 | 4.14 | 4.68 | 3.56 | 0.76 | 0.25 |
-| calendar 2022 | 251 | 5270 | 17.32 | 11.88 | 5.43 | 6.04 | 4.34 | 0.90 | 0.31 |
-| calendar 2008-09, 2020 and 2022 | 1009 | 4512 | 15.34 | 14.38 | 0.96 | -0.29 | -1.02 | 0.84 | -0.02 |
+| none | 0 | 5521 | 14.82 | 10.30 | 4.52 | 5.18 | 3.86 | 0.78 | 0.27 |
+| episode 2007-10-09 to 2012-08-16 | 1224 | 4297 | 15.41 | 13.39 | 2.02 | 2.28 | 0.74 | 0.86 | 0.13 |
+| episode 2020-02-19 to 2020-08-10 | 120 | 5401 | 14.07 | 10.53 | 3.54 | 3.94 | 2.79 | 0.75 | 0.21 |
+| episode 2022-01-03 to 2023-12-13 | 489 | 5032 | 16.25 | 11.29 | 4.96 | 5.59 | 3.94 | 0.85 | 0.28 |
+| episode 2018-09-20 to 2019-04-12 | 140 | 5381 | 14.93 | 10.56 | 4.36 | 4.99 | 3.58 | 0.78 | 0.26 |
+| episode 2025-02-19 to 2025-06-26 | 88 | 5433 | 15.06 | 10.45 | 4.61 | 5.24 | 3.92 | 0.80 | 0.27 |
+| all 5 episodes | 2061 | 3460 | 17.00 | 16.72 | 0.29 | -3.14 | -2.75 | 0.96 | -0.17 |
+| calendar 2008-09 | 505 | 5016 | 14.26 | 12.66 | 1.60 | 1.62 | 0.34 | 0.77 | 0.09 |
+| calendar 2020 | 253 | 5268 | 13.53 | 9.93 | 3.60 | 4.11 | 2.98 | 0.73 | 0.22 |
+| calendar 2022 | 251 | 5270 | 16.79 | 11.88 | 4.91 | 5.48 | 3.76 | 0.87 | 0.28 |
+| calendar 2008-09, 2020 and 2022 | 1009 | 4512 | 14.96 | 14.38 | 0.59 | -0.75 | -1.49 | 0.82 | -0.04 |
 
 ## 8b. Leave one episode out: realistic account
 
@@ -600,17 +602,17 @@ Made by `python robust_bootstrap.py --markdown`. Measured values are set next to
 
 | days removed | sessions removed | sessions left | strategy %/yr | SPY %/yr | lead over SPY | lead over same-volatility mix | lead over same-exposure mix | Sharpe above cash | Sharpe minus SPY's |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| none | 0 | 5521 | 13.66 | 10.01 | 3.65 | 4.46 | 3.39 | 0.74 | 0.24 |
-| episode 2007-10-09 to 2012-08-16 | 1224 | 4297 | 14.06 | 13.11 | 0.95 | 1.37 | 0.22 | 0.79 | 0.08 |
-| episode 2020-02-19 to 2020-08-10 | 120 | 5401 | 13.00 | 10.24 | 2.76 | 3.35 | 2.45 | 0.71 | 0.18 |
-| episode 2022-01-03 to 2023-12-13 | 489 | 5032 | 15.07 | 10.99 | 4.07 | 4.91 | 3.61 | 0.81 | 0.26 |
-| episode 2018-09-20 to 2019-04-12 | 140 | 5381 | 13.73 | 10.28 | 3.46 | 4.25 | 3.13 | 0.74 | 0.23 |
-| episode 2025-02-19 to 2025-06-26 | 88 | 5433 | 13.84 | 10.16 | 3.68 | 4.48 | 3.40 | 0.75 | 0.24 |
-| all 5 episodes | 2061 | 3460 | 15.60 | 16.43 | -0.83 | -3.16 | -2.87 | 0.90 | -0.21 |
-| calendar 2008-09 | 505 | 5016 | 12.97 | 12.37 | 0.60 | 0.83 | -0.09 | 0.72 | 0.05 |
-| calendar 2020 | 253 | 5268 | 12.46 | 9.64 | 2.81 | 3.49 | 2.58 | 0.69 | 0.20 |
-| calendar 2022 | 251 | 5270 | 15.64 | 11.59 | 4.05 | 4.83 | 3.48 | 0.83 | 0.25 |
-| calendar 2008-09, 2020 and 2022 | 1009 | 4512 | 13.78 | 14.09 | -0.30 | -1.04 | -1.59 | 0.77 | -0.07 |
+| none | 0 | 5521 | 13.23 | 10.01 | 3.22 | 4.03 | 2.94 | 0.72 | 0.22 |
+| episode 2007-10-09 to 2012-08-16 | 1224 | 4297 | 13.86 | 13.11 | 0.75 | 1.10 | -0.04 | 0.77 | 0.06 |
+| episode 2020-02-19 to 2020-08-10 | 120 | 5401 | 12.46 | 10.24 | 2.22 | 2.80 | 1.89 | 0.68 | 0.15 |
+| episode 2022-01-03 to 2023-12-13 | 489 | 5032 | 14.64 | 10.99 | 3.65 | 4.47 | 3.14 | 0.79 | 0.23 |
+| episode 2018-09-20 to 2019-04-12 | 140 | 5381 | 13.31 | 10.28 | 3.03 | 3.82 | 2.68 | 0.72 | 0.20 |
+| episode 2025-02-19 to 2025-06-26 | 88 | 5433 | 13.48 | 10.16 | 3.32 | 4.11 | 3.02 | 0.73 | 0.22 |
+| all 5 episodes | 2061 | 3460 | 15.37 | 16.43 | -1.06 | -3.54 | -3.25 | 0.88 | -0.24 |
+| calendar 2008-09 | 505 | 5016 | 12.76 | 12.37 | 0.38 | 0.61 | -0.34 | 0.70 | 0.03 |
+| calendar 2020 | 253 | 5268 | 11.92 | 9.64 | 2.28 | 2.95 | 2.03 | 0.66 | 0.17 |
+| calendar 2022 | 251 | 5270 | 15.13 | 11.59 | 3.54 | 4.31 | 2.94 | 0.80 | 0.22 |
+| calendar 2008-09, 2020 and 2022 | 1009 | 4512 | 13.36 | 14.09 | -0.72 | -1.46 | -2.05 | 0.75 | -0.10 |
 
 ## 9. Limits of this test
 

@@ -87,9 +87,11 @@ Decided by the owner on 14 December 2026 (cards Q-01, Q-09 and Q-13 in `.plannin
 - File `data/vintage/SAHMREALTIME_dates.csv`, written by `python fetch_data.py --vintage`. Source: the release dates of SAHMREALTIME on ALFRED (no API key). It holds 87 months, August 2019 to November 2026, published from 6 September 2019 to 4 December 2026.
 - ALFRED has no earlier release of this series. For the 176 months from December 2004 to July 2019 the day is the jobs report day in `data/events.json`.
 - The 540 months before December 2004 keep the 36-day rule. So does any month after the last one on file. On 14 December 2026 there is no such month.
-- On the 85 months that both sources cover, the two give the same day.
+- The jobs list in `data/events.json` is used only for months before August 2019. It is not kept current: it has 262 days and ends on 6 November 2026. It cannot date a report that slipped into a later month.
+- ALFRED holds 87 months. The jobs list can date 85 of them, and on those 85 the two sources give the same day. The other two are September 2025 (published 20 November 2025, in the shutdown; by the calendar the jobs list would date that report to October) and November 2026 (published 4 December 2026, after the list ends). ALFRED covers both. Checked on 15 December 2026 with `strategy.read_sahm_dates` and `strategy.jobs_report_days`.
+- A month inside the table's range that has a value but no publication day stops the backtest with an error. It does not fall back to the 36-day rule (added 15 December 2026). `python report.py` prints the count on its second line: 0.
 - Against the publication day, the 36-day rule was early in 52 of the 263 months, by up to 44 days (September 2025, published late because of the government shutdown). It was right on 36 months and late on 175.
-- Counts are from `python report.py` and the checks in `tests/test_real_data.py`.
+- The month counts (87, 176, 540) are from the second line of `python report.py`. The early, right and late counts are from `python honest.py`, and `tests/test_honest.py` pins them.
 
 **Section 6 restated** (3 January 2005 to 11 December 2026, total returns; data downloaded 13 December 2026; Sahm days downloaded 14 December 2026; `python report.py` and its `--green 1.3` and `--no-volexit` options)
 
@@ -103,7 +105,7 @@ Decided by the owner on 14 December 2026 (cards Q-01, Q-09 and Q-13 in `.plannin
 
 - Current rules, whole period, Amendment 1 against Amendment 2: volatility 17.04% and 17.11%; Sharpe above cash 0.81 and 0.78; re-entry fires 26 and 34; re-entry cancels 13 and 20; exposure changes about 26 a year in both.
 - The worst drawdown is still the 2022 fall (high 3 January 2022, low 19 January 2023).
-- Years that move most: 2008 is −1.2% (was −4.1%), 2009 is 47.1% (was 59.9%), 2022 is −19.6% (was −20.5%).
+- Years that move most: 2009 is 47.1% (was 59.9%), 2008 is −1.2% (was −4.1%), 2021 is 49.9% (was 52.7%). Then 2020 (45.6%, was 43.1%) and 2023 (31.0%, was 33.5%). The year 2022 is −19.6% (was −20.5%). From the yearly rows of `python report.py` and `python report.py --before-amendment-2`.
 - From 25 May 2011 only: 14.80% a year and −22.16%.
 - On 5 days a re-entry is cancelled and fires again on the same day (23 and 27 February, 2 March and 8 July 2009, 26 June 2020). The rules allow it. It bears on card Q-02.
 - Realistic margin account (`python honest.py`): 13.23% a year and −22.63%, against 13.66% and −23.33% before.
@@ -146,7 +148,8 @@ Decided by the owner on 14 December 2026 (cards Q-01, Q-09 and Q-13 in `.plannin
 - Section 7 was written when the tracker worked out its signals on price closes and the backtest on total-return closes. That difference is gone. Over the last 320 sessions the tracker and the backtest give the same target on every day (`tests/test_real_data.py`).
 - Two differences remain. The tracker still computes returns from price closes, without dividends, so its own "since June 1" figure differs from the replay. It still rolls the VIX median and the credit average over FRED rows, not trading days (card Q-11); in the last 320 sessions that changes the volatility flag on one day (7 December 2026) and the target on none.
 - Section 3: the 36-day lag for SAHMREALTIME now applies only where no publication day is on file.
-- Section 7: the tracker reads the Sahm publication days and stops if the file is missing or cannot be read. Run `python fetch_data.py --vintage` before the tracker each week. It adds only the days that are not yet on disk.
+- Section 7: the tracker reads the Sahm publication days and stops if the file is missing or cannot be read.
+- Section 7, steps 2 and 3, no longer give a signal as written (stale-data protocol of 14 December 2026, card Q-19, `docs/STALE-DATA-PROTOCOL.md`). A live run needs `manifest.json` in the folder it reads, with the time each rule input was fetched. A price folder that the task fills itself has no manifest, so `weekly_watch.py prices <PREV_DATE>` prints `"status": "no_signal"`. The two commands that do give a signal are `python fetch_data.py --refresh` and then `python weekly_watch.py data <PREV_DATE> --fred-dir data`. Another folder works with `--out <folder>` and a copy of `data/events.json` in it. Run on 15 December 2026 on such a folder, fetched that day with `--no-factset`, and with `--no-cboe` on the tracker: `"status": "ok"`, target 100% at the 14 December close. Only `"status": "ok"` is a signal. The task prompt lives outside the repository (card Q-22) and is the owner's to change. The text of section 7 is not edited here.
 - Section 10: the figures to reproduce are now 14.82% a year, −22.16% and $99,437. The Amendment 1 figures reproduce with `--before-amendment-2`.
 
 ---

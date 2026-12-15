@@ -111,3 +111,89 @@ This note was added after the verdict. Nothing above it was changed.
 - The owner chose not to adopt a blanket cap. 200% stays the rule on days with no flag on (spec D5).
 - 130% exists only as the judgment prompt of spec D11. When the top-risk score is 3 or more, the tracker prints the prompt. The owner may then choose 130%. It is not automatic, and the tracker's target stays 200%.
 - The numbers above were measured before Amendment 2 of 14 December 2026 (baseline 15.25% a year). They have not been run again on the new default.
+
+## Re-run on the 14 December baseline
+
+Written 15 December 2026. Nothing above this section was changed.
+
+**Three criteria change standing: C1, C4 and C9 go from pass to between the lines. None fails. The verdict stays REDUCE, and it no longer rests on one criterion.**
+
+- Baseline now: the rules after Amendment 2 of 14 December 2026. The fed_easing flag reads WSHOSHO. The price rules read price closes. Sahm counts from its publication day. Spec account: 14.82% a year, worst drawdown −22.16% (`python report.py`). It was 15.25% and −22.87%.
+- All five modules were run again with `--markdown`, same methods, seeds and grids. Source of every number below: the five results files as they now stand. The files measured on the old baseline are in git history (commit 04a8b14).
+- The lines of `05-CRITERIA.md` are applied as written. The readings are the ones the verdict above used.
+- The owner's decision on card Q-27 (no blanket cap, 200% stays the rule) is not changed by this section. It was taken on the old numbers.
+
+### Criteria table, old and new
+
+Period 3 January 2005 to 11 December 2026 unless a row says otherwise. "Changed" means the standing changed, not the number.
+
+| # | Old result | New result | Old standing | New standing | Changed |
+| --- | --- | --- | --- | --- | --- |
+| C1 | 3.36% to 4.55% spec, 6.86% to 9.13% realistic, blocks 10 to 252 | 4.78% to 6.08% spec. Realistic: 9.06% and 9.50% at blocks 10 and 21; 10.49%, 11.21%, 11.46% at blocks 63, 126, 252 | Pass at every block, both accounts | Pass on the spec account. **Between the lines** on the realistic account at blocks 63 and longer (line 10%) | **Yes** |
+| C2 | Block 10: 85.0% spec, 84.0% realistic; 21: 88.5%, 87.0%; 63: 91.5%, 90.1%; 126: 92.7%, 91.4%; 252: 94.1%, 93.0% | Block 10: 83.4%, 82.5%; 21: 87.1%, 85.9%; 63: 91.1%, 89.9% (on the line); 126: 92.7%, 91.6%; 252: 94.2%, 93.3% | Not a pass (no block length named) | Not a pass, same reason | No |
+| C3 | 60 of 60 moves kept. Largest lead lost 16.2% spec, 20.5% realistic. Baseline best by Sharpe with ties 12 of 33; by drawdown 5 strictly (4 realistic), 18 with ties | 60 of 60 kept. Largest lead lost 19.0%, 24.4%. Best by Sharpe: 13 strictly, 16 of 33 with ties (16 of the 30 that move, 53%). By drawdown: 6 strictly, 24 of 33 with ties (21 realistic) | Not a pass (fail clause not measurable as written) | Not a pass, same reason. More readings are now over half | No |
+| C4 | Worst family 96.4% on 1,000 draws; the same family on every offset 95.07%; pooled 99.1% | Worst family 96.2% on 1,000 draws; the same family on every offset 94.60% spec, 94.76% realistic; pooled 98.77% | Pass, by 0.07 points on the every-offset count | Pass on the random draws. **Between the lines** on the every-offset count, by 0.40 points (line 95%) | **Yes** |
+| C5 | Any day: Sharpe 99.6%, return 99.9%, drawdown 44.0% spec, 46.3% realistic | Sharpe 99.7% spec, 99.8% realistic; return 100.0%; drawdown 85.2% spec, 92.4% realistic | Not a pass (no metric named; drawdown under the fail line) | Not a pass (no metric named; drawdown between the lines on the spec account). No metric is under the fail line now | No |
+| C6 | +3.01 points a year over SPY, drawdown −23.82% against −47.52% | +2.91, −25.81% against −47.52% (realistic: +2.39, −26.82% against −47.77%) | Pass | Pass | No |
+| C7 | Cut 60.8%, 40.1%, 38.8%; Sharpe 0.79, 0.82, 0.53 against 0.47, 0.63, 0.28 | Cut 61.4%, 42.2%, 38.0%; Sharpe 0.76, 0.81, 0.48 against 0.47, 0.63, 0.28 | Pass, 3 of 3 | Pass, 3 of 3 | No |
+| C8 | 13.98% against 10.01%, lead +3.97; drawdown −25.45% | 13.68% against 10.01%, lead +3.67; drawdown −24.86% | Pass | Pass | No |
+| C9 | Sharpe 0.7595 / 0.7613 / 0.7388 at 100% / 130% / 200%; 200% is 0.0225 below the best; drawdown 1.16 points deeper | 0.7520 / 0.7477 / 0.7160; 200% is 0.0360 below the best (100%); drawdown 1.31 points deeper | Pass, margin 0.0075 | **Between the lines**: outside the 0.03 pass line by 0.0060, inside the 0.05 fail line | **Yes** |
+| C10 | One day: equity 37.1% of the position. Five days, 8,261 windows: 28.1% realistic, 27.1% spec. Forced sales 0 of 7 | The same: 37.1%; 28.1% and 27.1%; 0 of 7 | Pass as worded | Pass as worded | No |
+
+- C1: the criteria name neither the account nor the block length. The verdict above read it on every block and both accounts. On that reading it is no longer a pass everywhere.
+- C4: the verdict above gave its margin on the every-offset count (95.07%). That count is now 94.60%. The 1,000 random draws, which skip shifts under 60 sessions, still pass at 96.2%.
+- C6 before 2005: SPY and the sector files hold price closes for the whole span, so no fallback was needed. The Sahm publication table starts with December 2004. Earlier months use the fixed 36-day lag, the documented fallback (`05-history.md`, "How to read this").
+- C6 treatments B and D (200% step on for the whole span): drawdown −47.43% and −49.31% against −47.52% for SPY. It was −48.90% and −52.09%. The every-input window from 28 March 2003 still meets the fail line taken alone (−12.32% against −7.53%).
+- C10 and October 1987: the price rules now read price closes, so "NAV as published" is the like-for-like basis. On it the five-session loss is 49.3% (realistic) and 47.1% (spec), under the 50% line by 0.7 points. On dividend-adjusted NAV it is 57.3% and 52.6%, as before. The replay itself did not change.
+
+### Decision rule
+
+| Rule | Check | Old | New |
+| --- | --- | --- | --- |
+| Stop if C1 and C4 both fail | Neither fails | No | No |
+| Stop if C6 and C7 both fail | Both pass | No | No |
+| Reduce if C9 or C10 fails | C9 is between the lines, not a fail. C10 passes | No | No |
+| Reduce if C1 or C4 is between the lines | C1 is between on the realistic account at blocks 63 and longer. C4 is between on the every-offset count | No | **Yes** |
+| Reduce if three or more of C2, C3, C5, C6, C7, C8 are not passes | C2, C3, C5: three | Yes | **Yes** |
+| Go otherwise | | Not reached | Not reached |
+
+- Outcome: **reduce**, now by two rules instead of one.
+- The verdict above said one owner ruling on C2, C3 or C5 would turn it to go. That no longer holds. Go would now also need rulings that C1 is read on the spec account or on blocks under 63, and that C4 is read on the random draws.
+- Removal candidates: none of 16, on either account. Closest is still the credit_turn recovery flag (+0.32 points return, +1.44 points drawdown, spec account).
+- Section 9 items: 36 variants, one candidate, the same one ("increases wait 5 closes"). It adds 0.078 Sharpe and 0.40 drawdown points (spec), 0.102 and 2.18 (realistic). In 2005 to 2017 it is still worse (−0.06 Sharpe, spec).
+
+### What the cap costs (realistic account, 2005 to 2026)
+
+From `05-ablation.md` section 3.
+
+| Calm exposure | Return per year, old | Return per year, new | Sharpe above cash, old | Sharpe above cash, new | Worst drawdown, old | Worst drawdown, new |
+| --- | --- | --- | --- | --- | --- | --- |
+| 200% (the rule) | 13.66% | 13.23% | 0.74 | 0.72 | −23.33% | −22.63% |
+| 130% | 11.86% | 11.68% | 0.76 | 0.75 | −22.26% | −21.41% |
+| 100% | 11.00% | 10.93% | 0.76 | 0.75 | −22.17% | −21.32% |
+
+- The cap now gives up 1.55 to 2.30 points a year for a drawdown 1.2 to 1.3 points shallower.
+- The best Sharpe of the three is now at 100%, by 0.004 over 130%. It was at 130%.
+
+### Limits, old and new
+
+From `05-bootstrap.md` sections 2, 5 and 8.
+
+| Figure | Old | New |
+| --- | --- | --- |
+| Lead over the same-volatility mix, whole period, spec / realistic | 5.64 / 4.46 points a year | 5.18 / 4.03 |
+| The same without calendar 2008 and 2009 | 1.85 / 0.83 | 1.62 / 0.61 |
+| The same without the five largest SPY drawdown episodes | −2.70 / −3.16 | −3.14 / −3.54 |
+| Since 25 May 2011, realistic account: mean daily lead over SPY, per year | 0.25 points (t = 0.1) | −0.00 points (t = −0.0) |
+| Since 25 May 2011, realistic account: against the same-exposure mix | trails by 0.66 | trails by 0.98 |
+| C1 on the period since 25 May 2011, block 63, spec / realistic | 23.8% (between) / 36.4% (past the fail line) | 27.4% / 41.0% (both past the fail line) |
+| Largest t-statistic of the lead, 12 rows | 1.99 | 1.95 |
+
+- Since the NFCI became point-in-time, the realistic account has matched SPY's return and no more. Its worst drawdown in that period is −22.63% against −33.78% for SPY.
+- C8: one session late is still worse than on time in 2 of 4 sub-periods (2005 to 2009 and 2020 to 2026).
+
+### Not run, not checked
+
+- No new experiment was added. The near-high cue and the RSP / SPY cue of the section 9 items still read dividend-adjusted closes. They are test cues, not rules of section 4.
+- The five-day 1987 replay was not run at 130%.
+- The re-run was not recomputed by an independent checker. The first run was.

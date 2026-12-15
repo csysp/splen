@@ -11,7 +11,7 @@ Score (0-8, spec 5.1) counts divergences, active only while SPY is within 5% of 
                  year 13 weeks earlier (revenue_estimates.py, spec 5.4; added 14 December 2026)
 High top-risk = score >= 3.  All data known at the close; trades lag two closes as in the engine.
 
-    python toprisk.py [--revised-nfci] [--no-revenue] [--before-amendment-2]
+    python toprisk.py [--revised-nfci] [--no-revenue]
 
 The eighth signal exists only from the first day a 13-week change can be computed from
 data/factset/estimates.csv (December 2018; the estimates start in September 2018). Before that day it is
@@ -25,8 +25,7 @@ The stress flags come from ref.build, so the finance flag reads the NFCI as publ
 (Amendment 1). --revised-nfci gives the rule before the amendment; spec section 8 was written with it.
 Since Amendment 2 (14 December 2026) ref.build reads WSHOSHO for fed_easing and works out its signals on price
 closes, the volatility exit of the rule tests is the one of that frame, and the Sahm value behind late_cycle
-counts from its publication day (strategy.sahm_rows), as in the re-entry gate. --before-amendment-2 gives the
-three inputs as they were: WALCL, dividend-adjusted closes, Sahm 36 days after the 1st.
+counts from its publication day (strategy.sahm_rows), as in the re-entry gate.
 The score's own price signals (near the 52-week high, vol_w_price, breadth, narrow) still use the
 dividend-adjusted closes of the frame's "spy" column and of data.load_prices; the tracker uses price closes
 for the first three. That difference is context only and is not changed by Amendment 2.
@@ -57,19 +56,16 @@ def revenue_column(idx, folder=None):
     return raised.map(lambda v: v is True).astype(bool), first
 
 
-def score_frame(df, revenue=True, factset_dir=None, sahm_dates=None):
+def score_frame(df, revenue=True, factset_dir=None):
     """Signals, score and the near-high mask. revenue=True adds the eighth signal when the estimates file is
     there; the first day it is counted is in the returned frame's attrs["revenue_raised_from"] (None when
-    the signal is not in the score).
-    sahm_dates: None = the default of strategy.Params ("published": each Sahm value from its publication day);
-    "lag36" = 36 days after the 1st, the rule before Amendment 2."""
+    the signal is not in the score)."""
     idx = df.index; spy = df.spy
     P = D.load_prices()
     rsp = pd.read_csv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "RSP.csv"), index_col=0, parse_dates=True)["Adj Close"].reindex(idx)
     C = pd.DataFrame({t: P[t]["close"].reindex(idx) for t in D.SECTORS})
     baa = S.asof(S.fred_raw("BAA10Y", 1), idx); vix = df.vix
-    sahm_rule = strategy.Params() if sahm_dates is None else strategy.Params(sahm_dates=sahm_dates)
-    sahm = strategy.asof(strategy.sahm_rows(sahm_rule, strategy.DATA_DIR), idx)
+    sahm = strategy.asof(strategy.sahm_rows(strategy.Params(), strategy.DATA_DIR), idx)   # Amendment 2: publication days
     g = {"__file__": os.path.join(os.path.dirname(os.path.abspath(__file__)), "putcall.py")}
     exec(open(g["__file__"]).read().split("P = D.load_prices()")[0], g)
     sm = g["pc"].rolling(10).mean().reindex(idx).ffill(limit=3)
@@ -117,10 +113,8 @@ def targets(df, calm, score=None, cap=False, tighten=False, volexit=True):
     return base.where(~ovr, np.maximum(base, p.override_floor))
 
 if __name__ == "__main__":
-    OLD = "--before-amendment-2" in sys.argv
-    df = ref.build(final=True, calm=1.3, nfci="revised" if "--revised-nfci" in sys.argv else None, all_columns=True,
-                   **(ref.BEFORE_AMENDMENT_2 if OLD else {})); idx = df.index; spy = df.spy
-    sig, score, near = score_frame(df, revenue="--no-revenue" not in sys.argv, sahm_dates="lag36" if OLD else None)
+    df = ref.build(final=True, calm=1.3, nfci="revised" if "--revised-nfci" in sys.argv else None, all_columns=True); idx = df.index; spy = df.spy
+    sig, score, near = score_frame(df, revenue="--no-revenue" not in sys.argv)
     rev_from = sig.attrs["revenue_raised_from"]
     if rev_from is None:
         print("Score of 7 signals: revenue_raised is not counted (--no-revenue, or no data/factset/estimates.csv).\n")

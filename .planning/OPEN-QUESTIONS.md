@@ -15,7 +15,8 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 - **Built:** `strategy.Params.fed_easing_series` is `"WSHOSHO"` by default. `ref.py`, `report.py`, `honest.py`, `paper.py`, `toprisk.py` and the tracker follow it. WALCL stays only as a named comparison: `Params(fed_easing_series="WALCL")`, `report.py --walcl`, the variant rows of `honest.py`, and `--before-amendment-2`.
 - **Measured effect, WSHOSHO alone on the Amendment 1 baseline, 3 Jan 2005 to 11 Dec 2026:** 15.13%/yr (was 15.25%), worst drawdown −22.87% (the same), 30 re-entry fires (was 26), 17 cancels (was 13). The target differs on 11 sessions. The Fed easing flag differs on 337 sessions. Realistic account: 13.54%/yr and −23.33%.
 - **Tracker:** it already used WSHOSHO. Target at the 11 December 2026 close: 100% before and after.
-- **Not changed:** `v_bottom.py:30` still computes its own Fed easing rule on WALCL. No live code or test calls it; only the research scripts `liquidity.py`, `positioning.py` and the body of `putcall.py` do. It is left as legacy. `engine.py`, `data.py` and `liquidity.py` use WALCL for the regime gauge and net-liquidity research, not for this rule. The robust modules of Phase 5 still name WALCL in two liquidity variants.
+- **`v_bottom.py` changed on 15 December 2026 (review finding R-3):** its Fed easing flag now reads WSHOSHO. The module computes the strategy's rule and is imported by `putcall.py`, whose header `paper.py` and `toprisk.py` run, so "everything" covers it. No live code or test calls its `recovery_flags`; only the research scripts `liquidity.py`, `positioning.py` and the body of `putcall.py` do. On 3 January 2005 to 11 December 2026 its flag now equals the strategy's on all 5,521 sessions (337 differed before). The outputs of those three research scripts were made with WALCL and were not run again.
+- **Not changed:** `engine.py`, `data.py` and `liquidity.py` use WALCL for the regime gauge and net-liquidity research, not for this rule. The robust modules of Phase 5 still name WALCL in two liquidity variants.
 - **Earlier figure on this card** (15.59%/yr, −21.96%) was measured before Amendment 1 and is replaced by the line above.
 
 ### Q-02 Re-entry rules: the spec's pseudo-code or the owner's two decisions of 13 December?
@@ -94,7 +95,7 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 - **Left for the owner:**
   - The weekly log in the doc carries $94,998 forward. The restated replay is $100,662. Whether the log is restated is not decided.
   - The Saturday task (Q-22) needs one more step before the tracker: `python fetch_data.py --vintage`. It also needs network access to alfred.stlouisfed.org and a place where the vintage file persists between runs.
-  - The vintage staleness limit: until 14 December 2026 the newest release had to hold the week that is public 5 days after its Friday, so a run on the Wednesday before a Thursday release (117 of 808 releases) stopped as stale. **Changed on 14 December 2026 with the stale-data protocol (Q-19):** the week is asked for after 6 days. A live run also needs the file to be fetched after the last close, which covers the Wednesday-evening case. Owner to confirm: card Q-39.
+  - The vintage staleness limit: until 14 December 2026 the newest release had to hold the week that is public 5 days after its Friday, so a run on the Wednesday before a Thursday release (117 of 808 releases) stopped as stale. The stale-data protocol build of 14 December 2026 changed this to 6 days without an owner decision. **Put back to 5 days on 15 December 2026** (review finding P-07): at 6 days a mid-week replay could read last week's release when this week's was already out. The default of this card stands: 5 days, fail closed. Card Q-39 asks whether to wait one day more.
 
 ### Q-26 SPY dividend data
 - **Finding:** the Twelve Data price file shows no SPY dividend on 16 December 2005 or in September 2012. The spec's own build used Alpha Vantage dividends.
@@ -170,12 +171,22 @@ Measured figures come from the repo code on data downloaded 13 December 2026 (20
 ## C. Not covered by the spec
 
 - **Q-19 Stale or missing data. ANSWERED 14 December 2026: "setup strict stale data protocols".** The protocol is written down in `docs/STALE-DATA-PROTOCOL.md`. Built in `weekly_watch.py`:
-  - **Zero tolerance.** The last SPY row must be the last session that has closed, by a session calendar that matches all 8,526 SPY sessions on file. Every FRED rule series must hold every observation the rules read at that close. The limits went from 1 to 0 for prices, the daily series and the Sahm value. One limit stays at 1 (RRPONTSYD) and one check waits a day longer (NFCI): card Q-39.
+  - **Zero tolerance.** The last SPY row must be the last session that has closed, by a session calendar that matches all 8,526 SPY sessions on file. Every FRED rule series must hold every observation the rules read at that close. The limits went from 1 to 0 for prices, the daily series and the Sahm value. One limit stays at 1 (RRPONTSYD): card Q-39.
   - **Frozen feed.** Stop at 5 identical closes in a row (longest on file: 3), 5 identical VIX values (3), 9 Baa spread values (7), 10 two-year yields (8), or a newest price bar equal to the bar before it in open, high, low, close and volume (never on file).
   - **Download age.** A live run needs `manifest.json` to show that every rule input was fetched after the last close and at most 24 hours before the run. A run with `--today` in the past is a replay, is exempt and says so. `fetch_data.py` now records `checked` for each rule input.
   - **Outcome.** A failed check gives `"status": "no_signal"`, the failed checks in plain words and the instruction "Hold the current position. Do not trade on old data. Fix the data and run again." No target, no order.
-  - **`--allow-stale` was removed.** It printed a target from inputs that had failed a check. No other option does.
-  - **Measured:** tracker target at the 11 December 2026 close is 100% before and after. Replay of the tracker at the close of each of the last 320 sessions: 0 no-signal runs.
+  - **`--allow-stale` was removed.** It printed a target from inputs that had failed a check.
+  - **Review fixes of 15 December 2026** (two reviewers, findings P-01 to P-12):
+    - Sahm (P-01, a blocker): the FRED file and the file of publication days could both be one or two reports behind and the tracker printed a target. A month's value is now due by the close of the 11th of the next month, by a calendar in the code (`SAHM_DUE_DAYS`, `SAHM_LATE_REPORTS`). 260 of the 263 publication days on file are that early; the 3 late ones and the one month with no value are named. This also covers `Params(sahm_dates="lag36")`, which had no Sahm check (P-09).
+    - Holes inside the window (P-02): SPY must have a row for every session of the calendar, each daily FRED rule series a value on every day it is published for, and the weekly rule series rows 7 days apart.
+    - Frozen feed (P-03): 5 or more of the 12 funds repeating their close on the newest day stop the tracker (the most on file is 3). What still passes is written down: up to 3 repeats of SPY alone in a file with closes only, 3 of VIXCLS, 7 of BAA10Y, 8 of DGS2.
+    - Status (P-04, P-05): only a live run with the rules in force says `"ok"`. A run date in the past says `"replay"`. `--revised-nfci` says `"comparison"`: it is a rule switch that leaves the vintage checks out. Both carry `not_a_signal`.
+    - RSP (P-08): a damaged RSP file is now a warning. It is context and stopped the signal before.
+    - Fetch time (P-10): `checked` in the manifest always comes from the clock. `fetch_data.py --now` no longer sets it.
+    - Command line (P-11): an unknown option gives the no-signal JSON and exit status 1, not an empty output.
+    - Not changed (P-12): SPY up 20% in one day and a VIX of 150 are inside the sanity bands and pass. `MAX_DAILY_MOVE` (25%) and `FRED_RANGE` are as before.
+  - **Measured:** tracker target at the 11 December 2026 close is 100% before and after. Replay of the whole tracker at the close of each of the last 320 sessions: 8 no-signal runs, each at the close of a Wednesday before a Thursday NFCI release (15 October and 12 November 2025, 21 January, 18 February, 27 May, 9 September, 14 October and 11 November 2026). The same replay on the day before the next session, for the sessions before a weekend or a holiday: 0 no-signal runs.
+  - **The weekly procedure (P-06):** spec section 7, steps 2 and 3, as written give no signal, because a price folder the task fills itself has no fetch times. The README run block and a line in the spec's Amendment 2 block now name the two commands that do. The task prompt (Q-22) is the owner's to change.
   - **Not built:** a count of no-signal runs in a row. There is no ledger yet (Q-20, Phase 6).
   - **For the owner:** a live run on today's `data/` gives no signal, because the manifest there has no fetch time for the price and FRED files. The weekly step must fetch them with `fetch_data.py` (Q-22). `MAX_DAILY_MOVE` and `FRED_RANGE` are unchanged and are still my choices.
 - **Q-20 Record keeping.** The spec carries dollar values forward from the doc's weekly log. Nothing stores the daily signal, target and fill. Default: add an append-only ledger in Phase 6; the doc log stays the owner's view.
@@ -273,16 +284,17 @@ Only what is new against `spec-v2` was brought in: the spec changes (D16, sectio
 ### Q-38 Top-risk score: is 3 still the right threshold with 8 signals?
 - **Why it is open:** spec D11 makes a score of 3 or more a judgment prompt. The event study behind it counted 7 signals. Since 14 December 2026 the score counts 8: `revenue_raised` (FactSet, card Q-34) was added.
 - **Effect:** with one more signal that can be on, a score of 3 is easier to reach than in the 7-signal study. How much easier has not been measured: `toprisk.py` cannot run here without the Cboe history (Q-21), and `revenue_raised` exists only from September 2018.
+- **Also open (review finding R-7):** in `toprisk.py` the score's own price signals (near the 52-week high, vol_w_price, breadth, narrow) still read dividend-adjusted closes. The tracker's score reads price closes for the first three. This is context, not a rule input, and Amendment 2 did not change it. It could not be measured here for the same reason: `toprisk.py` cannot run without the Cboe history.
 - **Default:** the threshold stays at 3 and the score counts all 8 signals. The tracker's prompt (`d11_judgment_prompt`, Q-27) uses that.
 - **Owner to confirm:** keep 3 of 8, or count the prompt on the 7 signals of the study, or raise the threshold.
 
 ### Q-39 Stale-data protocol: two places that are not "zero today"
 - **Why it is open:** the owner asked for a strict protocol (Q-19). Every limit is zero except the two below. Both are kept because real data shows that zero would stop the tracker on a normal day. Evidence and commands: `docs/STALE-DATA-PROTOCOL.md`.
 - **RRPONTSYD, limit 1.** Since 23 September 2013 the series has no value on 7 of 3,296 Fed business days that no holiday explains: the Thursday before Good Friday in each year from 2014 to 2019, and 4 December 2018. With a limit of 0 the tracker would have stopped at the next close after each. None is later than April 2019.
-- **NFCI as published, asked for after 6 days, not 5.** 117 of the 808 releases on file came on a Thursday. With 5 days the tracker would have stopped at the close of 8 of the last 320 sessions, each a Wednesday before a Thursday release. With 6 days there is no stop. This replaces the earlier default on card Q-25 (5 days, fail closed). In a live run the download-age check covers the gap: a file fetched after Wednesday's close holds Wednesday's release when there was one. A replay has no such check.
+- **NFCI as published: asked for after 5 days (the strict value), or after 6?** 117 of the 808 releases on file came on a Thursday. With 5 days the tracker stops at the close of a Wednesday before a Thursday release: 8 of the last 320 closes. A run on the next day passes, and a Saturday run is not affected. With 6 days there is no such stop, but a mid-week run can read last week's release when this week's is already out; in a live run only the download-age check stands against that, and a replay has nothing. The build of 14 December 2026 used 6. It was put back to 5 on 15 December 2026, because 5 is the default the owner has on card Q-25 and no decision changed it.
 - **Also not zero, by design:** the regime gauge series (context) keep their earlier limits (daily 1, monthly 1), and an old regime series still stops the signal.
-- **Default:** as built.
-- **Owner to confirm:** accept both, or set either to the strict value and accept the stops.
+- **Default:** RRPONTSYD 1, NFCI 5 days.
+- **Owner to confirm:** accept both, or set RRPONTSYD to 0 and accept the stops, or let the NFCI check wait 6 days.
 
 ## Answered by the spec (no longer open)
 
@@ -306,7 +318,7 @@ Only what is new against `spec-v2` was brought in: the spec changes (D16, sectio
 | Q-08 | As coded | Nothing. 41 days at the floor stays | None |
 | Q-09 | Migrate to the tracker's basis | Signals on price closes in the backtest; returns stay total-return (Amendment 2) | Alone: 14.86%/yr, −22.16%, 28 fires. Target differs on 139 sessions |
 | Q-13 | Follow Sahm publication dates | Publication days from ALFRED and the jobs-report days, in the backtest and the tracker (Amendment 2) | No target changes. 15.25%/yr and −22.87% alone |
-| Q-19 | Strict stale-data protocol | `docs/STALE-DATA-PROTOCOL.md`; zero tolerance, frozen-feed and download-age checks; `--allow-stale` removed | Tracker target at the 11 Dec close unchanged (100%). 0 no-signal runs in a 320-session replay |
+| Q-19 | Strict stale-data protocol | `docs/STALE-DATA-PROTOCOL.md`; zero tolerance, frozen-feed and download-age checks; `--allow-stale` removed | Tracker target at the 11 Dec close unchanged (100%). 320-session replay: 8 no-signal runs at a Wednesday close before a Thursday NFCI release, 0 on the runs before a weekend or holiday |
 | Q-27 | No blanket cap; 130% only as the D11 judgment prompt | `d11_judgment_prompt` in the tracker output; dated note on the verdict | None. The prompt is absent today (target 100%) |
 | Q-36 | Remove the gold script | `gold/` deleted | None |
 

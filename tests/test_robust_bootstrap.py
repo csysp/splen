@@ -114,16 +114,16 @@ def test_second_period_starts_on_the_first_vintage_day(real_dir):
 
 
 def test_headline_numbers_on_real_data(real_dir):
-    """The values as they happened are the adopted baseline's: 15.25% / -22.87% and 13.66% / -23.33%."""
+    """The values as they happened are the adopted baseline's (Amendment 2): 14.82% / -22.16% and 13.23% / -22.63%."""
     market = honest.load_market(real_dir)
     if str(market.index[-1].date()) != "2026-12-11":
         pytest.skip("the data folder has moved on from the 11 December 2026 download")
     spec = rb.point_stats(rb.joint_table(market, "spec"))
     real = rb.point_stats(rb.joint_table(market, "realistic"))
-    assert round(spec["strategy"]["return %/yr"], 2) == 15.25
-    assert round(spec["strategy"]["max drawdown %"], 2) == -22.87
-    assert round(real["strategy"]["return %/yr"], 2) == 13.66
-    assert round(real["strategy"]["max drawdown %"], 2) == -23.33
+    assert round(spec["strategy"]["return %/yr"], 2) == 14.82
+    assert round(spec["strategy"]["max drawdown %"], 2) == -22.16
+    assert round(real["strategy"]["return %/yr"], 2) == 13.23
+    assert round(real["strategy"]["max drawdown %"], 2) == -22.63
 
 
 # ------------------------------------------------------------------ the resampling itself

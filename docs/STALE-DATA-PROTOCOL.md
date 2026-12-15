@@ -4,7 +4,9 @@ Owner decision of 14 December 2026 (card Q-19): "setup strict stale data protoco
 
 ## The rule in one paragraph
 
-The tracker prints a target only when every rule input is the newest one that the rules read at the last close. If one check fails, it prints no target and no order. There is no option that turns a failed check into a warning. The option `--allow-stale` was removed on 14 December 2026.
+The tracker prints a target only when every rule input is the newest one that the rules read at the last close. If one check fails, it prints no target and no order. No option gives `"status": "ok"` from inputs that failed a check. The option `--allow-stale` was removed on 14 December 2026.
+
+Only `"status": "ok"` is a signal. It means three things: the run is live (the run date is today), the rules are the rules in force (`strategy.Params()`), and every check on this page passed, the download age among them.
 
 ## What the tracker prints when a check fails
 
@@ -22,7 +24,21 @@ The exit status is 1. The output is still valid JSON:
 
 - `problems` lists every failed check in plain words.
 - `instruction` is always the same sentence: **Hold the current position. Do not trade on old data. Fix the data and run again.**
-- A good run has `"status": "ok"`.
+- A command line that cannot be read ends the same way: an unknown option, such as the removed `--allow-stale`, gives this output with exit status 1. Before 15 December 2026 it gave an empty output and exit status 2.
+
+## The four values of `status`
+
+| `status` | When | Target and order in the output | Exit status |
+| --- | --- | --- | --- |
+| `ok` | Live run, rules in force, every check passed | Yes. This is the signal | 0 |
+| `replay` | Run date in the past (`--today`), every other check passed | Yes, for study. Not a signal | 0 |
+| `comparison` | Rules that are not in force (`--revised-nfci`) | Yes, for study. Not a signal | 0 |
+| `no_signal` | A check failed, or the tracker hit an error | No | 1 |
+
+- A `replay` or `comparison` output carries one more field, `not_a_signal`, which says why and ends with "Do not trade".
+- A script must read `status`. The exit status alone does not tell `ok` from `replay`.
+- `--revised-nfci` is a rule switch, not a way around a check. It builds the finance flag from today's revised NFCI. The vintage file is then not read and its checks are not made. All other checks are made.
+- Until 15 December 2026 a replay and a `--revised-nfci` run printed `"status": "ok"`. Review findings P-04 and P-05 changed that.
 - The tracker does not count no-signal runs in a row. There is no state file or ledger to count in. Phase 6 builds the ledger (card Q-20).
 
 ## The days everything is held against
@@ -39,26 +55,28 @@ The exit status is 1. The output is still valid JSON:
 
 | Input | Source | Expected date at run time | Limit | Frozen threshold | What happens |
 | --- | --- | --- | --- | --- | --- |
-| SPY and the 11 sector funds (price closes) | Price folder (Twelve Data) | The last close, by the session calendar | 0 | 5 identical closes in a row. Also: the newest bar equal to the bar before it in open, high, low, close and volume | No signal |
-| VIXCLS | FRED | The session before the last close | 0 | 5 identical values in a row | No signal |
-| BAA10Y | FRED | The Fed business day before the last close | 0 | 9 identical values in a row | No signal |
-| DGS2 | FRED | The Fed business day before the last close | 0 | 10 identical values in a row | No signal |
-| DFF | FRED | The Fed business day before the last close | 0 | None. The rate stands still for months | No signal |
-| RRPONTSYD | FRED | The Fed business day before the last close | 1 | None. The balance stands still for weeks | No signal past the limit |
-| WSHOSHO, WTREGEN (Wednesday level) | FRED | The Wednesday two days or more before the last close | 0 | None. Weekly | No signal |
-| NFCI as published | `data/vintage/NFCI.csv` (ALFRED) | The week ending on the Friday six days or more before the last close | 0 | None. Weekly | No signal |
+| SPY and the 11 sector funds (price closes) | Price folder (Twelve Data) | The last close, by the session calendar. SPY also has a row for every session of the calendar inside the window the output needs | 0 | 5 identical closes in a row. The newest bar equal to the bar before it in open, high, low, close and volume. 5 or more of the 12 funds with a newest close equal to the close before | No signal |
+| VIXCLS | FRED | The session before the last close. Also a value for every session inside the window | 0 | 5 identical values in a row | No signal |
+| BAA10Y | FRED | The Fed business day before the last close. Also a value for every Fed business day inside the window | 0 | 9 identical values in a row | No signal |
+| DGS2 | FRED | The same | 0 | 10 identical values in a row | No signal |
+| DFF | FRED | The same | 0 | None. The rate stands still for months | No signal |
+| RRPONTSYD | FRED | The same | 1 at the end, and 1 inside the window | None. The balance stands still for weeks | No signal past the limit |
+| WSHOSHO, WTREGEN (Wednesday level) | FRED | The Wednesday two days or more before the last close. Also: rows 7 days apart, from 140 days before the window | 0 | None. Weekly | No signal |
+| NFCI as published | `data/vintage/NFCI.csv` (ALFRED) | The week ending on the Friday five days or more before the last close | 0 | None. Weekly | No signal |
 | NFCI, today's revised history | FRED | Checked only when the price window starts before the first release on file (25 May 2011): the Friday five days before the last close | 0 | None | No signal |
-| Sahm value | FRED | Every month that has a publication day on or before the last close | 0 | None. Monthly | No signal |
-| Sahm publication days | `data/vintage/SAHMREALTIME_dates.csv` (ALFRED), `data/events.json` | Every Sahm value in the FRED file has its day on file. The newest value is not older than the longest wait on record (50 days after its month ended) | 0 | None | No signal |
+| Sahm value | FRED | Every month that has a publication day on or before the last close. Also, by a calendar that reads neither file: every month up to the newest one that is due. A month is due by the close of the 11th of the next month | 0 | None. Monthly | No signal |
+| Sahm publication days | `data/vintage/SAHMREALTIME_dates.csv` (ALFRED), `data/events.json` | Every Sahm value in the FRED file has its day on file | 0 | None | No signal |
 | All of the above, live run | `manifest.json` written by `fetch_data.py` | Fetched after the last close (16:00 New York time) and at most 24 hours before the run | 0 | | No signal |
 | Regime gauge series (ICSA, CFNAI, INDPRO, CPILFESL, T5YIE) | FRED | As before the protocol: observation date plus its lag, counted to the run date | Daily 1, weekly 0, monthly 1 | None | No signal past the limit |
 | RSP, Cboe put/call, CFTC, FactSet | Price folder, Cboe, FactSet file | Unchanged. Context only | | | The signal they feed is `null` with a warning. The target is not affected |
 
 Other checks that were there before and stay: no price row dated on the run date unless `--close-is-final`, no row on a weekend, no gap of more than 4 calendar days between SPY rows, no sector row on a date SPY lacks, no blank close, no one-day move beyond 25%, FRED values inside wide sanity bands, enough history for every figure, an NFCI file without a missing release, and the NFCI file's checksum when a manifest is there.
 
+RSP is context. Until 15 December 2026 a damaged RSP file stopped the signal: a blank or zero close, a row on a weekend or on the run date, or a row on a date SPY lacks (review finding P-08). Now each of these is a warning, RSP is not used, and the top-risk signal "narrow" is left out.
+
 ## Publication calendar and evidence
 
-Every number here comes from `data/` as downloaded on 13 December 2026. The script is `/tmp/claude-0/s/992114728929/scratchpad/cards/q19/evidence.py` (scratch, not in the repository); the tests `test_the_session_calendar_is_the_real_one` and `test_frozen_thresholds_are_above_every_run_in_the_real_history` repeat the main ones.
+Every number here comes from `data/` as downloaded on 13 December 2026. The script is `/tmp/claude-0/s/992114728929/scratchpad/cards/q19/evidence.py` (scratch, not in the repository); the tests `test_the_session_calendar_is_the_real_one` and `test_frozen_thresholds_are_above_every_run_in_the_real_history` repeat the main ones. Numbers added on 15 December 2026 name their own script.
 
 **Prices. Limit 0 (was 1).** The old limit of 1 stood for "one market holiday". The calendar now knows the holidays. It matches all 8,526 SPY sessions on file with no day missing and no day extra.
 
@@ -69,20 +87,30 @@ Every number here comes from `data/` as downloaded on 13 December 2026. The scri
 - RRPONTSYD, 23 September 2013 to 11 December 2026: 7 of 3,296 Fed business days have no value and no holiday explains them. They are the Thursday before Good Friday in 2014, 2015, 2016, 2017, 2018 and 2019, and 4 December 2018. With a limit of 0 the tracker would have stopped at the next close after each. So this limit stays at 1. None of the 7 is later than April 2019.
 - When FRED shows a value: two observations only. The files of 13 December 2026 (a Sunday) end on Thursday 10 December for VIXCLS, BAA10Y, DGS2 and DFF. A download on Monday 14 December at 23:53 UTC showed Friday 11 December for all four. That fits "Friday's value appears on Monday". I could not check the hour of the day. A run right after the close may still stop on DGS2 or BAA10Y; run it again later.
 
+**Holes inside the window (added 15 December 2026, review finding P-02).** The checks above look at the end of each file. A row missing in the middle made the rules read an older value and nothing said so. Three checks now cover the window the output needs (about 13 months):
+
+- Prices: SPY has a row for every session of the calendar. One session missing from all 13 price files used to pass, because the 4-day gap rule took it for a Monday holiday.
+- Daily FRED rule series: a value on every day the series is published for. The limit is the staleness limit: 0, and 1 for RRPONTSYD. The evidence is the count above: no day without a value since 2005 for the four series, 7 for RRPONTSYD.
+- Weekly FRED rule series: the rows are 7 days apart, from 140 days before the window on. That reach covers the 63 trading days of the liquidity flag and the 4 weeks of the Fed easing flag. WSHOSHO and WTREGEN each have 1,252 rows from 18 December 2002 and all 1,251 steps are 7 days (script `ev.py`, see below). Without the check, a missing week made the 4-week change span 5 weeks.
+
 **Weekly FRED series. Limit 0 (unchanged).** WSHOSHO and WTREGEN are Wednesday levels, read two days later.
 
-**NFCI as published. Limit 0, asked for one day later than before.**
+**NFCI as published. Limit 0, asked for 5 days after the week's Friday (unchanged, card Q-25).**
 
 - Of the 808 releases on file, 691 came on a Wednesday (5 days after the week's Friday) and 117 on a Thursday (6 days).
-- The check used to ask for the week 5 days after its Friday. At the close of 8 of the last 320 sessions that would have stopped the tracker. Each was a Wednesday before a Thursday release.
-- The check now asks for the week once 6 days have passed. In a live run the download-age check covers the other case: a file fetched after Wednesday's close holds Wednesday's release when there was one.
-- This changes an earlier default (card Q-25 kept 5 days). See card Q-39.
+- The check asks for the week 5 days after its Friday. That is the lag the backtest uses and the default on card Q-25: fail closed.
+- Cost: at the close of a Wednesday before a Thursday release the week is not there and the tracker stops. That was 8 of the last 320 closes: 15 October and 12 November 2025, 21 January, 18 February, 27 May, 9 September, 14 October and 11 November 2026 (test `test_replay_of_the_last_320_real_sessions_stops_only_before_a_thursday_nfci_release`). A run on the next day passes. A Saturday run is not affected.
+- On 14 December 2026 this check was loosened to 6 days for some hours. That was not an owner decision and it let a mid-week replay read last week's release when this week's was out (review finding P-07). It was put back to 5 on 15 December 2026. Card Q-39 keeps the question open.
 
 **Sahm. Limit 0 (was 1 release).**
 
 - The value counts from its publication day (Amendment 2, card Q-13). The table holds 263 months: 87 from ALFRED, 176 from the jobs-report days.
 - A month with a publication day on or before the last close must have its value in the FRED file. A value in the FRED file must have its publication day. Before the protocol the second case was a warning and the value counted from 36 days after the 1st.
-- The publication days file cannot say that a report is overdue. The backstop is the longest wait on record: 50 days from the end of the month (September 2025, published 20 November 2025). 260 of the 263 waits are 10 days or less.
+- These two checks hold the two files against each other. When both files are behind by the same month they agree, and the tracker printed a target from a Sahm value one or two reports old (review finding P-01, a blocker). The third check does not read either file's dates.
+- **The calendar of due days.** The value of a month is due by the close of the 11th of the next month. Of the 263 publication days on file, 260 are that early: the wait from the 1st of the next month is 0 to 10 days (script `ev.py`). The three late reports are named in the code with their day (`SAHM_LATE_REPORTS`): September 2013 (22 October 2013), September 2025 (20 November 2025) and November 2025 (16 December 2025). October 2025 has no value at all and is named too. The test `test_every_publication_day_on_file_is_inside_the_calendar_of_due_days` holds the list against the table.
+- What this check cannot see: a value that is missing on its publication day itself and up to the 11th. On those days the other two checks and the download age are the only cover.
+- A new late report stops the tracker from the 11th on. That is meant. To go on, add the month and its publication day to `SAHM_LATE_REPORTS`.
+- The check also runs with `Params(sahm_dates="lag36")`, which reads no publication days. Before 15 December 2026 that path had no Sahm staleness check at all (review finding P-09). It cannot be reached from the command line.
 - Months before December 2004 have no publication day and count from the 36-day lag. A 320-day price window never reaches them. When it does, the output carries a warning.
 - In a replay, a value that was published after the run date is not read, even if 36 days have passed.
 
@@ -102,29 +130,50 @@ Every number here comes from `data/` as downloaded on 13 December 2026. The scri
 - The run is looked for in the rows the output needs (about 13 months), not only at the end.
 - No bar in the 13 price files equals the bar before it in open, high, low, close and volume. One repeat stops the tracker.
 - A price file with closes only (`datetime,close`) cannot be checked for a repeated bar. The run of identical closes still covers it.
+- Added 15 December 2026 (review finding P-03): 5 or more of the 12 funds with a newest close equal to the close before it stop the tracker. From 1999 on, the most funds that repeated their close on one day is 3 (4 days; 2 funds on 64 days, 1 fund on 685 days; script `ev.py`). The threshold is that 3 plus 2. This check works on files with closes only.
+
+**What a frozen feed can still pass.** The thresholds sit above what real data does, so a short freeze is not seen:
+
+- SPY alone, in a file with closes only: the close can repeat for 3 sessions after the true one (4 equal closes). A single repeated SPY close is normal: it happened on 16 days since 2005.
+- Up to 4 of the 12 funds can repeat their newest close on the same day.
+- VIXCLS: 3 repeats (4 equal values). BAA10Y: 7 repeats. DGS2: 8 repeats.
+- A file with full bars is safer: one repeated bar stops the tracker. `fetch_data.py` writes full bars. The weekly step of spec section 7 as written does not say which columns to keep.
 
 ## Download age and replays
 
 - **Live run.** The run date is today (no `--today`, or `--today` with today's date or a later one). Every rule input read from disk needs a fetch time in `manifest.json`, in the folder it is read from. The time must be after the last close and at most 24 hours before the run. No manifest, no entry or no time is a failed check. FRED series that the tracker downloads itself (no `--fred-dir`) are fresh by construction.
 - `fetch_data.py` now writes `"checked"` for prices, FRED series, the NFCI vintages and the Sahm publication days. It is the time the source was last asked. The vintage files keep `"downloaded"` at the time rows were last added, so that field alone would look old.
+- `"checked"` always comes from the computer's clock. The test option `fetch_data.py --now` sets `"downloaded"` and the date that counts as today for an unfinished price bar. Until 15 December 2026 it also set `"checked"`, so the fetch time could be written by hand (review finding P-10).
+- What the fetch time does not prove: the manifest is a plain file and can be edited, and for the price and FRED files the tracker does not compare the file with the manifest's checksum. Only the NFCI vintage file is compared.
 - In a live run a row dated after the run date is a failed check: the clock or the file is wrong.
-- **Replay.** A run with `--today` in the past. The download age is not checked, because a replay reads files fetched later on purpose. The output says so: `data_checks.run_mode` is `"replay"` and `data_checks.download_age` starts with "not checked". A replay is not a signal to trade on.
+- **Replay.** A run with `--today` in the past. The download age is not checked, because a replay reads files fetched later on purpose. The output says so three times: `status` is `"replay"`, `not_a_signal` says "Do not trade", and `data_checks.run_mode` is `"replay"`. A replay is not a signal to trade on.
 - `data/events.json` is part of the repository and has no fetch time. It dates Sahm values before August 2019 only.
 
 ## What the output names
 
 `data_as_of` gives the last date of every input: each price file, each FRED series, the NFCI release and its last week, the newest Sahm publication day, Cboe and FactSet. `data_checks` gives the run date, live or replay, the last close and the download-age result.
 
-## No false stop on real data
+## Stops on real data
 
-- `python weekly_watch.py data --fred-dir data --no-cboe --today 2026-12-14` passes every check (a replay; run on 15 December 2026).
-- Replay of the whole tracker at the close of each of the last 320 sessions (5 September 2025 to 11 December 2026, `--close-is-final`): 0 no-signal runs. The same replay on the day before the next session, for the sessions before a weekend or a holiday: 0 no-signal runs. Script: `/tmp/claude-0/s/992114728929/scratchpad/cards/q19/replay.py` (scratch).
-- The test `test_replay_of_the_last_320_real_sessions_raises_no_false_stop` repeats the first replay on the checks alone.
+- `python weekly_watch.py data --fred-dir data --no-cboe --today 2026-12-12` passes every check: status `replay`, target 100% at the 11 December close (run on 15 December 2026).
+- A live run: a folder fetched on 15 December 2026 at 01:11 UTC with `python fetch_data.py --out <folder> --refresh --no-factset`, with `data/events.json` copied in, then `python weekly_watch.py <folder> --fred-dir <folder> --no-cboe` at 01:48 UTC. Status `ok`, run mode live, target 100% at the 14 December close.
+- Replay of the whole tracker at the close of each of the last 320 sessions (5 September 2025 to 11 December 2026, `--close-is-final`): 8 no-signal runs. All 8 are the NFCI check at the close of a Wednesday before a Thursday release (see above). No other check stopped a run.
+- The same replay on the day before the next session, for the sessions before a weekend or a holiday: 0 no-signal runs. This is the case of the Saturday run.
+- Script for both replays: `/tmp/claude-0/s/992114728929/scratchpad/cards/fix/replay.py` (scratch, not in the repository). Run on 15 December 2026 after the review fixes.
+- The test `test_replay_of_the_last_320_real_sessions_stops_only_before_a_thursday_nfci_release` repeats the first replay on the checks alone and names the 8 days.
+- Other counts on this page that are marked `ev.py` come from `/tmp/claude-0/s/992114728929/scratchpad/cards/fix/ev.py` (scratch), run on 15 December 2026 on `data/`.
 - Limit of this evidence: a replay cuts today's files by date. It shows that the calendar and the holiday rules are right. It cannot show at what hour FRED published a value on the day.
 
 ## Known limits
 
-- Session calendar inside the window. Only the end of the price file is held against the calendar. A session missing in the middle of every price file at once is caught only by the 4-day gap rule.
-- A new special closure of the exchange (a day of mourning, a storm) stops the tracker until the date is added to `SPECIAL_CLOSURES`.
+- A wrong value inside the sanity bands passes. SPY up 20% in one day passes (the limit is 25%). A VIX of 150 passes (the band is 5 to 200). These limits were not changed by the protocol.
+- A frozen feed shorter than the thresholds passes. The section "What a frozen feed can still pass" gives the lengths.
+- The Sahm calendar cannot see a value that is missing between its publication day and the 11th of the month.
+- A row on a day that is not a session is caught only at the end of the price file, not inside the window.
+- A new special closure of the exchange (a day of mourning, a storm) stops the tracker until the date is added to `SPECIAL_CLOSURES`. A late jobs report stops it until the month is added to `SAHM_LATE_REPORTS`.
+- A mid-week run at the close of a Wednesday before a Thursday NFCI release stops (card Q-39).
+- The fetch time in the manifest is not proof. The file can be edited, and only the NFCI vintage file is compared with its checksum.
 - A live run today on `data/` gives no signal: the manifest there has no fetch time for the price and FRED files. `python fetch_data.py --refresh` writes them.
+- Spec section 7, steps 2 and 3, as written give no signal: a price folder that the task fills itself has no manifest. The README names the two commands that work. The task prompt is outside the repository (card Q-22).
 - The regime gauge is context, but an old regime series still stops the signal, as before.
+- The tracker also stops when `events.json` is not in the folder given with `--fred-dir`. `fetch_data.py` does not download that file; it is in `data/` in the repository.

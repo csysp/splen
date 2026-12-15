@@ -27,10 +27,12 @@ Amendment 2 (14 December 2026, OPEN-QUESTIONS Q-01, Q-09, Q-13): three inputs ch
                                          (the "Adj Close" column). "total_return" is the rule before the
                                          amendment: dividend-adjusted closes for the signals too.
   Params.sahm_dates = "published"        the default: each Sahm value is known from the close of the day it was
-                                         published (sahm_publication_table). A month the table does not hold
-                                         falls back to the fixed lag of 36 days after the 1st. "lag36" is the
-                                         rule before the amendment: the fixed lag for every month.
-With "published" a missing publication-date file is an error; there is no silent fall-back to the fixed lag.
+                                         published (sahm_publication_table). A month before the table's first
+                                         month or after its last falls back to the fixed lag of 36 days after
+                                         the 1st. "lag36" is the rule before the amendment: the fixed lag for
+                                         every month.
+With "published" a missing publication-date file is an error, and so is a month inside the table's range that
+has a value but no publication day (sahm_months_without_day): there is no silent fall-back to the fixed lag.
 
     import strategy
     df = strategy.build()                      # current rules on the files in data/
@@ -666,14 +668,33 @@ def sahm_rows_as_published(d, table):
     return d[~d["public"].duplicated(keep="last")]
 
 
+def sahm_months_without_day(dates, table):
+    """The observation dates between the table's first and last month that are not in the table: a hole in the
+    table, not a month before its start or after its end."""
+    dates = pd.DatetimeIndex(dates)
+    if table.empty:
+        return dates[:0]
+    inside = (dates > table["observation_date"].min()) & (dates < table["observation_date"].max())
+    return dates[inside & ~dates.isin(table["observation_date"])]
+
+
 def sahm_rows(p, data_dir=DATA_DIR):
-    """fred_SAHMREALTIME.csv with the day each value became known, as p.sahm_dates says."""
+    """fred_SAHMREALTIME.csv with the day each value became known, as p.sahm_dates says. With "published", a
+    month inside the table's range that has a value but no publication day is an error: it would count from
+    the fixed lag without saying so, and that can be before the value was published."""
     raw = fred_raw(SAHM_SERIES, data_dir=data_dir)
     if p.sahm_dates == "lag36":
         return raw
     if p.sahm_dates != "published":
         raise ValueError(f"sahm_dates must be one of {SAHM_DATE_CHOICES}, not {p.sahm_dates!r}")
-    return sahm_rows_as_published(raw, sahm_publication_table(data_dir))
+    table = sahm_publication_table(data_dir)
+    holes = sahm_months_without_day(raw["date"], table)
+    if len(holes):
+        raise ValueError(f"Sahm publication dates: {len(holes)} months between {table['observation_date'].min():%Y-%m} "
+                         f"and {table['observation_date'].max():%Y-%m} have a value but no publication day, the "
+                         f"last is {holes[-1]:%Y-%m}. Refresh the file with: {VINTAGE_COMMAND} "
+                         f"(Params(sahm_dates='lag36') gives the fixed 36-day lag for every month)")
+    return sahm_rows_as_published(raw, table)
 
 
 def price_closes(ticker, idx, data_dir=DATA_DIR):

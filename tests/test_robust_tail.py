@@ -674,7 +674,7 @@ def test_price_only_target_is_strategy_run_when_no_other_flag_can_be_on(ctx):
     warm = RULES.liquidity_window                                 # liquidity is "on while unknown" until then
     assert not f[["credit", "finance", "vol", "rotation"]].any().any() and not f["liquidity"].iloc[warm:].any()
     assert f["trend"].any() and f["vol_exit"].any() and not f["reentry_fired"].any()
-    got = rt.price_only_target(inp.spy)
+    got = rt.price_only_target(strategy.signal_closes(inp))
     same_series(got.iloc[warm:], f["target"].iloc[warm:])
     assert set(got.unique()) == {0.0, 1.0, 2.0}
 

@@ -70,7 +70,8 @@ def sahm_coverage_text():
     return (f"Sahm known from its publication day for {first:%Y-%m} to {last:%Y-%m} "
             f"({int((table['source'] == 'jobs report').sum())} months from jobs-report days, "
             f"{int((table['source'] == 'ALFRED').sum())} from ALFRED); the {int((months < first).sum())} months "
-            f"before and the {int((months > last).sum())} months after count from 36 days after the 1st")
+            f"before and the {int((months > last).sum())} months after count from 36 days after the 1st; "
+            f"{len(strategy.sahm_months_without_day(months, table))} months in between have no day on file")
 
 
 def main():

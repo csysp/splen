@@ -158,8 +158,9 @@ def run_variant(inp, v=Variant(), measures=None):
         if name not in strategy.RECOVERY_FLAGS:
             raise ValueError(f"{name!r} is not a recovery flag")
         rec[name] = False
-    exit_on = strategy.volatility_exit(inp.spy.pct_change(), p)
-    low = strategy.new_low(inp.spy, p)
+    signal = strategy.signal_closes(inp)          # Amendment 2: price closes, as strategy.run
+    exit_on = strategy.volatility_exit(signal.pct_change(), p)
+    low = strategy.new_low(signal, p)
     if not v.cancel_on:
         low = low & False
     return assemble(inp, p, flags, exit_on, rec, variant_gate(inp, v, measures), low, v.override_on)
@@ -428,7 +429,7 @@ def real_pieces(market):
     return Real(market=market, index=f.index, start=f.index.get_loc(market.index[0]),
                 flags=f[FLAGS].values.astype(bool), exit_on=f["vol_exit"].values.astype(bool),
                 rec_count=rec.sum(axis=1).values, gate=f["gate"],
-                low=strategy.new_low(market.inputs.spy, RULES), target=f["target"].values.copy())
+                low=strategy.new_low(strategy.signal_closes(market.inputs), RULES), target=f["target"].values.copy())
 
 
 def ladder(real, flags):
@@ -916,8 +917,9 @@ def sections(market, measures, draws_table, seed=SEED, exact=None):
 
     out.append(S("How to read this", [
         f"Period of every number unless a column says otherwise: {period}, {len(idx)} sessions.",
-        "Baseline: spec section 4 rules with the finance flag from the NFCI as published (Amendment 1), "
-        "200% when no flag is on, volatility exit on.",
+        "Baseline: spec section 4 rules with the finance flag from the NFCI as published (Amendment 1) and the "
+        "three inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts "
+        "from its publication day), 200% when no flag is on, volatility exit on.",
         "Spec account: spec section 4.8 (2 bp cost, margin at fed funds + 1.5%, reset to the target every day, "
         "no tax). Realistic account: the Phase 4 definition (5 bp cost, margin at fed funds + 2.5% on calendar "
         "days, cash at fed funds - 0.15%, 15% dividend withholding, positions drift between trades).",

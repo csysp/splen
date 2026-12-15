@@ -1,22 +1,19 @@
 """Paper run of the final strategy from 2026-06-01 with $100,000; monthly snapshots (last trading day of each Friday-ending week in the month).
 
-    python paper.py [CALM] [--revised-nfci] [--before-amendment-2]
+    python paper.py [CALM] [--revised-nfci]
 
 The finance flag reads the NFCI as published at the time (Amendment 1, the default of strategy.Params).
 --revised-nfci gives the rule before the amendment: today's revised NFCI history.
 Since Amendment 2 (14 December 2026) fed_easing reads WSHOSHO, the signals use price closes and each Sahm value
-counts from its publication day. --before-amendment-2 gives the three inputs as they were. Portfolio values
-and the SPY column are total-return, as before. spy_vs_200d and the volatility-exit count follow the signal closes."""
+counts from its publication day. Portfolio values and the SPY column are total-return, as before. spy_vs_200d and the volatility-exit count follow the signal closes."""
 import sys, os, json
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, pandas as pd, ref, strategy, data as D, engine as E, stress_overlay as S, toprisk as TR
 START, CAP = pd.Timestamp("2026-06-01"), 100_000.0
-ARGS = [a for a in sys.argv[1:] if a not in ("--revised-nfci", "--before-amendment-2")]
-OLD_INPUTS = "--before-amendment-2" in sys.argv
+ARGS = [a for a in sys.argv[1:] if a != "--revised-nfci"]
 CALM = float(ARGS[0]) if ARGS else 2.0
 NFCI = "revised" if "--revised-nfci" in sys.argv else strategy.Params().nfci_source
-df = ref.build(final=True, calm=CALM, volexit=True, nfci=NFCI, all_columns=True,
-               **(ref.BEFORE_AMENDMENT_2 if OLD_INPUTS else {}))
+df = ref.build(final=True, calm=CALM, volexit=True, nfci=NFCI, all_columns=True)
 idx = df.index
 P = D.load_prices(); f = E.build_inputs(P, D.load_fred_first(idx))
 we = f["is_week_end"]; reg = f["regime"]; W = E.regime_warning(f["macro"], reg, we)
@@ -30,10 +27,10 @@ live = d.loc[START:]
 eq = CAP * (1 + live.strat_ret).cumprod(); spy_eq = CAP * (1 + live.spy_ret).cumprod()
 RULES = strategy.Params()
 flagcols = strategy.FLAGS
-_sig, TOPSCORE, _near = TR.score_frame(df, sahm_dates="lag36" if OLD_INPUTS else None)
+_sig, TOPSCORE, _near = TR.score_frame(df)
 VOLX = df["vol_exit"]
-# the closes the trend flag is worked out on: price closes since Amendment 2, dividend-adjusted before it
-SIGNAL_SPY = df.spy if OLD_INPUTS else strategy.price_closes("SPY", idx)
+# the closes the trend flag is worked out on: price closes since Amendment 2
+SIGNAL_SPY = strategy.price_closes("SPY", idx)
 calm = (df.n <= 1).astype(int); run = calm.groupby((calm != calm.shift()).cumsum()).cumsum()
 out = []
 for m, gm in live.groupby(live.index.to_period("M")):

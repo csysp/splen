@@ -161,11 +161,16 @@ def record(rel, url, rows, first, last, when):
             "sha256": None, "downloaded": when}
 
 
-def checked(rec, when):
-    """Mark a record of a rule input: its source was asked at `when` and the file holds all it had. An
+def clock_utc():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def checked(rec):
+    """Mark a record of a rule input: its source was asked just now and the file holds all it had. An
     incremental file (the vintages) keeps "downloaded" at the time rows were last added; "checked" moves on
-    every run. The tracker's download-age check reads "checked" (docs/STALE-DATA-PROTOCOL.md)."""
-    rec["checked"] = when
+    every run. The tracker's download-age check reads "checked" (docs/STALE-DATA-PROTOCOL.md), so the time
+    always comes from the clock: --now sets "downloaded" and the current date, never "checked"."""
+    rec["checked"] = clock_utc()
     return rec
 
 
@@ -274,7 +279,7 @@ def fetch_price(t, out, stage, when, today, keep_today):
         check_not_shorter(t, d, os.path.join(out, rel), today, keep_today)
     write_text(os.path.join(stage, rel), d.to_csv())
     url = f"{TD_URL}?symbol={t}&interval=1day&outputsize={TD_PAGE}&adjust=splits|all"
-    rec = checked(record(rel, url, len(d), d.index[0].date(), d.index[-1].date(), when), when)
+    rec = checked(record(rel, url, len(d), d.index[0].date(), d.index[-1].date(), when))
     rec["dropped_unfinished_bar"] = dropped
     return rec
 
@@ -290,7 +295,7 @@ def fetch_fred(s, stage, when):
         raise FetchError(f"FRED: no rows for {s}")
     rel = f"fred_{s}.csv"
     write_text(os.path.join(stage, rel), txt)
-    return checked(record(rel, url, len(d), d.iloc[0, 0], d.iloc[-1, 0], when), when)
+    return checked(record(rel, url, len(d), d.iloc[0, 0], d.iloc[-1, 0], when))
 
 
 # ----------------------------------------------------------------------------- ALFRED vintages
@@ -437,7 +442,7 @@ def fetch_vintages(s, out, stage, when, full=False):
         writer.writerows(rows)
         write_text(os.path.join(stage, rel), text.getvalue())
     rec = checked(record(rel, ALFRED_URL.format(ids=s, dates="<each vintage date>"), len(rows),
-                         min(r[1] for r in rows), max(r[1] for r in rows), when if missing else None), when)
+                         min(r[1] for r in rows), max(r[1] for r in rows), when if missing else None))
     rec["vintages"] = len(all_dates)
     rec["first_vintage"] = all_dates[0]
     rec["last_vintage"] = all_dates[-1]
@@ -516,7 +521,7 @@ def fetch_sahm_dates(out, stage, when, full=False):
         writer.writerows(rows)
         write_text(os.path.join(stage, SAHM_DATES_REL), text.getvalue())
     rec = checked(record(SAHM_DATES_REL, ALFRED_URL.format(ids=s, dates="<each vintage date>"), len(rows),
-                         min(r[1] for r in rows), max(r[1] for r in rows), when if added else None), when)
+                         min(r[1] for r in rows), max(r[1] for r in rows), when if added else None))
     rec["first_publication"] = min(r[0] for r in rows)
     rec["last_publication"] = max(r[0] for r in rows)
     rec["months_added"] = [r[1] for r in added]
@@ -798,7 +803,9 @@ def main():
                     help="replace files that are already there; the replaced files are kept in previous/")
     ap.add_argument("--keep-today", action="store_true",
                     help="keep a price bar dated on the current UTC date (default: drop it as unfinished)")
-    ap.add_argument("--now", default=None, help="download time to record in the manifest (default: now, UTC)")
+    ap.add_argument("--now", default=None,
+                    help="time to record as 'downloaded' in the manifest and to take the current date from "
+                         "(default: now, UTC). For tests. 'checked', which the tracker reads, is always the clock")
     a = ap.parse_args()
 
     when = a.now or datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

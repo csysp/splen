@@ -112,6 +112,7 @@ def run_variant(inp, p=RULES, liquidity_unknown="on", gate_unknown="closed", rot
     if rotation_unknown not in ("as run", "off"):
         raise ValueError("rotation_unknown is 'as run' or 'off'")
     spy_ret = inp.spy.pct_change()
+    signal = strategy.signal_closes(inp)          # Amendment 2: price closes, as strategy.run
     change = strategy.liquidity_change(inp.core_liquidity, p)
     unknown = change.isna()
     flags = strategy.stress_flags(inp, p)
@@ -122,14 +123,14 @@ def run_variant(inp, p=RULES, liquidity_unknown="on", gate_unknown="closed", rot
     n = flags[strategy.FLAGS].sum(axis=1)
     nfast = flags[strategy.FAST_FLAGS].sum(axis=1)
     base = strategy.base_exposure(n, nfast, p)
-    exit_on = strategy.volatility_exit(spy_ret, p)
+    exit_on = strategy.volatility_exit(signal.pct_change(), p)
     if p.vol_exit_on:
         base = strategy.apply_volatility_exit(base, exit_on, p)
     rec = strategy.recovery_flags(inp, p)
     gate = strategy.reentry_gate(inp, p, with_yield_leg=p.gate_yield_leg_on)
     if gate_unknown == "open":
         gate = gate | unknown
-    ov = strategy.reentry_override(base, n, rec.sum(axis=1).values, gate, strategy.new_low(inp.spy, p), p)
+    ov = strategy.reentry_override(base, n, rec.sum(axis=1).values, gate, strategy.new_low(signal, p), p)
     held = strategy.held_position(ov["target"], p)
     df = flags[strategy.FLAGS].copy()
     df["n"] = n
@@ -206,8 +207,9 @@ def after_lag(idx, day, p=RULES):
 def price_rules_start(inp, p=RULES):
     """First session on which the trend mean, the volatility-exit level, the VIX median and the credit mean
     all have a value."""
-    level = strategy.volatility_exit_level(strategy.realized_volatility(inp.spy.pct_change(), p), p)
-    parts = [inp.spy.rolling(p.trend_window).mean(), level, inp.vix.rolling(p.vix_window).median(),
+    signal = strategy.signal_closes(inp)
+    level = strategy.volatility_exit_level(strategy.realized_volatility(signal.pct_change(), p), p)
+    parts = [signal.rolling(p.trend_window).mean(), level, inp.vix.rolling(p.vix_window).median(),
              inp.baa.rolling(p.credit_window).mean()]
     return max(s.first_valid_index() for s in parts)
 
@@ -238,15 +240,15 @@ def input_table(inp, data_dir=strategy.DATA_DIR, p=RULES):
         pd.Series.first_valid_index).min()]
     known = rotation_known(inp, p)
     share = strategy.breadth_share(sectors, p)
-    spy_ret = inp.spy.pct_change()
-    level = strategy.volatility_exit_level(strategy.realized_volatility(spy_ret, p), p)
+    signal = strategy.signal_closes(inp)
+    level = strategy.volatility_exit_level(strategy.realized_volatility(signal.pct_change(), p), p)
 
     def fred(name):
         return first_file_date(os.path.join(data_dir, f"fred_{name}.csv"))
 
     rows = [
         ("SPY", first_file_date(os.path.join(data_dir, "SPY.csv")), "trend flag (200-day mean)",
-         first_day(inp.spy.rolling(p.trend_window).mean()), "flag off (no mean to compare with)"),
+         first_day(signal.rolling(p.trend_window).mean()), "flag off (no mean to compare with)"),
         ("SPY", "", "volatility exit (10-day volatility, 252-day median)", first_day(level),
          "no exit"),
         ("sector ETFs (9 of 11)", first_file_date(os.path.join(data_dir, f"{originals[0]}.csv")),
@@ -473,14 +475,22 @@ def load_asset(ticker, idx, extra_dir=EXTRA_DIR):
     return close, dividend_series(path, idx)
 
 
-def asset_frame(inp, asset, version, p=RULES):
+def load_asset_price(ticker, idx, extra_dir=EXTRA_DIR):
+    """Price close of one ETF (the "Close" column, not dividend-adjusted) on the trading days idx: the basis
+    of the asset's own trend flag, volatility exit and 20-day low since Amendment 2."""
+    d = pd.read_csv(os.path.join(extra_dir, f"{ticker}.csv"), parse_dates=[0], index_col=0).sort_index()
+    return d["Close"].astype(float).reindex(idx)
+
+
+def asset_frame(inp, asset, version, p=RULES, signal=None):
     """The rules trading `asset` (a close series on inp.spy's index).
 
     "us"   strategy.run on the US inputs, untouched: every flag, the volatility exit, the re-entry and its
            cancel come from SPY and the US series. Only the return of the held position is the asset's.
     "own"  strategy.run with the asset's close in place of SPY's: the trend flag, the volatility exit, the
            20-day-low cancel and the return read the asset. The other five stress flags, the recovery flags
-           and the gate are the US ones.
+           and the gate are the US ones. signal: the asset's price closes, which the three price rules read
+           (Amendment 2); None = they read `asset` itself.
     No rule is written here: both are strategy.run on a strategy.Inputs."""
     if version == "us":
         frame = strategy.run(inp, p).copy()
@@ -489,7 +499,7 @@ def asset_frame(inp, asset, version, p=RULES):
         frame["asset_ret"] = ret
         return frame
     if version == "own":
-        frame = strategy.run(dataclasses.replace(inp, spy=asset), p).copy()
+        frame = strategy.run(dataclasses.replace(inp, spy=asset, signal_spy=signal), p).copy()
         frame["asset_ret"] = frame["spy_ret"]
         return frame
     raise ValueError(f"version must be one of {list(VERSIONS)}")
@@ -523,9 +533,11 @@ def asset_table(inp, tickers=ASSETS, extra_dir=EXTRA_DIR, data_dir=strategy.DATA
     for ticker in ["SPY"] + list(tickers):
         if ticker == "SPY":
             asset, dividend = inp.spy, dividend_series(os.path.join(data_dir, "SPY.csv"), idx)
+            signal = strategy.signal_closes(inp)
         else:
             asset, dividend = load_asset(ticker, idx, extra_dir)
-        frames = {v: asset_frame(inp, asset, v) for v in VERSIONS}
+            signal = load_asset_price(ticker, idx, extra_dir)
+        frames = {v: asset_frame(inp, asset, v, signal=signal) for v in VERSIONS}
         for period, (first, versions) in asset_periods(inp, asset).items():
             days = idx[idx >= first]
             for account in ACCOUNTS:
@@ -765,14 +777,21 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
     rot_days = ", ".join(str(d.date()) for d in warm["days on"]) or "none"
     rot_rows = rot_table[(rot_table["window"] == "whole span before 2005") & (rot_table["account"] == "spec")]
     rot_gap = rot_rows.set_index("treatment")["return minus SPY, points/yr"]
+    sahm_first = strategy.sahm_publication_table(data_dir)["observation_date"].min()
     out = []
 
     out.append(Section("How to read this", [
         "Made by `python robust_history.py --markdown`. Measured values are set next to the pass and fail "
         "lines of `05-CRITERIA.md`. This file gives no overall verdict.",
         "- No rule, threshold or default was changed. Every case that was run is in a table.",
-        "- Rules: spec section 4 with the finance flag from the NFCI as published (Amendment 1), 200% when no "
-        "flag is on, volatility exit on.",
+        "- Rules: spec section 4 with the finance flag from the NFCI as published (Amendment 1) and the three "
+        "inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from "
+        "its publication day), 200% when no flag is on, volatility exit on.",
+        "- Before 2005 under Amendment 2. Price closes: the SPY and sector files hold a price close on every "
+        "session they hold a dividend-adjusted close, so no fallback was needed. Sahm: the publication table "
+        f"starts with the value for {sahm_first:%B %Y}. Every earlier month counts from 36 days after the 1st of "
+        "the month, the documented fallback. So the yield leg of the gate before 2005 uses the fixed lag, not a "
+        "publication day.",
         "- Spec account: spec section 4.8 (2 bp cost, margin at fed funds + 1.5%, reset to the target every "
         "day, no tax). Realistic account: the Phase 4 definition (5 bp cost, margin at fed funds + 2.5% on "
         "calendar days, cash at fed funds - 0.15%, 15% dividend withholding, positions drift between trades). "
@@ -780,7 +799,8 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
         "- Sharpe above cash: mean daily return above fed funds, over the volatility of the daily return, per year.",
         "- `hold` columns are buy and hold of the traded asset on the same days. `d` columns are the rules "
         "minus buy and hold. Drawdown cut: 1 minus the rules' worst drawdown over buy and hold's, in percent.",
-        "- Returns are total returns from dividend-adjusted closes (Twelve Data, `adjust=all`).",
+        "- Returns are total returns from dividend-adjusted closes (Twelve Data, `adjust=all`). The trend flag, "
+        "the volatility exit, the 20-day low, the rotation ratio and breadth read price closes (the `Close` column).",
         "- Nothing here is random, so there is no seed.",
         "**Choices fixed before any result was read**",
         f"- C6 primary row: the whole span before 2005 ({span[0].date()} to {span[1].date()}), treatment A, "
@@ -914,7 +934,7 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
         "Version `us`: every signal is the baseline's own (SPY and the US series). The target exposure is the "
         "baseline's on every day. Only the asset that is held changes.",
         "Version `own`: the trend flag, the volatility exit and the 20-day-low cancel read the traded asset's "
-        "dividend-adjusted closes. The other five stress flags, the recovery flags and the gate stay on the US inputs.",
+        "price closes (Amendment 2; its returns stay total-return). The other five stress flags, the recovery flags and the gate stay on the US inputs.",
         "Cash and margin rates are US fed funds for every asset. Currency risk inside EFA and EWC is in their USD prices.",
         "RSP: the file in `data/` starts in 2007 (cut at 5000 rows), so its full history was fetched into "
         "`data/extra/`. The fund was launched in late April 2003; Twelve Data's first bar is 2003-05-01.",

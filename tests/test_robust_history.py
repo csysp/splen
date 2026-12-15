@@ -215,7 +215,7 @@ def test_c6_lines_at_their_boundaries():
 # ------------------------------------------------------------------ other assets
 def test_spy_as_the_other_asset_is_the_baseline_in_both_versions(inputs, synthetic_frame):
     for version in rh.VERSIONS:
-        got = rh.asset_frame(inputs, inputs.spy, version)
+        got = rh.asset_frame(inputs, inputs.spy, version, signal=strategy.signal_closes(inputs))
         assert got.drop(columns=["asset_ret"]).equals(synthetic_frame)
         assert got["asset_ret"].equals(synthetic_frame["spy_ret"])
 
@@ -489,7 +489,7 @@ def test_real_output_renders_in_both_forms(real_sections):
 
 # ------------------------------------------------------------------ added after the review of 14 December 2026
 ROTATION_FUNDS = strategy.CYCLICALS + strategy.DEFENSIVES
-LATE_SECTORS = 600        # the made-up sector funds start on this session
+LATE_SECTORS = 500        # the made-up sector funds start on this session (500: the padded flag moves the target)
 
 
 @pytest.fixture(scope="module")

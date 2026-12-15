@@ -1,9 +1,12 @@
+Baseline: the rules after Amendment 2 of 14 December 2026 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from its publication day). Run on 15 December 2026. The results on the baseline before Amendment 2 are in git history: `git show 04a8b14:.planning/phases/05-tail-and-open-items.md`.
+
 # Phase 5: the tail at 200% and the spec section 9 open items (ROB-10, ROB-11)
 
 ## How to read this
 
 - Made by `python robust_tail.py --markdown`. Measured values are set next to the lines of `05-CRITERIA.md`. This file gives no overall verdict.
-- Baseline: spec section 4 rules with the finance flag from the NFCI as published (Amendment 1), 200% when no flag is on, volatility exit on.
+- Baseline: spec section 4 rules with the finance flag from the NFCI as published (Amendment 1) and the three inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from its publication day), 200% when no flag is on, volatility exit on.
+- The section 9 cues that are not rules of section 4 are as they were: the near-high cue and the RSP / SPY cue read dividend-adjusted closes.
 - Backtest period unless a table says otherwise: 2005-01-03 to 2026-12-11, 5521 sessions. Data downloaded 13 and 14 December 2026.
 - Spec account: spec section 4.8 (2 bp cost, margin at fed funds + 1.5%, reset to the target every day, no tax). Realistic account: the Phase 4 definition (5 bp cost, margin at fed funds + 2.5% on calendar days, cash at fed funds - 0.15%, 15% dividend withholding, positions drift between trades).
 - Sharpe above cash: mean daily return above fed funds, over the volatility of the daily return, per year.
@@ -23,19 +26,19 @@
 | fall | start | SPY fall % | account loss % | leverage after, no trade | equity / position % | 25% breached | 25% forced sale, % of position | 30% breached | 30% forced sale, % of position | 50% breached | 50% forced sale, % of position |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | S&P 500, 1987-10-19 (stated figure, not downloaded) | 200% (zero-flag state, at target) | 20.47 | 40.94 | 2.69 | 37.13 | no | 0.00 | no | 0.00 | yes | 25.74 |
-| S&P 500, 1987-10-19 (stated figure, not downloaded) | 216% (highest drifted leverage in the backtest, 2009-07-08) | 20.47 | 44.28 | 3.09 | 32.39 | no | 0.00 | no | 0.00 | yes | 35.21 |
+| S&P 500, 1987-10-19 (stated figure, not downloaded) | 214% (highest drifted leverage in the backtest, 2019-08-05) | 20.47 | 43.72 | 3.02 | 33.13 | no | 0.00 | no | 0.00 | yes | 33.74 |
 | VFINX fund NAV, 1987-10-19 (downloaded) | 200% (zero-flag state, at target) | 20.46 | 40.93 | 2.69 | 37.13 | no | 0.00 | no | 0.00 | yes | 25.73 |
-| VFINX fund NAV, 1987-10-19 (downloaded) | 216% (highest drifted leverage in the backtest, 2009-07-08) | 20.46 | 44.26 | 3.09 | 32.40 | no | 0.00 | no | 0.00 | yes | 35.20 |
+| VFINX fund NAV, 1987-10-19 (downloaded) | 214% (highest drifted leverage in the backtest, 2019-08-05) | 20.46 | 43.71 | 3.02 | 33.13 | no | 0.00 | no | 0.00 | yes | 33.74 |
 | SPY, 2020-03-16 | 200% (zero-flag state, at target) | 10.94 | 21.88 | 2.28 | 43.86 | no | 0.00 | no | 0.00 | yes | 12.29 |
-| SPY, 2020-03-16 | 216% (highest drifted leverage in the backtest, 2009-07-08) | 10.94 | 23.67 | 2.52 | 39.63 | no | 0.00 | no | 0.00 | yes | 20.75 |
+| SPY, 2020-03-16 | 214% (highest drifted leverage in the backtest, 2019-08-05) | 10.94 | 23.37 | 2.48 | 40.28 | no | 0.00 | no | 0.00 | yes | 19.44 |
 | SPY, 2008-10-15 | 200% (zero-flag state, at target) | 9.84 | 19.69 | 2.25 | 44.54 | no | 0.00 | no | 0.00 | yes | 10.92 |
-| SPY, 2008-10-15 | 216% (highest drifted leverage in the backtest, 2009-07-08) | 9.84 | 21.29 | 2.48 | 40.36 | no | 0.00 | no | 0.00 | yes | 19.28 |
+| SPY, 2008-10-15 | 214% (highest drifted leverage in the backtest, 2019-08-05) | 9.84 | 21.03 | 2.44 | 41.01 | no | 0.00 | no | 0.00 | yes | 17.98 |
 | SPY, 2020-03-12 | 200% (zero-flag state, at target) | 9.57 | 19.14 | 2.24 | 44.71 | no | 0.00 | no | 0.00 | yes | 10.58 |
-| SPY, 2020-03-12 | 216% (highest drifted leverage in the backtest, 2009-07-08) | 9.57 | 20.69 | 2.47 | 40.55 | no | 0.00 | no | 0.00 | yes | 18.91 |
+| SPY, 2020-03-12 | 214% (highest drifted leverage in the backtest, 2019-08-05) | 9.57 | 20.44 | 2.43 | 41.19 | no | 0.00 | no | 0.00 | yes | 17.62 |
 | SPY, 2008-12-01 | 200% (zero-flag state, at target) | 8.86 | 17.72 | 2.22 | 45.14 | no | 0.00 | no | 0.00 | yes | 9.72 |
-| SPY, 2008-12-01 | 216% (highest drifted leverage in the backtest, 2009-07-08) | 8.86 | 19.16 | 2.44 | 41.01 | no | 0.00 | no | 0.00 | yes | 17.98 |
+| SPY, 2008-12-01 | 214% (highest drifted leverage in the backtest, 2019-08-05) | 8.86 | 18.92 | 2.40 | 41.65 | no | 0.00 | no | 0.00 | yes | 16.70 |
 | SPY, 2008-09-29 | 200% (zero-flag state, at target) | 7.84 | 15.67 | 2.19 | 45.75 | no | 0.00 | no | 0.00 | yes | 8.50 |
-| SPY, 2008-09-29 | 216% (highest drifted leverage in the backtest, 2009-07-08) | 7.84 | 16.95 | 2.40 | 41.66 | no | 0.00 | no | 0.00 | yes | 16.68 |
+| SPY, 2008-09-29 | 214% (highest drifted leverage in the backtest, 2019-08-05) | 7.84 | 16.74 | 2.36 | 42.29 | no | 0.00 | no | 0.00 | yes | 15.41 |
 
 ## 2. The one-day fall that reaches each maintenance level
 
@@ -44,7 +47,7 @@
 | start | leverage | equity / position at the start % | SPY fall to reach 25% % | SPY fall to reach 30% % | SPY fall to reach 50% % |
 | --- | --- | --- | --- | --- | --- |
 | 200% (zero-flag state, at target) | 2.00 | 50.00 | 33.33 | 28.57 | 0.00 |
-| 216% (highest drifted leverage in the backtest, 2009-07-08) | 2.16 | 46.23 | 28.31 | 23.19 | 0.00 |
+| 214% (highest drifted leverage in the backtest, 2019-08-05) | 2.14 | 46.82 | 29.09 | 24.02 | 0.00 |
 
 ## 3. The five worst five-session SPY windows
 
@@ -160,7 +163,7 @@
 
 - Data: `data/extra/VFINX.csv`, daily NAV of the Vanguard 500 Index fund (VFINX) from Twelve Data, 1980-01-02 to 2026-12-11. Made by `python robust_tail.py --fetch-fund`. A fund NAV is a proxy for SPY, which did not exist. It tracks the stated S&P 500 figures: see the one-day column.
 - The trend flag (close below its 200-day mean) and the volatility exit (10-day realized volatility above 2 times its 252-day median) are worked out with strategy.py's own functions, as for SPY.
-- Two price bases. Dividend-adjusted NAV is the basis the backtest uses for SPY. NAV as published is shown because the two disagree on the trend flag at the close of 15 October 1987.
+- Two price bases. NAV as published is the basis the backtest uses for SPY's price rules since Amendment 2 (price closes). Dividend-adjusted NAV was the basis before it. Both are shown because the two disagree on the trend flag at the close of 15 October 1987.
 - The credit, finance, VIX, rotation and liquidity flags are not built for 1987. As in the SPY replays, only the price rules respond.
 
 | basis | close of | one day % | NAV | 200-day mean | trend flag | 10-day volatility % | exit level % | volatility exit | target at that close % |
@@ -251,7 +254,7 @@
 - The criterion can be read two ways. Read as SPY's own record (1993 on), the five-day line is the second row. Read as including the five sessions around 19 October 1987, it is the fund rows. SPY did not exist in 1987, so the VFINX fund's NAV stands in for it.
 - Fund, price rules on the dividend-adjusted NAV: worst five-session loss 57.3% (realistic) and 52.6% (spec). The 50% line is NOT met.
 - Fund, price rules on the NAV as published: worst five-session loss 49.3% (realistic) and 47.1% (spec). The 50% line is met.
-- The two bases differ on one close. On 15 October 1987 the NAV was 0.74% above its 200-day mean on the dividend-adjusted NAV and 0.28% below its 200-day mean on the NAV as published. The backtest reads SPY's price rules on dividend-adjusted closes, so the first basis is the like-for-like one.
+- The two bases differ on one close. On 15 October 1987 the NAV was 0.74% above its 200-day mean on the dividend-adjusted NAV and 0.28% below its 200-day mean on the NAV as published. Since Amendment 2 the backtest reads SPY's price rules on price closes, so the second basis (NAV as published) is the like-for-like one. Before the amendment it was the first.
 - Where the five-day line is not met and the fail line is not triggered, C10 is neither a pass nor a fail on that reading. Which reading applies is for the verdict, not for this file.
 - This file gives no verdict on the decision rule.
 
@@ -272,9 +275,9 @@
 
 | on | SPY % | spec account % | realistic account % | realistic leverage before | realistic leverage after | flags on at that close | target at that close % |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2007-02-27 | -3.91 | -7.84 | -7.65 | 1.95 | 2.03 | 0 | 0.00 |
-| 2010-02-04 | -3.09 | -6.18 | -6.22 | 2.01 | 2.08 | 1 | 100.00 |
-| 2010-05-06 | -3.32 | -6.65 | -6.15 | 1.85 | 1.91 | 0 | 200.00 |
+| 2007-02-27 | -3.91 | -7.84 | -7.63 | 1.95 | 2.03 | 0 | 0.00 |
+| 2010-02-04 | -3.09 | -6.18 | -5.28 | 1.71 | 1.75 | 0 | 200.00 |
+| 2010-05-06 | -3.32 | -6.65 | -5.47 | 1.64 | 1.68 | 0 | 200.00 |
 | 2019-08-05 | -3.01 | -6.03 | -6.25 | 2.06 | 2.14 | 1 | 100.00 |
 | 2020-09-03 | -3.44 | -6.89 | -6.76 | 1.96 | 2.03 | 0 | 200.00 |
 | 2020-10-28 | -3.42 | -6.84 | -6.72 | 1.96 | 2.03 | 1 | 100.00 |
@@ -293,8 +296,8 @@
 | spec | 5 | 2009-06-30 | 2009-07-07 | -9.90 | -5.01 | 5 | 200.00 |
 | realistic | 5 | 2020-09-03 | 2020-09-10 | -13.35 | -6.66 | 3 | 100.00 |
 | realistic | 5 | 2019-07-30 | 2019-08-05 | -11.85 | -5.85 | 5 | 200.00 |
-| realistic | 5 | 2010-04-30 | 2010-05-06 | -11.83 | -6.55 | 5 | 200.00 |
-| realistic | 5 | 2009-06-30 | 2009-07-07 | -10.28 | -5.01 | 5 | 200.00 |
+| realistic | 5 | 2010-04-30 | 2010-05-06 | -10.58 | -6.55 | 5 | 200.00 |
+| realistic | 5 | 2009-06-30 | 2009-07-07 | -10.01 | -5.01 | 5 | 200.00 |
 | realistic | 5 | 2020-10-26 | 2020-10-30 | -9.82 | -5.56 | 4 | 100.00 |
 
 ## 9. History: worst 21-session account losses that began at 200%
@@ -304,16 +307,16 @@
 
 | account | sessions | from | to | account % | SPY % | sessions held at 200% | lowest position held % |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| spec | 21 | 2010-01-08 | 2010-02-08 | -14.84 | -7.27 | 19 | 100.00 |
-| spec | 21 | 2009-06-10 | 2009-07-09 | -12.85 | -6.31 | 20 | 100.00 |
+| spec | 21 | 2009-06-10 | 2009-07-09 | -15.42 | -6.31 | 18 | 100.00 |
+| spec | 21 | 2010-01-08 | 2010-02-08 | -14.41 | -7.27 | 21 | 200.00 |
 | spec | 21 | 2010-04-09 | 2010-05-07 | -12.71 | -6.32 | 21 | 200.00 |
-| spec | 21 | 2019-07-30 | 2019-08-27 | -12.70 | -4.84 | 5 | 0.00 |
+| spec | 21 | 2025-02-20 | 2025-03-20 | -12.39 | -7.74 | 6 | 0.00 |
 | spec | 21 | 2020-09-03 | 2020-10-02 | -11.83 | -6.30 | 13 | 0.00 |
-| realistic | 21 | 2010-01-08 | 2010-02-08 | -13.41 | -7.27 | 19 | 100.00 |
-| realistic | 21 | 2009-06-10 | 2009-07-09 | -13.28 | -6.31 | 20 | 100.00 |
-| realistic | 21 | 2019-07-30 | 2019-08-27 | -13.13 | -4.84 | 5 | 0.00 |
+| realistic | 21 | 2009-06-10 | 2009-07-09 | -15.93 | -6.31 | 18 | 100.00 |
+| realistic | 21 | 2025-02-20 | 2025-03-20 | -12.71 | -7.74 | 6 | 0.00 |
+| realistic | 21 | 2010-01-08 | 2010-02-08 | -12.24 | -7.27 | 21 | 200.00 |
 | realistic | 21 | 2020-09-03 | 2020-10-02 | -11.90 | -6.30 | 13 | 0.00 |
-| realistic | 21 | 2012-05-03 | 2012-06-01 | -11.76 | -8.67 | 7 | 100.00 |
+| realistic | 21 | 2019-07-30 | 2019-08-27 | -11.78 | -4.84 | 6 | 0.00 |
 
 ## 10. Section 9 items: how each was tested
 
@@ -329,8 +332,8 @@
 
 | account | return %/yr | vol % | Sharpe above cash | max drawdown % |
 | --- | --- | --- | --- | --- |
-| spec | 15.25 | 17.04 | 0.81 | -22.87 |
-| realistic | 13.66 | 16.66 | 0.74 | -23.33 |
+| spec | 14.82 | 17.11 | 0.78 | -22.16 |
+| realistic | 13.23 | 16.67 | 0.72 | -22.63 |
 
 ## 11. (a) Liquidity lag: liquidity flag and gate read later
 
@@ -342,18 +345,18 @@
 
 | case | run | parameter | account | return %/yr | vol % | Sharpe above cash | max drawdown % | d return | d Sharpe | d drawdown | cue sessions | sessions position differs | fires |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| liquidity read 1 week(s) later | as stated | 7 calendar days | spec | 15.90 | 16.81 | 0.85 | -22.82 | +0.64 | +0.04 | +0.05 | 3332 | 299 | 25 |
-| liquidity read 1 week(s) later | as stated | 7 calendar days | realistic | 14.33 | 16.42 | 0.78 | -23.29 | +0.67 | +0.04 | +0.05 | 3332 | 299 | 25 |
-| liquidity read 1 week(s) later | parameter down | 6 calendar days | spec | 15.30 | 16.86 | 0.82 | -23.91 | +0.05 | +0.01 | -1.04 | 3320 | 279 | 25 |
-| liquidity read 1 week(s) later | parameter down | 6 calendar days | realistic | 13.74 | 16.48 | 0.75 | -24.47 | +0.08 | +0.01 | -1.13 | 3320 | 279 | 25 |
-| liquidity read 1 week(s) later | parameter up | 8 calendar days | spec | 15.99 | 16.71 | 0.86 | -23.47 | +0.73 | +0.05 | -0.60 | 3331 | 328 | 23 |
-| liquidity read 1 week(s) later | parameter up | 8 calendar days | realistic | 14.41 | 16.32 | 0.79 | -23.93 | +0.76 | +0.05 | -0.60 | 3331 | 328 | 23 |
-| liquidity read 2 week(s) later | as stated | 14 calendar days | spec | 15.69 | 16.79 | 0.84 | -26.28 | +0.44 | +0.03 | -3.41 | 3329 | 417 | 22 |
-| liquidity read 2 week(s) later | as stated | 14 calendar days | realistic | 14.14 | 16.40 | 0.77 | -26.68 | +0.48 | +0.03 | -3.34 | 3329 | 417 | 22 |
-| liquidity read 2 week(s) later | parameter down | 11 calendar days | spec | 15.71 | 16.68 | 0.85 | -20.68 | +0.45 | +0.04 | +2.19 | 3321 | 363 | 22 |
-| liquidity read 2 week(s) later | parameter down | 11 calendar days | realistic | 14.14 | 16.29 | 0.78 | -20.40 | +0.48 | +0.04 | +2.94 | 3321 | 363 | 22 |
-| liquidity read 2 week(s) later | parameter up | 17 calendar days | spec | 15.92 | 16.75 | 0.85 | -27.18 | +0.66 | +0.05 | -4.32 | 3330 | 455 | 22 |
-| liquidity read 2 week(s) later | parameter up | 17 calendar days | realistic | 14.38 | 16.35 | 0.79 | -27.72 | +0.72 | +0.05 | -4.39 | 3330 | 455 | 22 |
+| liquidity read 1 week(s) later | as stated | 7 calendar days | spec | 15.75 | 16.93 | 0.84 | -21.86 | +0.93 | +0.05 | +0.30 | 3332 | 313 | 33 |
+| liquidity read 1 week(s) later | as stated | 7 calendar days | realistic | 14.18 | 16.48 | 0.77 | -22.36 | +0.95 | +0.06 | +0.27 | 3332 | 313 | 33 |
+| liquidity read 1 week(s) later | parameter down | 6 calendar days | spec | 14.99 | 17.00 | 0.80 | -23.03 | +0.17 | +0.01 | -0.88 | 3320 | 289 | 33 |
+| liquidity read 1 week(s) later | parameter down | 6 calendar days | realistic | 13.42 | 16.56 | 0.73 | -23.68 | +0.19 | +0.01 | -1.05 | 3320 | 289 | 33 |
+| liquidity read 1 week(s) later | parameter up | 8 calendar days | spec | 15.66 | 16.84 | 0.84 | -23.23 | +0.84 | +0.05 | -1.07 | 3331 | 344 | 31 |
+| liquidity read 1 week(s) later | parameter up | 8 calendar days | realistic | 14.07 | 16.38 | 0.77 | -23.79 | +0.84 | +0.05 | -1.16 | 3331 | 344 | 31 |
+| liquidity read 2 week(s) later | as stated | 14 calendar days | spec | 15.14 | 16.86 | 0.81 | -26.09 | +0.32 | +0.03 | -3.94 | 3329 | 443 | 30 |
+| liquidity read 2 week(s) later | as stated | 14 calendar days | realistic | 13.57 | 16.41 | 0.74 | -26.64 | +0.34 | +0.03 | -4.01 | 3329 | 443 | 30 |
+| liquidity read 2 week(s) later | parameter down | 11 calendar days | spec | 15.15 | 16.81 | 0.81 | -21.81 | +0.32 | +0.03 | +0.35 | 3321 | 380 | 30 |
+| liquidity read 2 week(s) later | parameter down | 11 calendar days | realistic | 13.58 | 16.35 | 0.75 | -22.25 | +0.35 | +0.03 | +0.38 | 3321 | 380 | 30 |
+| liquidity read 2 week(s) later | parameter up | 17 calendar days | spec | 15.43 | 16.84 | 0.83 | -27.08 | +0.61 | +0.04 | -4.92 | 3330 | 487 | 30 |
+| liquidity read 2 week(s) later | parameter up | 17 calendar days | realistic | 13.88 | 16.37 | 0.76 | -27.71 | +0.65 | +0.04 | -5.08 | 3330 | 487 | 30 |
 
 ## 12. (b) SPY against RSP: equal-weight divergence cue
 
@@ -364,18 +367,18 @@
 
 | case | run | parameter | account | return %/yr | vol % | Sharpe above cash | max drawdown % | d return | d Sharpe | d drawdown | cue sessions | sessions position differs | fires |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| RSP/SPY below its 200-day mean as a seventh (slow) flag | as stated | 200 sessions | spec | 14.98 | 15.52 | 0.86 | -23.06 | -0.27 | +0.05 | -0.20 | 2944 | 786 | 30 |
-| RSP/SPY below its 200-day mean as a seventh (slow) flag | as stated | 200 sessions | realistic | 13.78 | 15.15 | 0.80 | -23.50 | +0.13 | +0.07 | -0.17 | 2944 | 786 | 30 |
-| RSP/SPY below its 200-day mean as a seventh (slow) flag | parameter down | 160 sessions | spec | 14.58 | 15.62 | 0.83 | -22.93 | -0.67 | +0.02 | -0.06 | 2886 | 779 | 30 |
-| RSP/SPY below its 200-day mean as a seventh (slow) flag | parameter down | 160 sessions | realistic | 13.34 | 15.27 | 0.77 | -23.41 | -0.31 | +0.03 | -0.07 | 2886 | 779 | 30 |
-| RSP/SPY below its 200-day mean as a seventh (slow) flag | parameter up | 240 sessions | spec | 14.57 | 15.59 | 0.83 | -22.03 | -0.69 | +0.02 | +0.84 | 2994 | 789 | 31 |
-| RSP/SPY below its 200-day mean as a seventh (slow) flag | parameter up | 240 sessions | realistic | 13.40 | 15.23 | 0.78 | -22.45 | -0.26 | +0.04 | +0.89 | 2994 | 789 | 31 |
-| RSP/SPY below its 200-day mean in place of the rotation flag | as stated | 200 sessions | spec | 15.26 | 16.49 | 0.83 | -27.20 | +0.00 | +0.02 | -4.33 | 2944 | 1260 | 28 |
-| RSP/SPY below its 200-day mean in place of the rotation flag | as stated | 200 sessions | realistic | 14.13 | 16.10 | 0.78 | -27.70 | +0.47 | +0.05 | -4.36 | 2944 | 1260 | 28 |
-| RSP/SPY below its 200-day mean in place of the rotation flag | parameter down | 160 sessions | spec | 14.91 | 16.59 | 0.81 | -26.85 | -0.34 | -0.00 | -3.98 | 2886 | 1261 | 27 |
-| RSP/SPY below its 200-day mean in place of the rotation flag | parameter down | 160 sessions | realistic | 13.74 | 16.21 | 0.76 | -27.19 | +0.08 | +0.02 | -3.86 | 2886 | 1261 | 27 |
-| RSP/SPY below its 200-day mean in place of the rotation flag | parameter up | 240 sessions | spec | 14.67 | 16.53 | 0.80 | -27.04 | -0.59 | -0.01 | -4.17 | 2994 | 1225 | 29 |
-| RSP/SPY below its 200-day mean in place of the rotation flag | parameter up | 240 sessions | realistic | 13.54 | 16.15 | 0.75 | -27.58 | -0.11 | +0.01 | -4.25 | 2994 | 1225 | 29 |
+| RSP/SPY below its 200-day mean as a seventh (slow) flag | as stated | 200 sessions | spec | 14.80 | 15.56 | 0.84 | -22.35 | -0.02 | +0.06 | -0.20 | 2944 | 784 | 37 |
+| RSP/SPY below its 200-day mean as a seventh (slow) flag | as stated | 200 sessions | realistic | 13.59 | 15.12 | 0.79 | -22.80 | +0.36 | +0.08 | -0.17 | 2944 | 784 | 37 |
+| RSP/SPY below its 200-day mean as a seventh (slow) flag | parameter down | 160 sessions | spec | 14.34 | 15.67 | 0.81 | -22.22 | -0.48 | +0.03 | -0.06 | 2886 | 780 | 37 |
+| RSP/SPY below its 200-day mean as a seventh (slow) flag | parameter down | 160 sessions | realistic | 13.09 | 15.24 | 0.76 | -22.67 | -0.14 | +0.04 | -0.04 | 2886 | 780 | 37 |
+| RSP/SPY below its 200-day mean as a seventh (slow) flag | parameter up | 240 sessions | spec | 14.26 | 15.63 | 0.81 | -21.31 | -0.56 | +0.03 | +0.85 | 2994 | 788 | 38 |
+| RSP/SPY below its 200-day mean as a seventh (slow) flag | parameter up | 240 sessions | realistic | 13.07 | 15.20 | 0.76 | -21.73 | -0.16 | +0.04 | +0.90 | 2994 | 788 | 38 |
+| RSP/SPY below its 200-day mean in place of the rotation flag | as stated | 200 sessions | spec | 14.93 | 16.44 | 0.81 | -26.47 | +0.11 | +0.03 | -4.32 | 2944 | 1236 | 34 |
+| RSP/SPY below its 200-day mean in place of the rotation flag | as stated | 200 sessions | realistic | 13.70 | 15.97 | 0.77 | -26.88 | +0.47 | +0.05 | -4.25 | 2944 | 1236 | 34 |
+| RSP/SPY below its 200-day mean in place of the rotation flag | parameter down | 160 sessions | spec | 14.62 | 16.54 | 0.79 | -26.15 | -0.20 | +0.01 | -4.00 | 2886 | 1239 | 33 |
+| RSP/SPY below its 200-day mean in place of the rotation flag | parameter down | 160 sessions | realistic | 13.35 | 16.09 | 0.74 | -26.61 | +0.12 | +0.03 | -3.98 | 2886 | 1239 | 33 |
+| RSP/SPY below its 200-day mean in place of the rotation flag | parameter up | 240 sessions | spec | 14.35 | 16.49 | 0.78 | -26.31 | -0.47 | -0.00 | -4.16 | 2994 | 1202 | 35 |
+| RSP/SPY below its 200-day mean in place of the rotation flag | parameter up | 240 sessions | realistic | 13.13 | 16.03 | 0.73 | -26.76 | -0.10 | +0.02 | -4.13 | 2994 | 1202 | 35 |
 
 ## 13. (c) Intraday emergency cut
 
@@ -389,54 +392,54 @@
 
 | case | run | parameter | account | return %/yr | vol % | Sharpe above cash | max drawdown % | d return | d Sharpe | d drawdown | cue sessions | sessions position differs | cuts | sold below that day's close |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| low 3% below the prior close: cut to 0%, sold at the trigger level | as stated | 3 % below prior close | spec | 14.58 | 16.69 | 0.79 | -24.01 | -0.67 | -0.02 | -1.15 | 146 | 45 | 53 | 22 |
-| low 3% below the prior close: cut to 0%, sold at the trigger level | as stated | 3 % below prior close | realistic | 12.95 | 16.37 | 0.71 | -24.74 | -0.71 | -0.03 | -1.40 | 146 | 45 | 53 | 22 |
-| low 3% below the prior close: cut to 0%, sold at the trigger level | parameter down | 2.4 % below prior close | spec | 13.89 | 16.38 | 0.76 | -22.13 | -1.37 | -0.05 | +0.74 | 259 | 104 | 114 | 44 |
-| low 3% below the prior close: cut to 0%, sold at the trigger level | parameter down | 2.4 % below prior close | realistic | 12.15 | 16.16 | 0.67 | -22.99 | -1.51 | -0.07 | +0.35 | 259 | 104 | 114 | 44 |
-| low 3% below the prior close: cut to 0%, sold at the trigger level | parameter up | 3.6 % below prior close | spec | 14.86 | 16.94 | 0.79 | -26.17 | -0.39 | -0.02 | -3.30 | 87 | 22 | 30 | 13 |
-| low 3% below the prior close: cut to 0%, sold at the trigger level | parameter up | 3.6 % below prior close | realistic | 13.24 | 16.57 | 0.72 | -26.74 | -0.42 | -0.02 | -3.40 | 87 | 22 | 30 | 13 |
-| low 4% below the prior close: cut to 0%, sold at the trigger level | as stated | 4 % below prior close | spec | 14.67 | 17.02 | 0.78 | -25.98 | -0.58 | -0.03 | -3.11 | 68 | 17 | 23 | 9 |
-| low 4% below the prior close: cut to 0%, sold at the trigger level | as stated | 4 % below prior close | realistic | 13.07 | 16.65 | 0.71 | -26.53 | -0.59 | -0.03 | -3.20 | 68 | 17 | 23 | 9 |
-| low 4% below the prior close: cut to 0%, sold at the trigger level | parameter down | 3.2 % below prior close | spec | 15.18 | 16.80 | 0.81 | -24.90 | -0.07 | +0.01 | -2.03 | 111 | 30 | 38 | 12 |
-| low 4% below the prior close: cut to 0%, sold at the trigger level | parameter down | 3.2 % below prior close | realistic | 13.53 | 16.43 | 0.74 | -25.50 | -0.13 | +0.00 | -2.17 | 111 | 30 | 38 | 12 |
-| low 4% below the prior close: cut to 0%, sold at the trigger level | parameter up | 4.8 % below prior close | spec | 14.65 | 17.09 | 0.78 | -28.17 | -0.61 | -0.03 | -5.30 | 40 | 8 | 12 | 9 |
-| low 4% below the prior close: cut to 0%, sold at the trigger level | parameter up | 4.8 % below prior close | realistic | 13.07 | 16.71 | 0.71 | -28.68 | -0.59 | -0.03 | -5.35 | 40 | 8 | 12 | 9 |
-| low 5% below the prior close: cut to 0%, sold at the trigger level | as stated | 5 % below prior close | spec | 14.58 | 17.11 | 0.77 | -28.28 | -0.68 | -0.04 | -5.41 | 32 | 6 | 9 | 6 |
-| low 5% below the prior close: cut to 0%, sold at the trigger level | as stated | 5 % below prior close | realistic | 12.99 | 16.73 | 0.70 | -28.67 | -0.67 | -0.04 | -5.33 | 32 | 6 | 9 | 6 |
-| low 5% below the prior close: cut to 0%, sold at the trigger level | parameter down | 4 % below prior close | spec | 14.67 | 17.02 | 0.78 | -25.98 | -0.58 | -0.03 | -3.11 | 68 | 17 | 23 | 9 |
-| low 5% below the prior close: cut to 0%, sold at the trigger level | parameter down | 4 % below prior close | realistic | 13.07 | 16.65 | 0.71 | -26.53 | -0.59 | -0.03 | -3.20 | 68 | 17 | 23 | 9 |
-| low 5% below the prior close: cut to 0%, sold at the trigger level | parameter up | 6 % below prior close | spec | 14.51 | 17.20 | 0.76 | -28.28 | -0.74 | -0.04 | -5.41 | 22 | 2 | 4 | 3 |
-| low 5% below the prior close: cut to 0%, sold at the trigger level | parameter up | 6 % below prior close | realistic | 12.95 | 16.81 | 0.70 | -28.62 | -0.71 | -0.04 | -5.29 | 22 | 2 | 4 | 3 |
-| low 7% below the prior close: cut to 0%, sold at the trigger level | as stated | 7 % below prior close | spec | 14.90 | 17.24 | 0.78 | -24.74 | -0.35 | -0.02 | -1.87 | 17 | 1 | 2 | 2 |
-| low 7% below the prior close: cut to 0%, sold at the trigger level | as stated | 7 % below prior close | realistic | 13.35 | 16.84 | 0.72 | -23.62 | -0.31 | -0.02 | -0.29 | 17 | 1 | 2 | 2 |
-| low 7% below the prior close: cut to 0%, sold at the trigger level | parameter down | 5.6 % below prior close | spec | 14.56 | 17.16 | 0.77 | -27.97 | -0.70 | -0.04 | -5.10 | 25 | 3 | 6 | 3 |
-| low 7% below the prior close: cut to 0%, sold at the trigger level | parameter down | 5.6 % below prior close | realistic | 12.98 | 16.77 | 0.70 | -28.32 | -0.67 | -0.04 | -4.98 | 25 | 3 | 6 | 3 |
-| low 7% below the prior close: cut to 0%, sold at the trigger level | parameter up | 8.4 % below prior close | spec | 14.80 | 17.35 | 0.77 | -27.19 | -0.45 | -0.03 | -4.32 | 8 | 1 | 1 | 1 |
-| low 7% below the prior close: cut to 0%, sold at the trigger level | parameter up | 8.4 % below prior close | realistic | 13.26 | 16.93 | 0.71 | -25.90 | -0.39 | -0.03 | -2.56 | 8 | 1 | 1 | 1 |
-| low 3% below the prior close: cut to 0%, sold at that day's close | as stated | 3 % below prior close | spec | 14.42 | 16.83 | 0.77 | -22.78 | -0.84 | -0.04 | +0.08 | 146 | 45 | 53 | 0 |
-| low 3% below the prior close: cut to 0%, sold at that day's close | as stated | 3 % below prior close | realistic | 12.78 | 16.51 | 0.70 | -23.41 | -0.87 | -0.04 | -0.07 | 146 | 45 | 53 | 0 |
-| low 3% below the prior close: cut to 0%, sold at that day's close | parameter down | 2.4 % below prior close | spec | 13.46 | 16.60 | 0.73 | -21.37 | -1.79 | -0.08 | +1.50 | 259 | 104 | 114 | 0 |
-| low 3% below the prior close: cut to 0%, sold at that day's close | parameter down | 2.4 % below prior close | realistic | 11.70 | 16.39 | 0.64 | -22.24 | -1.96 | -0.10 | +1.09 | 259 | 104 | 114 | 0 |
-| low 3% below the prior close: cut to 0%, sold at that day's close | parameter up | 3.6 % below prior close | spec | 14.88 | 16.97 | 0.79 | -24.14 | -0.37 | -0.02 | -1.27 | 87 | 22 | 30 | 0 |
-| low 3% below the prior close: cut to 0%, sold at that day's close | parameter up | 3.6 % below prior close | realistic | 13.26 | 16.59 | 0.72 | -24.71 | -0.39 | -0.02 | -1.38 | 87 | 22 | 30 | 0 |
-| low 4% below the prior close: cut to 0%, sold at that day's close | as stated | 4 % below prior close | spec | 14.90 | 16.99 | 0.79 | -23.03 | -0.35 | -0.02 | -0.16 | 68 | 17 | 23 | 0 |
-| low 4% below the prior close: cut to 0%, sold at that day's close | as stated | 4 % below prior close | realistic | 13.29 | 16.62 | 0.72 | -23.59 | -0.37 | -0.02 | -0.25 | 68 | 17 | 23 | 0 |
-| low 4% below the prior close: cut to 0%, sold at that day's close | parameter down | 3.2 % below prior close | spec | 14.72 | 16.94 | 0.78 | -24.24 | -0.53 | -0.02 | -1.37 | 111 | 30 | 38 | 0 |
-| low 4% below the prior close: cut to 0%, sold at that day's close | parameter down | 3.2 % below prior close | realistic | 13.08 | 16.56 | 0.71 | -24.84 | -0.57 | -0.03 | -1.51 | 111 | 30 | 38 | 0 |
-| low 4% below the prior close: cut to 0%, sold at that day's close | parameter up | 4.8 % below prior close | spec | 15.14 | 17.00 | 0.80 | -22.87 | -0.12 | -0.00 | -0.00 | 40 | 8 | 12 | 0 |
-| low 4% below the prior close: cut to 0%, sold at that day's close | parameter up | 4.8 % below prior close | realistic | 13.54 | 16.63 | 0.73 | -23.40 | -0.12 | -0.01 | -0.06 | 40 | 8 | 12 | 0 |
-| low 5% below the prior close: cut to 0%, sold at that day's close | as stated | 5 % below prior close | spec | 15.12 | 17.00 | 0.80 | -23.05 | -0.13 | -0.01 | -0.18 | 32 | 6 | 9 | 0 |
-| low 5% below the prior close: cut to 0%, sold at that day's close | as stated | 5 % below prior close | realistic | 13.51 | 16.63 | 0.73 | -23.46 | -0.14 | -0.01 | -0.12 | 32 | 6 | 9 | 0 |
-| low 5% below the prior close: cut to 0%, sold at that day's close | parameter down | 4 % below prior close | spec | 14.90 | 16.99 | 0.79 | -23.03 | -0.35 | -0.02 | -0.16 | 68 | 17 | 23 | 0 |
-| low 5% below the prior close: cut to 0%, sold at that day's close | parameter down | 4 % below prior close | realistic | 13.29 | 16.62 | 0.72 | -23.59 | -0.37 | -0.02 | -0.25 | 68 | 17 | 23 | 0 |
-| low 5% below the prior close: cut to 0%, sold at that day's close | parameter up | 6 % below prior close | spec | 15.26 | 17.02 | 0.81 | -22.87 | +0.01 | +0.00 | +0.00 | 22 | 2 | 4 | 0 |
-| low 5% below the prior close: cut to 0%, sold at that day's close | parameter up | 6 % below prior close | realistic | 13.66 | 16.64 | 0.74 | -23.33 | +0.00 | +0.00 | -0.00 | 22 | 2 | 4 | 0 |
-| low 7% below the prior close: cut to 0%, sold at that day's close | as stated | 7 % below prior close | spec | 15.41 | 17.03 | 0.82 | -22.87 | +0.16 | +0.01 | -0.00 | 17 | 1 | 2 | 0 |
-| low 7% below the prior close: cut to 0%, sold at that day's close | as stated | 7 % below prior close | realistic | 13.81 | 16.65 | 0.75 | -23.33 | +0.15 | +0.01 | +0.00 | 17 | 1 | 2 | 0 |
-| low 7% below the prior close: cut to 0%, sold at that day's close | parameter down | 5.6 % below prior close | spec | 15.19 | 17.01 | 0.81 | -22.87 | -0.06 | -0.00 | -0.00 | 25 | 3 | 6 | 0 |
-| low 7% below the prior close: cut to 0%, sold at that day's close | parameter down | 5.6 % below prior close | realistic | 13.59 | 16.64 | 0.74 | -23.33 | -0.06 | -0.00 | +0.00 | 25 | 3 | 6 | 0 |
-| low 7% below the prior close: cut to 0%, sold at that day's close | parameter up | 8.4 % below prior close | spec | 15.41 | 17.03 | 0.82 | -22.87 | +0.16 | +0.01 | -0.00 | 8 | 1 | 1 | 0 |
-| low 7% below the prior close: cut to 0%, sold at that day's close | parameter up | 8.4 % below prior close | realistic | 13.81 | 16.65 | 0.75 | -23.33 | +0.15 | +0.01 | +0.00 | 8 | 1 | 1 | 0 |
+| low 3% below the prior close: cut to 0%, sold at the trigger level | as stated | 3 % below prior close | spec | 14.13 | 16.75 | 0.76 | -22.55 | -0.69 | -0.02 | -0.39 | 146 | 45 | 53 | 22 |
+| low 3% below the prior close: cut to 0%, sold at the trigger level | as stated | 3 % below prior close | realistic | 12.55 | 16.45 | 0.69 | -23.23 | -0.68 | -0.03 | -0.60 | 146 | 45 | 53 | 22 |
+| low 3% below the prior close: cut to 0%, sold at the trigger level | parameter down | 2.4 % below prior close | spec | 13.45 | 16.44 | 0.74 | -20.74 | -1.37 | -0.05 | +1.41 | 259 | 103 | 112 | 43 |
+| low 3% below the prior close: cut to 0%, sold at the trigger level | parameter down | 2.4 % below prior close | realistic | 11.74 | 16.24 | 0.65 | -21.56 | -1.49 | -0.07 | +1.07 | 259 | 103 | 112 | 43 |
+| low 3% below the prior close: cut to 0%, sold at the trigger level | parameter up | 3.6 % below prior close | spec | 14.31 | 16.98 | 0.76 | -26.21 | -0.51 | -0.02 | -4.06 | 87 | 22 | 30 | 13 |
+| low 3% below the prior close: cut to 0%, sold at the trigger level | parameter up | 3.6 % below prior close | realistic | 12.71 | 16.56 | 0.69 | -26.84 | -0.52 | -0.02 | -4.21 | 87 | 22 | 30 | 13 |
+| low 4% below the prior close: cut to 0%, sold at the trigger level | as stated | 4 % below prior close | spec | 14.27 | 17.09 | 0.76 | -24.81 | -0.55 | -0.03 | -2.65 | 68 | 17 | 23 | 9 |
+| low 4% below the prior close: cut to 0%, sold at the trigger level | as stated | 4 % below prior close | realistic | 12.71 | 16.67 | 0.69 | -25.42 | -0.52 | -0.03 | -2.79 | 68 | 17 | 23 | 9 |
+| low 4% below the prior close: cut to 0%, sold at the trigger level | parameter down | 3.2 % below prior close | spec | 14.62 | 16.84 | 0.78 | -24.85 | -0.20 | -0.00 | -2.69 | 111 | 30 | 38 | 12 |
+| low 4% below the prior close: cut to 0%, sold at the trigger level | parameter down | 3.2 % below prior close | realistic | 13.00 | 16.43 | 0.71 | -25.46 | -0.24 | -0.00 | -2.83 | 111 | 30 | 38 | 12 |
+| low 4% below the prior close: cut to 0%, sold at the trigger level | parameter up | 4.8 % below prior close | spec | 14.23 | 17.17 | 0.75 | -27.34 | -0.59 | -0.03 | -5.19 | 40 | 8 | 12 | 9 |
+| low 4% below the prior close: cut to 0%, sold at the trigger level | parameter up | 4.8 % below prior close | realistic | 12.69 | 16.74 | 0.69 | -27.92 | -0.54 | -0.03 | -5.29 | 40 | 8 | 12 | 9 |
+| low 5% below the prior close: cut to 0%, sold at the trigger level | as stated | 5 % below prior close | spec | 14.15 | 17.19 | 0.75 | -27.60 | -0.68 | -0.04 | -5.44 | 32 | 6 | 9 | 6 |
+| low 5% below the prior close: cut to 0%, sold at the trigger level | as stated | 5 % below prior close | realistic | 12.62 | 16.75 | 0.68 | -28.10 | -0.61 | -0.04 | -5.47 | 32 | 6 | 9 | 6 |
+| low 5% below the prior close: cut to 0%, sold at the trigger level | parameter down | 4 % below prior close | spec | 14.27 | 17.09 | 0.76 | -24.81 | -0.55 | -0.03 | -2.65 | 68 | 17 | 23 | 9 |
+| low 5% below the prior close: cut to 0%, sold at the trigger level | parameter down | 4 % below prior close | realistic | 12.71 | 16.67 | 0.69 | -25.42 | -0.52 | -0.03 | -2.79 | 68 | 17 | 23 | 9 |
+| low 5% below the prior close: cut to 0%, sold at the trigger level | parameter up | 6 % below prior close | spec | 14.08 | 17.27 | 0.74 | -27.59 | -0.74 | -0.04 | -5.44 | 22 | 2 | 4 | 3 |
+| low 5% below the prior close: cut to 0%, sold at the trigger level | parameter up | 6 % below prior close | realistic | 12.59 | 16.82 | 0.68 | -28.05 | -0.64 | -0.04 | -5.42 | 22 | 2 | 4 | 3 |
+| low 7% below the prior close: cut to 0%, sold at the trigger level | as stated | 7 % below prior close | spec | 14.47 | 17.31 | 0.76 | -24.32 | -0.35 | -0.02 | -2.16 | 17 | 1 | 2 | 2 |
+| low 7% below the prior close: cut to 0%, sold at the trigger level | as stated | 7 % below prior close | realistic | 13.00 | 16.84 | 0.70 | -22.63 | -0.23 | -0.02 | -0.00 | 17 | 1 | 2 | 2 |
+| low 7% below the prior close: cut to 0%, sold at the trigger level | parameter down | 5.6 % below prior close | spec | 14.12 | 17.23 | 0.74 | -27.28 | -0.70 | -0.04 | -5.13 | 25 | 3 | 6 | 3 |
+| low 7% below the prior close: cut to 0%, sold at the trigger level | parameter down | 5.6 % below prior close | realistic | 12.62 | 16.79 | 0.68 | -27.74 | -0.61 | -0.04 | -5.11 | 25 | 3 | 6 | 3 |
+| low 7% below the prior close: cut to 0%, sold at the trigger level | parameter up | 8.4 % below prior close | spec | 14.37 | 17.42 | 0.75 | -26.78 | -0.45 | -0.03 | -4.63 | 8 | 1 | 1 | 1 |
+| low 7% below the prior close: cut to 0%, sold at the trigger level | parameter up | 8.4 % below prior close | realistic | 12.94 | 16.91 | 0.69 | -23.26 | -0.29 | -0.02 | -0.63 | 8 | 1 | 1 | 1 |
+| low 3% below the prior close: cut to 0%, sold at that day's close | as stated | 3 % below prior close | spec | 13.94 | 16.90 | 0.75 | -22.07 | -0.89 | -0.04 | +0.09 | 146 | 45 | 53 | 0 |
+| low 3% below the prior close: cut to 0%, sold at that day's close | as stated | 3 % below prior close | realistic | 12.36 | 16.60 | 0.67 | -22.63 | -0.88 | -0.04 | -0.00 | 146 | 45 | 53 | 0 |
+| low 3% below the prior close: cut to 0%, sold at that day's close | parameter down | 2.4 % below prior close | spec | 12.98 | 16.67 | 0.70 | -20.42 | -1.84 | -0.08 | +1.74 | 259 | 103 | 112 | 0 |
+| low 3% below the prior close: cut to 0%, sold at that day's close | parameter down | 2.4 % below prior close | realistic | 11.25 | 16.48 | 0.62 | -21.30 | -1.98 | -0.10 | +1.33 | 259 | 103 | 112 | 0 |
+| low 3% below the prior close: cut to 0%, sold at that day's close | parameter up | 3.6 % below prior close | spec | 14.30 | 17.02 | 0.76 | -24.54 | -0.52 | -0.02 | -2.39 | 87 | 22 | 30 | 0 |
+| low 3% below the prior close: cut to 0%, sold at that day's close | parameter up | 3.6 % below prior close | realistic | 12.71 | 16.60 | 0.69 | -25.18 | -0.52 | -0.03 | -2.55 | 87 | 22 | 30 | 0 |
+| low 4% below the prior close: cut to 0%, sold at that day's close | as stated | 4 % below prior close | spec | 14.49 | 17.06 | 0.77 | -22.32 | -0.33 | -0.02 | -0.16 | 68 | 17 | 23 | 0 |
+| low 4% below the prior close: cut to 0%, sold at that day's close | as stated | 4 % below prior close | realistic | 12.91 | 16.65 | 0.70 | -22.84 | -0.32 | -0.02 | -0.21 | 68 | 17 | 23 | 0 |
+| low 4% below the prior close: cut to 0%, sold at that day's close | parameter down | 3.2 % below prior close | spec | 14.14 | 16.99 | 0.75 | -24.64 | -0.68 | -0.03 | -2.49 | 111 | 30 | 38 | 0 |
+| low 4% below the prior close: cut to 0%, sold at that day's close | parameter down | 3.2 % below prior close | realistic | 12.53 | 16.57 | 0.68 | -25.31 | -0.70 | -0.03 | -2.68 | 111 | 30 | 38 | 0 |
+| low 4% below the prior close: cut to 0%, sold at that day's close | parameter up | 4.8 % below prior close | spec | 14.72 | 17.08 | 0.78 | -22.16 | -0.10 | -0.00 | +0.00 | 40 | 8 | 12 | 0 |
+| low 4% below the prior close: cut to 0%, sold at that day's close | parameter up | 4.8 % below prior close | realistic | 13.15 | 16.67 | 0.71 | -22.63 | -0.08 | -0.00 | -0.00 | 40 | 8 | 12 | 0 |
+| low 5% below the prior close: cut to 0%, sold at that day's close | as stated | 5 % below prior close | spec | 14.69 | 17.08 | 0.78 | -22.31 | -0.13 | -0.01 | -0.16 | 32 | 6 | 9 | 0 |
+| low 5% below the prior close: cut to 0%, sold at that day's close | as stated | 5 % below prior close | realistic | 13.12 | 16.67 | 0.71 | -22.85 | -0.11 | -0.01 | -0.22 | 32 | 6 | 9 | 0 |
+| low 5% below the prior close: cut to 0%, sold at that day's close | parameter down | 4 % below prior close | spec | 14.49 | 17.06 | 0.77 | -22.32 | -0.33 | -0.02 | -0.16 | 68 | 17 | 23 | 0 |
+| low 5% below the prior close: cut to 0%, sold at that day's close | parameter down | 4 % below prior close | realistic | 12.91 | 16.65 | 0.70 | -22.84 | -0.32 | -0.02 | -0.21 | 68 | 17 | 23 | 0 |
+| low 5% below the prior close: cut to 0%, sold at that day's close | parameter up | 6 % below prior close | spec | 14.83 | 17.09 | 0.78 | -22.16 | +0.01 | +0.00 | -0.00 | 22 | 2 | 4 | 0 |
+| low 5% below the prior close: cut to 0%, sold at that day's close | parameter up | 6 % below prior close | realistic | 13.26 | 16.68 | 0.72 | -22.63 | +0.03 | +0.00 | -0.00 | 22 | 2 | 4 | 0 |
+| low 7% below the prior close: cut to 0%, sold at that day's close | as stated | 7 % below prior close | spec | 14.98 | 17.10 | 0.79 | -22.16 | +0.15 | +0.01 | -0.00 | 17 | 1 | 2 | 0 |
+| low 7% below the prior close: cut to 0%, sold at that day's close | as stated | 7 % below prior close | realistic | 13.42 | 16.69 | 0.73 | -22.63 | +0.18 | +0.01 | -0.00 | 17 | 1 | 2 | 0 |
+| low 7% below the prior close: cut to 0%, sold at that day's close | parameter down | 5.6 % below prior close | spec | 14.76 | 17.09 | 0.78 | -22.16 | -0.06 | -0.00 | +0.00 | 25 | 3 | 6 | 0 |
+| low 7% below the prior close: cut to 0%, sold at that day's close | parameter down | 5.6 % below prior close | realistic | 13.20 | 16.68 | 0.71 | -22.63 | -0.03 | -0.00 | -0.00 | 25 | 3 | 6 | 0 |
+| low 7% below the prior close: cut to 0%, sold at that day's close | parameter up | 8.4 % below prior close | spec | 14.98 | 17.10 | 0.79 | -22.16 | +0.15 | +0.01 | -0.00 | 8 | 1 | 1 | 0 |
+| low 7% below the prior close: cut to 0%, sold at that day's close | parameter up | 8.4 % below prior close | realistic | 13.42 | 16.69 | 0.73 | -22.63 | +0.18 | +0.01 | -0.00 | 8 | 1 | 1 | 0 |
 
 ## 14. (d) Whipsaw filter: a change must persist (the final target, then each flag)
 
@@ -450,102 +453,102 @@
 
 | case | run | parameter | account | return %/yr | vol % | Sharpe above cash | max drawdown % | d return | d Sharpe | d drawdown | cue sessions | sessions position differs | fires |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| cuts wait 2 closes | as stated | 2 closes | spec | 16.23 | 17.55 | 0.84 | -24.13 | +0.98 | +0.03 | -1.26 | 279 | 279 | - |
-| cuts wait 2 closes | as stated | 2 closes | realistic | 14.62 | 17.02 | 0.78 | -24.49 | +0.97 | +0.04 | -1.16 | 279 | 279 | - |
-| cuts wait 2 closes | parameter up | 3 closes | spec | 15.84 | 17.82 | 0.81 | -23.06 | +0.59 | +0.00 | -0.19 | 462 | 462 | - |
-| cuts wait 2 closes | parameter up | 3 closes | realistic | 14.41 | 17.39 | 0.75 | -23.70 | +0.75 | +0.01 | -0.36 | 462 | 462 | - |
-| cuts wait 3 closes | as stated | 3 closes | spec | 15.84 | 17.82 | 0.81 | -23.06 | +0.59 | +0.00 | -0.19 | 462 | 462 | - |
-| cuts wait 3 closes | as stated | 3 closes | realistic | 14.41 | 17.39 | 0.75 | -23.70 | +0.75 | +0.01 | -0.36 | 462 | 462 | - |
-| cuts wait 3 closes | parameter down | 2 closes | spec | 16.23 | 17.55 | 0.84 | -24.13 | +0.98 | +0.03 | -1.26 | 279 | 279 | - |
-| cuts wait 3 closes | parameter down | 2 closes | realistic | 14.62 | 17.02 | 0.78 | -24.49 | +0.97 | +0.04 | -1.16 | 279 | 279 | - |
-| cuts wait 3 closes | parameter up | 4 closes | spec | 16.18 | 18.20 | 0.81 | -27.64 | +0.93 | +0.00 | -4.77 | 598 | 598 | - |
-| cuts wait 3 closes | parameter up | 4 closes | realistic | 14.76 | 17.78 | 0.76 | -28.00 | +1.11 | +0.02 | -4.67 | 598 | 598 | - |
-| cuts wait 5 closes | as stated | 5 closes | spec | 17.34 | 18.53 | 0.85 | -27.61 | +2.08 | +0.05 | -4.74 | 714 | 714 | - |
-| cuts wait 5 closes | as stated | 5 closes | realistic | 16.00 | 18.11 | 0.81 | -28.07 | +2.35 | +0.07 | -4.74 | 714 | 714 | - |
-| cuts wait 5 closes | parameter down | 4 closes | spec | 16.18 | 18.20 | 0.81 | -27.64 | +0.93 | +0.00 | -4.77 | 598 | 598 | - |
-| cuts wait 5 closes | parameter down | 4 closes | realistic | 14.76 | 17.78 | 0.76 | -28.00 | +1.11 | +0.02 | -4.67 | 598 | 598 | - |
-| cuts wait 5 closes | parameter up | 6 closes | spec | 17.49 | 18.78 | 0.85 | -26.29 | +2.24 | +0.04 | -3.42 | 824 | 824 | - |
-| cuts wait 5 closes | parameter up | 6 closes | realistic | 16.22 | 18.31 | 0.81 | -26.33 | +2.56 | +0.07 | -3.00 | 824 | 824 | - |
-| increases wait 2 closes | as stated | 2 closes | spec | 14.78 | 16.60 | 0.80 | -23.05 | -0.48 | -0.01 | -0.18 | 268 | 268 | - |
-| increases wait 2 closes | as stated | 2 closes | realistic | 13.45 | 16.25 | 0.74 | -23.53 | -0.21 | +0.00 | -0.19 | 268 | 268 | - |
-| increases wait 2 closes | parameter up | 3 closes | spec | 15.12 | 16.25 | 0.83 | -23.23 | -0.14 | +0.02 | -0.36 | 461 | 461 | - |
-| increases wait 2 closes | parameter up | 3 closes | realistic | 13.90 | 15.90 | 0.78 | -22.68 | +0.24 | +0.04 | +0.65 | 461 | 461 | - |
-| increases wait 3 closes | as stated | 3 closes | spec | 15.12 | 16.25 | 0.83 | -23.23 | -0.14 | +0.02 | -0.36 | 461 | 461 | - |
-| increases wait 3 closes | as stated | 3 closes | realistic | 13.90 | 15.90 | 0.78 | -22.68 | +0.24 | +0.04 | +0.65 | 461 | 461 | - |
-| increases wait 3 closes | parameter down | 2 closes | spec | 14.78 | 16.60 | 0.80 | -23.05 | -0.48 | -0.01 | -0.18 | 268 | 268 | - |
-| increases wait 3 closes | parameter down | 2 closes | realistic | 13.45 | 16.25 | 0.74 | -23.53 | -0.21 | +0.00 | -0.19 | 268 | 268 | - |
-| increases wait 3 closes | parameter up | 4 closes | spec | 15.27 | 15.94 | 0.85 | -21.97 | +0.02 | +0.05 | +0.90 | 626 | 626 | - |
-| increases wait 3 closes | parameter up | 4 closes | realistic | 14.16 | 15.64 | 0.80 | -21.47 | +0.50 | +0.07 | +1.86 | 626 | 626 | - |
-| increases wait 5 closes | as stated | 5 closes | spec | 15.29 | 15.67 | 0.87 | -21.75 | +0.04 | +0.06 | +1.12 | 776 | 776 | - |
-| increases wait 5 closes | as stated | 5 closes | realistic | 14.26 | 15.36 | 0.82 | -21.19 | +0.60 | +0.08 | +2.14 | 776 | 776 | - |
-| increases wait 5 closes | parameter down | 4 closes | spec | 15.27 | 15.94 | 0.85 | -21.97 | +0.02 | +0.05 | +0.90 | 626 | 626 | - |
-| increases wait 5 closes | parameter down | 4 closes | realistic | 14.16 | 15.64 | 0.80 | -21.47 | +0.50 | +0.07 | +1.86 | 626 | 626 | - |
-| increases wait 5 closes | parameter up | 6 closes | spec | 14.31 | 15.28 | 0.83 | -21.89 | -0.94 | +0.02 | +0.98 | 915 | 915 | - |
-| increases wait 5 closes | parameter up | 6 closes | realistic | 13.37 | 14.99 | 0.79 | -21.31 | -0.29 | +0.05 | +2.03 | 915 | 915 | - |
-| both wait 2 closes | as stated | 2 closes | spec | 15.86 | 17.16 | 0.83 | -23.81 | +0.61 | +0.03 | -0.94 | 435 | 435 | - |
-| both wait 2 closes | as stated | 2 closes | realistic | 14.42 | 16.65 | 0.78 | -24.19 | +0.77 | +0.04 | -0.86 | 435 | 435 | - |
-| both wait 2 closes | parameter up | 3 closes | spec | 16.38 | 17.12 | 0.86 | -22.83 | +1.13 | +0.05 | +0.04 | 680 | 680 | - |
-| both wait 2 closes | parameter up | 3 closes | realistic | 15.14 | 16.68 | 0.82 | -21.70 | +1.49 | +0.08 | +1.64 | 680 | 680 | - |
-| both wait 3 closes | as stated | 3 closes | spec | 16.38 | 17.12 | 0.86 | -22.83 | +1.13 | +0.05 | +0.04 | 680 | 680 | - |
-| both wait 3 closes | as stated | 3 closes | realistic | 15.14 | 16.68 | 0.82 | -21.70 | +1.49 | +0.08 | +1.64 | 680 | 680 | - |
-| both wait 3 closes | parameter down | 2 closes | spec | 15.86 | 17.16 | 0.83 | -23.81 | +0.61 | +0.03 | -0.94 | 435 | 435 | - |
-| both wait 3 closes | parameter down | 2 closes | realistic | 14.42 | 16.65 | 0.78 | -24.19 | +0.77 | +0.04 | -0.86 | 435 | 435 | - |
-| both wait 3 closes | parameter up | 4 closes | spec | 17.44 | 17.30 | 0.91 | -21.24 | +2.18 | +0.10 | +1.63 | 862 | 862 | - |
-| both wait 3 closes | parameter up | 4 closes | realistic | 16.21 | 16.86 | 0.86 | -21.66 | +2.55 | +0.12 | +1.68 | 862 | 862 | - |
-| both wait 5 closes | as stated | 5 closes | spec | 18.12 | 17.32 | 0.94 | -22.74 | +2.87 | +0.13 | +0.12 | 1043 | 1043 | - |
-| both wait 5 closes | as stated | 5 closes | realistic | 16.95 | 16.86 | 0.90 | -22.48 | +3.30 | +0.16 | +0.86 | 1043 | 1043 | - |
-| both wait 5 closes | parameter down | 4 closes | spec | 17.44 | 17.30 | 0.91 | -21.24 | +2.18 | +0.10 | +1.63 | 862 | 862 | - |
-| both wait 5 closes | parameter down | 4 closes | realistic | 16.21 | 16.86 | 0.86 | -21.66 | +2.55 | +0.12 | +1.68 | 862 | 862 | - |
-| both wait 5 closes | parameter up | 6 closes | spec | 16.93 | 17.22 | 0.89 | -27.37 | +1.68 | +0.08 | -4.50 | 1180 | 1180 | - |
-| both wait 5 closes | parameter up | 6 closes | realistic | 15.82 | 16.72 | 0.85 | -27.93 | +2.17 | +0.11 | -4.59 | 1180 | 1180 | - |
-| flag level: a flag turning off waits 2 closes | as stated | 2 closes | spec | 14.37 | 16.77 | 0.77 | -24.39 | -0.88 | -0.04 | -1.52 | 502 | 252 | 28.00 |
-| flag level: a flag turning off waits 2 closes | as stated | 2 closes | realistic | 13.03 | 16.43 | 0.71 | -24.71 | -0.62 | -0.03 | -1.37 | 502 | 252 | 28.00 |
-| flag level: a flag turning off waits 2 closes | parameter up | 3 closes | spec | 14.76 | 16.47 | 0.80 | -22.26 | -0.49 | -0.00 | +0.60 | 844 | 428 | 28.00 |
-| flag level: a flag turning off waits 2 closes | parameter up | 3 closes | realistic | 13.55 | 16.14 | 0.75 | -22.48 | -0.10 | +0.01 | +0.85 | 844 | 428 | 28.00 |
-| flag level: a flag turning off waits 3 closes | as stated | 3 closes | spec | 14.76 | 16.47 | 0.80 | -22.26 | -0.49 | -0.00 | +0.60 | 844 | 428 | 28.00 |
-| flag level: a flag turning off waits 3 closes | as stated | 3 closes | realistic | 13.55 | 16.14 | 0.75 | -22.48 | -0.10 | +0.01 | +0.85 | 844 | 428 | 28.00 |
-| flag level: a flag turning off waits 3 closes | parameter down | 2 closes | spec | 14.37 | 16.77 | 0.77 | -24.39 | -0.88 | -0.04 | -1.52 | 502 | 252 | 28.00 |
-| flag level: a flag turning off waits 3 closes | parameter down | 2 closes | realistic | 13.03 | 16.43 | 0.71 | -24.71 | -0.62 | -0.03 | -1.37 | 502 | 252 | 28.00 |
-| flag level: a flag turning off waits 3 closes | parameter up | 4 closes | spec | 14.32 | 16.28 | 0.79 | -21.90 | -0.94 | -0.02 | +0.96 | 1113 | 567 | 28.00 |
-| flag level: a flag turning off waits 3 closes | parameter up | 4 closes | realistic | 13.22 | 15.99 | 0.74 | -22.12 | -0.44 | -0.00 | +1.22 | 1113 | 567 | 28.00 |
-| flag level: a flag turning off waits 5 closes | as stated | 5 closes | spec | 14.85 | 16.07 | 0.83 | -21.46 | -0.40 | +0.02 | +1.41 | 1349 | 693 | 28.00 |
-| flag level: a flag turning off waits 5 closes | as stated | 5 closes | realistic | 13.80 | 15.78 | 0.78 | -21.70 | +0.14 | +0.04 | +1.64 | 1349 | 693 | 28.00 |
-| flag level: a flag turning off waits 5 closes | parameter down | 4 closes | spec | 14.32 | 16.28 | 0.79 | -21.90 | -0.94 | -0.02 | +0.96 | 1113 | 567 | 28.00 |
-| flag level: a flag turning off waits 5 closes | parameter down | 4 closes | realistic | 13.22 | 15.99 | 0.74 | -22.12 | -0.44 | -0.00 | +1.22 | 1113 | 567 | 28.00 |
-| flag level: a flag turning off waits 5 closes | parameter up | 6 closes | spec | 15.60 | 15.81 | 0.88 | -20.34 | +0.34 | +0.07 | +2.53 | 1547 | 805 | 29.00 |
-| flag level: a flag turning off waits 5 closes | parameter up | 6 closes | realistic | 14.61 | 15.53 | 0.83 | -20.49 | +0.95 | +0.10 | +2.84 | 1547 | 805 | 29.00 |
-| flag level: a flag turning on waits 2 closes | as stated | 2 closes | spec | 16.10 | 17.58 | 0.83 | -24.38 | +0.85 | +0.02 | -1.51 | 505 | 287 | 25.00 |
-| flag level: a flag turning on waits 2 closes | as stated | 2 closes | realistic | 14.45 | 17.05 | 0.77 | -24.87 | +0.79 | +0.03 | -1.53 | 505 | 287 | 25.00 |
-| flag level: a flag turning on waits 2 closes | parameter up | 3 closes | spec | 16.17 | 17.82 | 0.82 | -23.63 | +0.92 | +0.02 | -0.76 | 815 | 455 | 25.00 |
-| flag level: a flag turning on waits 2 closes | parameter up | 3 closes | realistic | 14.73 | 17.40 | 0.77 | -24.21 | +1.08 | +0.03 | -0.87 | 815 | 455 | 25.00 |
-| flag level: a flag turning on waits 3 closes | as stated | 3 closes | spec | 16.17 | 17.82 | 0.82 | -23.63 | +0.92 | +0.02 | -0.76 | 815 | 455 | 25.00 |
-| flag level: a flag turning on waits 3 closes | as stated | 3 closes | realistic | 14.73 | 17.40 | 0.77 | -24.21 | +1.08 | +0.03 | -0.87 | 815 | 455 | 25.00 |
-| flag level: a flag turning on waits 3 closes | parameter down | 2 closes | spec | 16.10 | 17.58 | 0.83 | -24.38 | +0.85 | +0.02 | -1.51 | 505 | 287 | 25.00 |
-| flag level: a flag turning on waits 3 closes | parameter down | 2 closes | realistic | 14.45 | 17.05 | 0.77 | -24.87 | +0.79 | +0.03 | -1.53 | 505 | 287 | 25.00 |
-| flag level: a flag turning on waits 3 closes | parameter up | 4 closes | spec | 16.28 | 18.16 | 0.82 | -27.11 | +1.03 | +0.01 | -4.24 | 1048 | 594 | 25.00 |
-| flag level: a flag turning on waits 3 closes | parameter up | 4 closes | realistic | 14.86 | 17.75 | 0.76 | -27.58 | +1.20 | +0.02 | -4.24 | 1048 | 594 | 25.00 |
-| flag level: a flag turning on waits 5 closes | as stated | 5 closes | spec | 16.95 | 18.47 | 0.84 | -28.06 | +1.70 | +0.03 | -5.19 | 1243 | 708 | 25.00 |
-| flag level: a flag turning on waits 5 closes | as stated | 5 closes | realistic | 15.54 | 18.06 | 0.79 | -28.44 | +1.89 | +0.05 | -5.11 | 1243 | 708 | 25.00 |
-| flag level: a flag turning on waits 5 closes | parameter down | 4 closes | spec | 16.28 | 18.16 | 0.82 | -27.11 | +1.03 | +0.01 | -4.24 | 1048 | 594 | 25.00 |
-| flag level: a flag turning on waits 5 closes | parameter down | 4 closes | realistic | 14.86 | 17.75 | 0.76 | -27.58 | +1.20 | +0.02 | -4.24 | 1048 | 594 | 25.00 |
-| flag level: a flag turning on waits 5 closes | parameter up | 6 closes | spec | 17.20 | 18.81 | 0.84 | -33.85 | +1.94 | +0.03 | -10.98 | 1416 | 810 | 23.00 |
-| flag level: a flag turning on waits 5 closes | parameter up | 6 closes | realistic | 15.81 | 18.36 | 0.79 | -34.21 | +2.16 | +0.05 | -10.87 | 1416 | 810 | 23.00 |
-| flag level: a flag change either way waits 2 closes | as stated | 2 closes | spec | 15.64 | 17.27 | 0.82 | -24.71 | +0.38 | +0.01 | -1.85 | 773 | 407 | 27.00 |
-| flag level: a flag change either way waits 2 closes | as stated | 2 closes | realistic | 14.16 | 16.78 | 0.76 | -25.02 | +0.50 | +0.02 | -1.69 | 773 | 407 | 27.00 |
-| flag level: a flag change either way waits 2 closes | parameter up | 3 closes | spec | 16.25 | 17.30 | 0.85 | -23.54 | +0.99 | +0.04 | -0.67 | 1181 | 591 | 28.00 |
-| flag level: a flag change either way waits 2 closes | parameter up | 3 closes | realistic | 14.96 | 16.86 | 0.80 | -23.88 | +1.31 | +0.06 | -0.55 | 1181 | 591 | 28.00 |
-| flag level: a flag change either way waits 3 closes | as stated | 3 closes | spec | 16.25 | 17.30 | 0.85 | -23.54 | +0.99 | +0.04 | -0.67 | 1181 | 591 | 28.00 |
-| flag level: a flag change either way waits 3 closes | as stated | 3 closes | realistic | 14.96 | 16.86 | 0.80 | -23.88 | +1.31 | +0.06 | -0.55 | 1181 | 591 | 28.00 |
-| flag level: a flag change either way waits 3 closes | parameter down | 2 closes | spec | 15.64 | 17.27 | 0.82 | -24.71 | +0.38 | +0.01 | -1.85 | 773 | 407 | 27.00 |
-| flag level: a flag change either way waits 3 closes | parameter down | 2 closes | realistic | 14.16 | 16.78 | 0.76 | -25.02 | +0.50 | +0.02 | -1.69 | 773 | 407 | 27.00 |
-| flag level: a flag change either way waits 3 closes | parameter up | 4 closes | spec | 17.16 | 17.36 | 0.89 | -22.72 | +1.91 | +0.08 | +0.15 | 1460 | 734 | 28.00 |
-| flag level: a flag change either way waits 3 closes | parameter up | 4 closes | realistic | 15.91 | 16.95 | 0.85 | -22.88 | +2.25 | +0.11 | +0.45 | 1460 | 734 | 28.00 |
-| flag level: a flag change either way waits 5 closes | as stated | 5 closes | spec | 17.49 | 17.48 | 0.90 | -24.27 | +2.23 | +0.09 | -1.41 | 1687 | 847 | 28.00 |
-| flag level: a flag change either way waits 5 closes | as stated | 5 closes | realistic | 16.26 | 17.06 | 0.86 | -24.43 | +2.60 | +0.12 | -1.10 | 1687 | 847 | 28.00 |
-| flag level: a flag change either way waits 5 closes | parameter down | 4 closes | spec | 17.16 | 17.36 | 0.89 | -22.72 | +1.91 | +0.08 | +0.15 | 1460 | 734 | 28.00 |
-| flag level: a flag change either way waits 5 closes | parameter down | 4 closes | realistic | 15.91 | 16.95 | 0.85 | -22.88 | +2.25 | +0.11 | +0.45 | 1460 | 734 | 28.00 |
-| flag level: a flag change either way waits 5 closes | parameter up | 6 closes | spec | 18.06 | 17.60 | 0.92 | -28.69 | +2.80 | +0.12 | -5.82 | 1855 | 936 | 26.00 |
-| flag level: a flag change either way waits 5 closes | parameter up | 6 closes | realistic | 16.85 | 17.14 | 0.88 | -29.24 | +3.19 | +0.15 | -5.91 | 1855 | 936 | 26.00 |
+| cuts wait 2 closes | as stated | 2 closes | spec | 15.34 | 17.62 | 0.79 | -24.05 | +0.52 | +0.01 | -1.89 | 277 | 277 | - |
+| cuts wait 2 closes | as stated | 2 closes | realistic | 13.80 | 17.12 | 0.73 | -24.47 | +0.57 | +0.02 | -1.84 | 277 | 277 | - |
+| cuts wait 2 closes | parameter up | 3 closes | spec | 15.49 | 17.96 | 0.79 | -25.61 | +0.67 | +0.00 | -3.46 | 462 | 462 | - |
+| cuts wait 2 closes | parameter up | 3 closes | realistic | 13.95 | 17.48 | 0.73 | -26.11 | +0.72 | +0.01 | -3.49 | 462 | 462 | - |
+| cuts wait 3 closes | as stated | 3 closes | spec | 15.49 | 17.96 | 0.79 | -25.61 | +0.67 | +0.00 | -3.46 | 462 | 462 | - |
+| cuts wait 3 closes | as stated | 3 closes | realistic | 13.95 | 17.48 | 0.73 | -26.11 | +0.72 | +0.01 | -3.49 | 462 | 462 | - |
+| cuts wait 3 closes | parameter down | 2 closes | spec | 15.34 | 17.62 | 0.79 | -24.05 | +0.52 | +0.01 | -1.89 | 277 | 277 | - |
+| cuts wait 3 closes | parameter down | 2 closes | realistic | 13.80 | 17.12 | 0.73 | -24.47 | +0.57 | +0.02 | -1.84 | 277 | 277 | - |
+| cuts wait 3 closes | parameter up | 4 closes | spec | 15.37 | 18.34 | 0.77 | -27.87 | +0.54 | -0.01 | -5.72 | 607 | 607 | - |
+| cuts wait 3 closes | parameter up | 4 closes | realistic | 13.90 | 17.87 | 0.71 | -28.52 | +0.67 | -0.00 | -5.89 | 607 | 607 | - |
+| cuts wait 5 closes | as stated | 5 closes | spec | 17.11 | 18.71 | 0.84 | -27.59 | +2.29 | +0.05 | -5.44 | 730 | 730 | - |
+| cuts wait 5 closes | as stated | 5 closes | realistic | 15.77 | 18.31 | 0.79 | -27.98 | +2.54 | +0.07 | -5.35 | 730 | 730 | - |
+| cuts wait 5 closes | parameter down | 4 closes | spec | 15.37 | 18.34 | 0.77 | -27.87 | +0.54 | -0.01 | -5.72 | 607 | 607 | - |
+| cuts wait 5 closes | parameter down | 4 closes | realistic | 13.90 | 17.87 | 0.71 | -28.52 | +0.67 | -0.00 | -5.89 | 607 | 607 | - |
+| cuts wait 5 closes | parameter up | 6 closes | spec | 17.30 | 18.96 | 0.84 | -27.22 | +2.48 | +0.05 | -5.06 | 843 | 843 | - |
+| cuts wait 5 closes | parameter up | 6 closes | realistic | 16.06 | 18.52 | 0.80 | -27.58 | +2.83 | +0.08 | -4.95 | 843 | 843 | - |
+| increases wait 2 closes | as stated | 2 closes | spec | 14.80 | 16.65 | 0.80 | -21.61 | -0.02 | +0.02 | +0.54 | 266 | 266 | - |
+| increases wait 2 closes | as stated | 2 closes | realistic | 13.45 | 16.25 | 0.74 | -22.03 | +0.22 | +0.03 | +0.60 | 266 | 266 | - |
+| increases wait 2 closes | parameter up | 3 closes | spec | 15.01 | 16.33 | 0.82 | -22.80 | +0.19 | +0.04 | -0.64 | 463 | 463 | - |
+| increases wait 2 closes | parameter up | 3 closes | realistic | 13.75 | 15.92 | 0.77 | -21.49 | +0.52 | +0.05 | +1.14 | 463 | 463 | - |
+| increases wait 3 closes | as stated | 3 closes | spec | 15.01 | 16.33 | 0.82 | -22.80 | +0.19 | +0.04 | -0.64 | 463 | 463 | - |
+| increases wait 3 closes | as stated | 3 closes | realistic | 13.75 | 15.92 | 0.77 | -21.49 | +0.52 | +0.05 | +1.14 | 463 | 463 | - |
+| increases wait 3 closes | parameter down | 2 closes | spec | 14.80 | 16.65 | 0.80 | -21.61 | -0.02 | +0.02 | +0.54 | 266 | 266 | - |
+| increases wait 3 closes | parameter down | 2 closes | realistic | 13.45 | 16.25 | 0.74 | -22.03 | +0.22 | +0.03 | +0.60 | 266 | 266 | - |
+| increases wait 3 closes | parameter up | 4 closes | spec | 15.04 | 16.06 | 0.84 | -21.92 | +0.22 | +0.05 | +0.24 | 629 | 629 | - |
+| increases wait 3 closes | parameter up | 4 closes | realistic | 13.86 | 15.67 | 0.79 | -20.61 | +0.63 | +0.07 | +2.02 | 629 | 629 | - |
+| increases wait 5 closes | as stated | 5 closes | spec | 15.29 | 15.78 | 0.86 | -21.75 | +0.47 | +0.08 | +0.40 | 782 | 782 | - |
+| increases wait 5 closes | as stated | 5 closes | realistic | 14.20 | 15.39 | 0.82 | -20.45 | +0.97 | +0.10 | +2.18 | 782 | 782 | - |
+| increases wait 5 closes | parameter down | 4 closes | spec | 15.04 | 16.06 | 0.84 | -21.92 | +0.22 | +0.05 | +0.24 | 629 | 629 | - |
+| increases wait 5 closes | parameter down | 4 closes | realistic | 13.86 | 15.67 | 0.79 | -20.61 | +0.63 | +0.07 | +2.02 | 629 | 629 | - |
+| increases wait 5 closes | parameter up | 6 closes | spec | 15.02 | 15.39 | 0.86 | -21.89 | +0.20 | +0.08 | +0.26 | 920 | 920 | - |
+| increases wait 5 closes | parameter up | 6 closes | realistic | 14.02 | 15.02 | 0.82 | -20.54 | +0.79 | +0.11 | +2.09 | 920 | 920 | - |
+| both wait 2 closes | as stated | 2 closes | spec | 15.30 | 17.22 | 0.80 | -23.86 | +0.48 | +0.02 | -1.71 | 436 | 436 | - |
+| both wait 2 closes | as stated | 2 closes | realistic | 13.94 | 16.75 | 0.75 | -24.29 | +0.71 | +0.03 | -1.66 | 436 | 436 | - |
+| both wait 2 closes | parameter up | 3 closes | spec | 16.00 | 17.17 | 0.84 | -24.13 | +1.18 | +0.06 | -1.98 | 687 | 687 | - |
+| both wait 2 closes | parameter up | 3 closes | realistic | 14.69 | 16.72 | 0.79 | -23.98 | +1.46 | +0.08 | -1.35 | 687 | 687 | - |
+| both wait 3 closes | as stated | 3 closes | spec | 16.00 | 17.17 | 0.84 | -24.13 | +1.18 | +0.06 | -1.98 | 687 | 687 | - |
+| both wait 3 closes | as stated | 3 closes | realistic | 14.69 | 16.72 | 0.79 | -23.98 | +1.46 | +0.08 | -1.35 | 687 | 687 | - |
+| both wait 3 closes | parameter down | 2 closes | spec | 15.30 | 17.22 | 0.80 | -23.86 | +0.48 | +0.02 | -1.71 | 436 | 436 | - |
+| both wait 3 closes | parameter down | 2 closes | realistic | 13.94 | 16.75 | 0.75 | -24.29 | +0.71 | +0.03 | -1.66 | 436 | 436 | - |
+| both wait 3 closes | parameter up | 4 closes | spec | 16.29 | 17.39 | 0.85 | -25.99 | +1.47 | +0.06 | -3.83 | 874 | 874 | - |
+| both wait 3 closes | parameter up | 4 closes | realistic | 15.07 | 16.95 | 0.80 | -26.36 | +1.84 | +0.09 | -3.73 | 874 | 874 | - |
+| both wait 5 closes | as stated | 5 closes | spec | 18.22 | 17.54 | 0.93 | -27.09 | +3.40 | +0.15 | -4.94 | 1056 | 1056 | - |
+| both wait 5 closes | as stated | 5 closes | realistic | 17.02 | 17.08 | 0.90 | -27.55 | +3.79 | +0.18 | -4.92 | 1056 | 1056 | - |
+| both wait 5 closes | parameter down | 4 closes | spec | 16.29 | 17.39 | 0.85 | -25.99 | +1.47 | +0.06 | -3.83 | 874 | 874 | - |
+| both wait 5 closes | parameter down | 4 closes | realistic | 15.07 | 16.95 | 0.80 | -26.36 | +1.84 | +0.09 | -3.73 | 874 | 874 | - |
+| both wait 5 closes | parameter up | 6 closes | spec | 17.46 | 17.54 | 0.90 | -28.00 | +2.64 | +0.12 | -5.84 | 1207 | 1207 | - |
+| both wait 5 closes | parameter up | 6 closes | realistic | 16.37 | 17.07 | 0.86 | -28.34 | +3.14 | +0.15 | -5.71 | 1207 | 1207 | - |
+| flag level: a flag turning off waits 2 closes | as stated | 2 closes | spec | 14.20 | 16.82 | 0.76 | -25.43 | -0.62 | -0.02 | -3.28 | 498 | 249 | 35.00 |
+| flag level: a flag turning off waits 2 closes | as stated | 2 closes | realistic | 12.85 | 16.43 | 0.70 | -25.80 | -0.38 | -0.01 | -3.17 | 498 | 249 | 35.00 |
+| flag level: a flag turning off waits 2 closes | parameter up | 3 closes | spec | 14.45 | 16.54 | 0.79 | -22.26 | -0.37 | +0.00 | -0.11 | 836 | 427 | 35.00 |
+| flag level: a flag turning off waits 2 closes | parameter up | 3 closes | realistic | 13.21 | 16.14 | 0.73 | -22.48 | -0.03 | +0.02 | +0.14 | 836 | 427 | 35.00 |
+| flag level: a flag turning off waits 3 closes | as stated | 3 closes | spec | 14.45 | 16.54 | 0.79 | -22.26 | -0.37 | +0.00 | -0.11 | 836 | 427 | 35.00 |
+| flag level: a flag turning off waits 3 closes | as stated | 3 closes | realistic | 13.21 | 16.14 | 0.73 | -22.48 | -0.03 | +0.02 | +0.14 | 836 | 427 | 35.00 |
+| flag level: a flag turning off waits 3 closes | parameter down | 2 closes | spec | 14.20 | 16.82 | 0.76 | -25.43 | -0.62 | -0.02 | -3.28 | 498 | 249 | 35.00 |
+| flag level: a flag turning off waits 3 closes | parameter down | 2 closes | realistic | 12.85 | 16.43 | 0.70 | -25.80 | -0.38 | -0.01 | -3.17 | 498 | 249 | 35.00 |
+| flag level: a flag turning off waits 3 closes | parameter up | 4 closes | spec | 13.87 | 16.40 | 0.76 | -21.90 | -0.95 | -0.02 | +0.25 | 1104 | 565 | 35.00 |
+| flag level: a flag turning off waits 3 closes | parameter up | 4 closes | realistic | 12.71 | 16.03 | 0.71 | -22.12 | -0.52 | -0.01 | +0.51 | 1104 | 565 | 35.00 |
+| flag level: a flag turning off waits 5 closes | as stated | 5 closes | spec | 14.63 | 16.19 | 0.81 | -21.46 | -0.19 | +0.03 | +0.69 | 1342 | 693 | 36.00 |
+| flag level: a flag turning off waits 5 closes | as stated | 5 closes | realistic | 13.53 | 15.81 | 0.76 | -21.70 | +0.30 | +0.05 | +0.93 | 1342 | 693 | 36.00 |
+| flag level: a flag turning off waits 5 closes | parameter down | 4 closes | spec | 13.87 | 16.40 | 0.76 | -21.90 | -0.95 | -0.02 | +0.25 | 1104 | 565 | 35.00 |
+| flag level: a flag turning off waits 5 closes | parameter down | 4 closes | realistic | 12.71 | 16.03 | 0.71 | -22.12 | -0.52 | -0.01 | +0.51 | 1104 | 565 | 35.00 |
+| flag level: a flag turning off waits 5 closes | parameter up | 6 closes | spec | 15.42 | 15.87 | 0.86 | -20.34 | +0.60 | +0.08 | +1.82 | 1550 | 812 | 37.00 |
+| flag level: a flag turning off waits 5 closes | parameter up | 6 closes | realistic | 14.39 | 15.51 | 0.82 | -20.49 | +1.16 | +0.11 | +2.13 | 1550 | 812 | 37.00 |
+| flag level: a flag turning on waits 2 closes | as stated | 2 closes | spec | 15.47 | 17.61 | 0.80 | -23.39 | +0.65 | +0.01 | -1.23 | 497 | 273 | 33.00 |
+| flag level: a flag turning on waits 2 closes | as stated | 2 closes | realistic | 13.88 | 17.12 | 0.74 | -24.19 | +0.65 | +0.02 | -1.56 | 497 | 273 | 33.00 |
+| flag level: a flag turning on waits 2 closes | parameter up | 3 closes | spec | 15.98 | 17.89 | 0.81 | -22.62 | +1.16 | +0.03 | -0.47 | 796 | 449 | 32.00 |
+| flag level: a flag turning on waits 2 closes | parameter up | 3 closes | realistic | 14.45 | 17.41 | 0.75 | -23.16 | +1.22 | +0.04 | -0.53 | 796 | 449 | 32.00 |
+| flag level: a flag turning on waits 3 closes | as stated | 3 closes | spec | 15.98 | 17.89 | 0.81 | -22.62 | +1.16 | +0.03 | -0.47 | 796 | 449 | 32.00 |
+| flag level: a flag turning on waits 3 closes | as stated | 3 closes | realistic | 14.45 | 17.41 | 0.75 | -23.16 | +1.22 | +0.04 | -0.53 | 796 | 449 | 32.00 |
+| flag level: a flag turning on waits 3 closes | parameter down | 2 closes | spec | 15.47 | 17.61 | 0.80 | -23.39 | +0.65 | +0.01 | -1.23 | 497 | 273 | 33.00 |
+| flag level: a flag turning on waits 3 closes | parameter down | 2 closes | realistic | 13.88 | 17.12 | 0.74 | -24.19 | +0.65 | +0.02 | -1.56 | 497 | 273 | 33.00 |
+| flag level: a flag turning on waits 3 closes | parameter up | 4 closes | spec | 15.84 | 18.24 | 0.79 | -26.79 | +1.02 | +0.01 | -4.64 | 1033 | 593 | 31.00 |
+| flag level: a flag turning on waits 3 closes | parameter up | 4 closes | realistic | 14.37 | 17.77 | 0.74 | -27.23 | +1.14 | +0.02 | -4.60 | 1033 | 593 | 31.00 |
+| flag level: a flag turning on waits 5 closes | as stated | 5 closes | spec | 16.99 | 18.56 | 0.84 | -28.06 | +2.17 | +0.05 | -5.90 | 1228 | 707 | 31.00 |
+| flag level: a flag turning on waits 5 closes | as stated | 5 closes | realistic | 15.59 | 18.16 | 0.79 | -28.44 | +2.36 | +0.07 | -5.81 | 1228 | 707 | 31.00 |
+| flag level: a flag turning on waits 5 closes | parameter down | 4 closes | spec | 15.84 | 18.24 | 0.79 | -26.79 | +1.02 | +0.01 | -4.64 | 1033 | 593 | 31.00 |
+| flag level: a flag turning on waits 5 closes | parameter down | 4 closes | realistic | 14.37 | 17.77 | 0.74 | -27.23 | +1.14 | +0.02 | -4.60 | 1033 | 593 | 31.00 |
+| flag level: a flag turning on waits 5 closes | parameter up | 6 closes | spec | 17.24 | 18.88 | 0.84 | -33.62 | +2.42 | +0.05 | -11.46 | 1396 | 811 | 29.00 |
+| flag level: a flag turning on waits 5 closes | parameter up | 6 closes | realistic | 15.86 | 18.44 | 0.79 | -33.99 | +2.62 | +0.07 | -11.36 | 1396 | 811 | 29.00 |
+| flag level: a flag change either way waits 2 closes | as stated | 2 closes | spec | 15.18 | 17.33 | 0.79 | -26.07 | +0.36 | +0.01 | -3.91 | 766 | 397 | 34.00 |
+| flag level: a flag change either way waits 2 closes | as stated | 2 closes | realistic | 13.78 | 16.88 | 0.74 | -26.90 | +0.54 | +0.02 | -4.28 | 766 | 397 | 34.00 |
+| flag level: a flag change either way waits 2 closes | parameter up | 3 closes | spec | 15.79 | 17.30 | 0.83 | -23.35 | +0.97 | +0.04 | -1.19 | 1161 | 599 | 33.00 |
+| flag level: a flag change either way waits 2 closes | parameter up | 3 closes | realistic | 14.45 | 16.86 | 0.77 | -23.69 | +1.22 | +0.06 | -1.06 | 1161 | 599 | 33.00 |
+| flag level: a flag change either way waits 3 closes | as stated | 3 closes | spec | 15.79 | 17.30 | 0.83 | -23.35 | +0.97 | +0.04 | -1.19 | 1161 | 599 | 33.00 |
+| flag level: a flag change either way waits 3 closes | as stated | 3 closes | realistic | 14.45 | 16.86 | 0.77 | -23.69 | +1.22 | +0.06 | -1.06 | 1161 | 599 | 33.00 |
+| flag level: a flag change either way waits 3 closes | parameter down | 2 closes | spec | 15.18 | 17.33 | 0.79 | -26.07 | +0.36 | +0.01 | -3.91 | 766 | 397 | 34.00 |
+| flag level: a flag change either way waits 3 closes | parameter down | 2 closes | realistic | 13.78 | 16.88 | 0.74 | -26.90 | +0.54 | +0.02 | -4.28 | 766 | 397 | 34.00 |
+| flag level: a flag change either way waits 3 closes | parameter up | 4 closes | spec | 16.11 | 17.46 | 0.84 | -23.24 | +1.29 | +0.05 | -1.09 | 1458 | 748 | 33.00 |
+| flag level: a flag change either way waits 3 closes | parameter up | 4 closes | realistic | 14.86 | 17.04 | 0.79 | -23.41 | +1.63 | +0.07 | -0.78 | 1458 | 748 | 33.00 |
+| flag level: a flag change either way waits 5 closes | as stated | 5 closes | spec | 17.98 | 17.63 | 0.92 | -24.27 | +3.16 | +0.14 | -2.12 | 1704 | 869 | 33.00 |
+| flag level: a flag change either way waits 5 closes | as stated | 5 closes | realistic | 16.71 | 17.18 | 0.88 | -24.43 | +3.48 | +0.16 | -1.80 | 1704 | 869 | 33.00 |
+| flag level: a flag change either way waits 5 closes | parameter down | 4 closes | spec | 16.11 | 17.46 | 0.84 | -23.24 | +1.29 | +0.05 | -1.09 | 1458 | 748 | 33.00 |
+| flag level: a flag change either way waits 5 closes | parameter down | 4 closes | realistic | 14.86 | 17.04 | 0.79 | -23.41 | +1.63 | +0.07 | -0.78 | 1458 | 748 | 33.00 |
+| flag level: a flag change either way waits 5 closes | parameter up | 6 closes | spec | 18.11 | 17.75 | 0.92 | -28.43 | +3.28 | +0.14 | -6.28 | 1849 | 959 | 32.00 |
+| flag level: a flag change either way waits 5 closes | parameter up | 6 closes | realistic | 16.91 | 17.31 | 0.88 | -29.01 | +3.68 | +0.16 | -6.38 | 1849 | 959 | 32.00 |
 
 ## 15. (e) No 2x until the correction is over
 
@@ -556,30 +559,30 @@
 
 | case | run | parameter | account | return %/yr | vol % | Sharpe above cash | max drawdown % | d return | d Sharpe | d drawdown | cue sessions | sessions position differs | fires |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 200% only within 5% of the 252-day high | as stated | 5 % below the high | spec | 14.27 | 16.23 | 0.79 | -21.77 | -0.98 | -0.02 | +1.10 | 3933 | 159 | 26 |
-| 200% only within 5% of the 252-day high | as stated | 5 % below the high | realistic | 12.90 | 16.02 | 0.72 | -22.17 | -0.76 | -0.02 | +1.16 | 3933 | 159 | 26 |
-| 200% only within 5% of the 252-day high | parameter down | 4 % below the high | spec | 14.22 | 15.91 | 0.80 | -21.77 | -1.03 | -0.01 | +1.10 | 3667 | 207 | 26 |
-| 200% only within 5% of the 252-day high | parameter down | 4 % below the high | realistic | 12.87 | 15.72 | 0.73 | -22.17 | -0.79 | -0.01 | +1.16 | 3667 | 207 | 26 |
-| 200% only within 5% of the 252-day high | parameter up | 6 % below the high | spec | 14.65 | 16.29 | 0.81 | -21.77 | -0.60 | -0.00 | +1.10 | 4132 | 140 | 26 |
-| 200% only within 5% of the 252-day high | parameter up | 6 % below the high | realistic | 13.30 | 16.07 | 0.74 | -22.17 | -0.36 | +0.00 | +1.16 | 4132 | 140 | 26 |
-| 200% only within 3% of the 252-day high | as stated | 3 % below the high | spec | 13.47 | 15.52 | 0.77 | -21.77 | -1.79 | -0.04 | +1.10 | 3325 | 293 | 26 |
-| 200% only within 3% of the 252-day high | as stated | 3 % below the high | realistic | 12.14 | 15.38 | 0.70 | -22.17 | -1.51 | -0.04 | +1.16 | 3325 | 293 | 26 |
-| 200% only within 3% of the 252-day high | parameter down | 2.4 % below the high | spec | 13.29 | 15.20 | 0.77 | -21.77 | -1.96 | -0.03 | +1.10 | 3067 | 367 | 26 |
-| 200% only within 3% of the 252-day high | parameter down | 2.4 % below the high | realistic | 11.97 | 15.09 | 0.70 | -22.17 | -1.69 | -0.04 | +1.16 | 3067 | 367 | 26 |
-| 200% only within 3% of the 252-day high | parameter up | 3.6 % below the high | spec | 13.75 | 15.85 | 0.77 | -21.77 | -1.50 | -0.03 | +1.10 | 3531 | 235 | 26 |
-| 200% only within 3% of the 252-day high | parameter up | 3.6 % below the high | realistic | 12.44 | 15.69 | 0.71 | -22.17 | -1.22 | -0.03 | +1.16 | 3531 | 235 | 26 |
-| 200% only within 10% of the 252-day high | as stated | 10 % below the high | spec | 14.49 | 16.59 | 0.79 | -22.95 | -0.76 | -0.02 | -0.08 | 4660 | 92 | 26 |
-| 200% only within 10% of the 252-day high | as stated | 10 % below the high | realistic | 13.09 | 16.37 | 0.72 | -23.48 | -0.57 | -0.02 | -0.14 | 4660 | 92 | 26 |
-| 200% only within 10% of the 252-day high | parameter down | 8 % below the high | spec | 14.66 | 16.53 | 0.80 | -21.77 | -0.59 | -0.01 | +1.10 | 4444 | 102 | 26 |
-| 200% only within 10% of the 252-day high | parameter down | 8 % below the high | realistic | 13.26 | 16.31 | 0.73 | -22.17 | -0.40 | -0.01 | +1.16 | 4444 | 102 | 26 |
-| 200% only within 10% of the 252-day high | parameter up | 12 % below the high | spec | 14.66 | 16.63 | 0.79 | -21.86 | -0.59 | -0.02 | +1.01 | 4810 | 83 | 26 |
-| 200% only within 10% of the 252-day high | parameter up | 12 % below the high | realistic | 13.26 | 16.42 | 0.73 | -22.39 | -0.40 | -0.01 | +0.95 | 4810 | 83 | 26 |
-| 200% only after 10 closes in a row with at most one flag (spec 4.9) | as stated | 10 closes | spec | 15.12 | 16.84 | 0.81 | -21.57 | -0.14 | +0.00 | +1.30 | 2556 | 77 | 26 |
-| 200% only after 10 closes in a row with at most one flag (spec 4.9) | as stated | 10 closes | realistic | 13.61 | 16.47 | 0.74 | -21.94 | -0.04 | +0.00 | +1.39 | 2556 | 77 | 26 |
-| 200% only after 10 closes in a row with at most one flag (spec 4.9) | parameter down | 8 closes | spec | 15.27 | 16.90 | 0.81 | -21.57 | +0.02 | +0.01 | +1.30 | 2643 | 56 | 26 |
-| 200% only after 10 closes in a row with at most one flag (spec 4.9) | parameter down | 8 closes | realistic | 13.75 | 16.53 | 0.75 | -21.94 | +0.09 | +0.01 | +1.39 | 2643 | 56 | 26 |
-| 200% only after 10 closes in a row with at most one flag (spec 4.9) | parameter up | 12 closes | spec | 15.32 | 16.77 | 0.82 | -21.57 | +0.06 | +0.01 | +1.30 | 2478 | 101 | 26 |
-| 200% only after 10 closes in a row with at most one flag (spec 4.9) | parameter up | 12 closes | realistic | 13.84 | 16.39 | 0.76 | -21.94 | +0.18 | +0.02 | +1.39 | 2478 | 101 | 26 |
+| 200% only within 5% of the 252-day high | as stated | 5 % below the high | spec | 14.09 | 16.36 | 0.77 | -20.87 | -0.73 | -0.01 | +1.29 | 3933 | 148 | 34 |
+| 200% only within 5% of the 252-day high | as stated | 5 % below the high | realistic | 12.71 | 16.16 | 0.71 | -21.32 | -0.52 | -0.01 | +1.31 | 3933 | 148 | 34 |
+| 200% only within 5% of the 252-day high | parameter down | 4 % below the high | spec | 14.12 | 16.03 | 0.79 | -20.87 | -0.70 | +0.00 | +1.29 | 3667 | 197 | 34 |
+| 200% only within 5% of the 252-day high | parameter down | 4 % below the high | realistic | 12.77 | 15.86 | 0.72 | -21.36 | -0.46 | +0.00 | +1.27 | 3667 | 197 | 34 |
+| 200% only within 5% of the 252-day high | parameter up | 6 % below the high | spec | 14.47 | 16.43 | 0.79 | -20.87 | -0.35 | +0.01 | +1.29 | 4132 | 129 | 34 |
+| 200% only within 5% of the 252-day high | parameter up | 6 % below the high | realistic | 13.12 | 16.21 | 0.73 | -21.32 | -0.12 | +0.01 | +1.31 | 4132 | 129 | 34 |
+| 200% only within 3% of the 252-day high | as stated | 3 % below the high | spec | 13.30 | 15.64 | 0.76 | -20.92 | -1.52 | -0.03 | +1.23 | 3325 | 284 | 34 |
+| 200% only within 3% of the 252-day high | as stated | 3 % below the high | realistic | 11.96 | 15.51 | 0.68 | -21.76 | -1.27 | -0.03 | +0.87 | 3325 | 284 | 34 |
+| 200% only within 3% of the 252-day high | parameter down | 2.4 % below the high | spec | 13.12 | 15.33 | 0.76 | -20.87 | -1.70 | -0.03 | +1.29 | 3067 | 357 | 34 |
+| 200% only within 3% of the 252-day high | parameter down | 2.4 % below the high | realistic | 11.78 | 15.22 | 0.68 | -21.32 | -1.45 | -0.03 | +1.31 | 3067 | 357 | 34 |
+| 200% only within 3% of the 252-day high | parameter up | 3.6 % below the high | spec | 13.65 | 15.97 | 0.76 | -20.87 | -1.17 | -0.02 | +1.29 | 3531 | 225 | 34 |
+| 200% only within 3% of the 252-day high | parameter up | 3.6 % below the high | realistic | 12.34 | 15.82 | 0.70 | -21.36 | -0.90 | -0.02 | +1.27 | 3531 | 225 | 34 |
+| 200% only within 10% of the 252-day high | as stated | 10 % below the high | spec | 14.37 | 16.71 | 0.77 | -22.06 | -0.45 | -0.01 | +0.09 | 4660 | 84 | 34 |
+| 200% only within 10% of the 252-day high | as stated | 10 % below the high | realistic | 13.00 | 16.50 | 0.71 | -22.64 | -0.23 | -0.01 | -0.01 | 4660 | 84 | 34 |
+| 200% only within 10% of the 252-day high | parameter down | 8 % below the high | spec | 14.54 | 16.65 | 0.79 | -20.87 | -0.28 | +0.00 | +1.29 | 4444 | 93 | 34 |
+| 200% only within 10% of the 252-day high | parameter down | 8 % below the high | realistic | 13.17 | 16.44 | 0.72 | -21.32 | -0.06 | +0.00 | +1.31 | 4444 | 93 | 34 |
+| 200% only within 10% of the 252-day high | parameter up | 12 % below the high | spec | 14.54 | 16.75 | 0.78 | -20.96 | -0.28 | -0.00 | +1.19 | 4810 | 75 | 34 |
+| 200% only within 10% of the 252-day high | parameter up | 12 % below the high | realistic | 13.18 | 16.55 | 0.72 | -21.54 | -0.05 | +0.00 | +1.09 | 4810 | 75 | 34 |
+| 200% only after 10 closes in a row with at most one flag (spec 4.9) | as stated | 10 closes | spec | 14.37 | 16.83 | 0.77 | -20.72 | -0.45 | -0.01 | +1.43 | 2568 | 97 | 34 |
+| 200% only after 10 closes in a row with at most one flag (spec 4.9) | as stated | 10 closes | realistic | 12.99 | 16.50 | 0.71 | -21.26 | -0.24 | -0.01 | +1.36 | 2568 | 97 | 34 |
+| 200% only after 10 closes in a row with at most one flag (spec 4.9) | parameter down | 8 closes | spec | 14.63 | 16.91 | 0.78 | -20.72 | -0.19 | -0.00 | +1.43 | 2667 | 74 | 34 |
+| 200% only after 10 closes in a row with at most one flag (spec 4.9) | parameter down | 8 closes | realistic | 13.21 | 16.55 | 0.72 | -21.26 | -0.02 | +0.00 | +1.36 | 2667 | 74 | 34 |
+| 200% only after 10 closes in a row with at most one flag (spec 4.9) | parameter up | 12 closes | spec | 14.54 | 16.75 | 0.78 | -20.72 | -0.28 | -0.00 | +1.43 | 2483 | 125 | 34 |
+| 200% only after 10 closes in a row with at most one flag (spec 4.9) | parameter up | 12 closes | realistic | 13.20 | 16.43 | 0.72 | -21.26 | -0.03 | +0.01 | +1.36 | 2483 | 125 | 34 |
 
 ## 16. (f) A more direct pivot signal: fed funds cut as a gate leg
 
@@ -590,18 +593,18 @@
 
 | case | run | parameter | account | return %/yr | vol % | Sharpe above cash | max drawdown % | d return | d Sharpe | d drawdown | cue sessions | sessions position differs | fires |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| fed funds down 0.25 in 21 sessions as a third gate leg | as stated | 0.25 points | spec | 13.25 | 17.87 | 0.68 | -45.80 | -2.00 | -0.13 | -22.94 | 326 | 131 | 33 |
-| fed funds down 0.25 in 21 sessions as a third gate leg | as stated | 0.25 points | realistic | 11.67 | 17.51 | 0.61 | -46.23 | -1.99 | -0.13 | -22.89 | 326 | 131 | 33 |
-| fed funds down 0.25 in 21 sessions as a third gate leg | parameter down | 0.2 points | spec | 13.25 | 17.87 | 0.68 | -45.80 | -2.00 | -0.13 | -22.94 | 408 | 131 | 35 |
-| fed funds down 0.25 in 21 sessions as a third gate leg | parameter down | 0.2 points | realistic | 11.67 | 17.51 | 0.61 | -46.23 | -1.99 | -0.13 | -22.89 | 408 | 131 | 35 |
-| fed funds down 0.25 in 21 sessions as a third gate leg | parameter up | 0.3 points | spec | 13.25 | 17.87 | 0.68 | -45.80 | -2.00 | -0.13 | -22.94 | 209 | 131 | 33 |
-| fed funds down 0.25 in 21 sessions as a third gate leg | parameter up | 0.3 points | realistic | 11.67 | 17.51 | 0.61 | -46.23 | -1.99 | -0.13 | -22.89 | 209 | 131 | 33 |
-| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | as stated | 0.25 points | spec | 12.90 | 17.85 | 0.66 | -45.80 | -2.35 | -0.14 | -22.94 | 326 | 156 | 32 |
-| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | as stated | 0.25 points | realistic | 11.32 | 17.49 | 0.59 | -46.23 | -2.34 | -0.15 | -22.89 | 326 | 156 | 32 |
-| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | parameter down | 0.2 points | spec | 12.90 | 17.85 | 0.66 | -45.80 | -2.35 | -0.14 | -22.94 | 408 | 156 | 34 |
-| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | parameter down | 0.2 points | realistic | 11.32 | 17.49 | 0.59 | -46.23 | -2.34 | -0.15 | -22.89 | 408 | 156 | 34 |
-| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | parameter up | 0.3 points | spec | 12.90 | 17.85 | 0.66 | -45.80 | -2.35 | -0.14 | -22.94 | 209 | 156 | 32 |
-| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | parameter up | 0.3 points | realistic | 11.32 | 17.49 | 0.59 | -46.23 | -2.34 | -0.15 | -22.89 | 209 | 156 | 32 |
+| fed funds down 0.25 in 21 sessions as a third gate leg | as stated | 0.25 points | spec | 12.79 | 17.94 | 0.66 | -46.02 | -2.03 | -0.13 | -23.87 | 326 | 136 | 42 |
+| fed funds down 0.25 in 21 sessions as a third gate leg | as stated | 0.25 points | realistic | 11.22 | 17.52 | 0.59 | -46.31 | -2.02 | -0.13 | -23.68 | 326 | 136 | 42 |
+| fed funds down 0.25 in 21 sessions as a third gate leg | parameter down | 0.2 points | spec | 12.79 | 17.94 | 0.66 | -46.02 | -2.03 | -0.13 | -23.87 | 408 | 136 | 43 |
+| fed funds down 0.25 in 21 sessions as a third gate leg | parameter down | 0.2 points | realistic | 11.22 | 17.52 | 0.59 | -46.31 | -2.02 | -0.13 | -23.68 | 408 | 136 | 43 |
+| fed funds down 0.25 in 21 sessions as a third gate leg | parameter up | 0.3 points | spec | 12.78 | 17.94 | 0.66 | -46.03 | -2.04 | -0.13 | -23.87 | 209 | 135 | 42 |
+| fed funds down 0.25 in 21 sessions as a third gate leg | parameter up | 0.3 points | realistic | 11.21 | 17.52 | 0.59 | -46.33 | -2.02 | -0.13 | -23.70 | 209 | 135 | 42 |
+| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | as stated | 0.25 points | spec | 12.47 | 17.93 | 0.64 | -46.02 | -2.35 | -0.14 | -23.87 | 326 | 161 | 41 |
+| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | as stated | 0.25 points | realistic | 10.90 | 17.50 | 0.57 | -46.31 | -2.34 | -0.14 | -23.68 | 326 | 161 | 41 |
+| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | parameter down | 0.2 points | spec | 12.47 | 17.93 | 0.64 | -46.02 | -2.35 | -0.14 | -23.87 | 408 | 161 | 42 |
+| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | parameter down | 0.2 points | realistic | 10.90 | 17.50 | 0.57 | -46.31 | -2.34 | -0.14 | -23.68 | 408 | 161 | 42 |
+| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | parameter up | 0.3 points | spec | 12.46 | 17.93 | 0.64 | -46.03 | -2.36 | -0.14 | -23.87 | 209 | 160 | 41 |
+| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | parameter up | 0.3 points | realistic | 10.89 | 17.50 | 0.57 | -46.33 | -2.34 | -0.15 | -23.70 | 209 | 160 | 41 |
 
 ## 17. Section 9 items against the three lines
 
@@ -612,87 +615,91 @@
 
 | case | account | d Sharpe | d drawdown | 1 improves both | d Sharpe, down | d drawdown, down | d Sharpe, up | d drawdown, up | 2 both moves improve both | placebos beaten on Sharpe % | placebos beaten on drawdown % | 3 beats 90% of placebos | all three lines |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| liquidity read 1 week(s) later | spec | +0.042 | +0.046 | yes | +0.009 | -1.043 | +0.051 | -0.602 | no | 99.000 | 85.400 | yes | no |
-| liquidity read 1 week(s) later | realistic | +0.044 | +0.049 | yes | +0.011 | -1.133 | +0.053 | -0.595 | no | 99.600 | 85.800 | yes | no |
-| liquidity read 2 week(s) later | spec | +0.032 | -3.408 | no | +0.037 | +2.189 | +0.045 | -4.315 | no | 98.400 | 60.200 | yes | no |
-| liquidity read 2 week(s) later | realistic | +0.035 | -3.344 | no | +0.039 | +2.937 | +0.049 | -4.388 | no | 99.200 | 62.400 | yes | no |
-| RSP/SPY below its 200-day mean as a seventh (slow) flag | spec | +0.048 | -0.195 | no | +0.021 | -0.064 | +0.022 | +0.841 | no | 96.800 | 40.600 | yes | no |
-| RSP/SPY below its 200-day mean as a seventh (slow) flag | realistic | +0.065 | -0.168 | no | +0.034 | -0.071 | +0.039 | +0.888 | no | 97.800 | 41.600 | yes | no |
-| RSP/SPY below its 200-day mean in place of the rotation flag | spec | +0.022 | -4.334 | no | -0.001 | -3.984 | -0.011 | -4.175 | no | 97.800 | 16.800 | yes | no |
-| RSP/SPY below its 200-day mean in place of the rotation flag | realistic | +0.046 | -4.361 | no | +0.020 | -3.861 | +0.012 | -4.245 | no | 98.600 | 16.800 | yes | no |
-| low 3% below the prior close: cut to 0%, sold at the trigger level | spec | -0.022 | -1.146 | no | -0.047 | +0.739 | -0.016 | -3.302 | no | 51.000 | 10.000 | no | no |
-| low 3% below the prior close: cut to 0%, sold at the trigger level | realistic | -0.028 | -1.403 | no | -0.065 | +0.347 | -0.019 | -3.403 | no | 70.200 | 14.200 | no | no |
-| low 4% below the prior close: cut to 0%, sold at the trigger level | spec | -0.029 | -3.115 | no | +0.005 | -2.029 | -0.033 | -5.304 | no | 17.200 | 1.600 | no | no |
-| low 4% below the prior close: cut to 0%, sold at the trigger level | realistic | -0.031 | -3.200 | no | +0.001 | -2.170 | -0.033 | -5.346 | no | 29.200 | 2.000 | no | no |
-| low 5% below the prior close: cut to 0%, sold at the trigger level | spec | -0.037 | -5.414 | no | -0.029 | -3.115 | -0.043 | -5.408 | no | 0.800 | 0.600 | no | no |
-| low 5% below the prior close: cut to 0%, sold at the trigger level | realistic | -0.038 | -5.335 | no | -0.031 | -3.200 | -0.042 | -5.285 | no | 2.000 | 0.600 | no | no |
-| low 7% below the prior close: cut to 0%, sold at the trigger level | spec | -0.025 | -1.874 | no | -0.040 | -5.102 | -0.033 | -4.325 | no | 0.800 | 0.600 | no | no |
-| low 7% below the prior close: cut to 0%, sold at the trigger level | realistic | -0.022 | -0.291 | no | -0.039 | -4.982 | -0.029 | -2.564 | no | 3.800 | 6.000 | no | no |
-| low 3% below the prior close: cut to 0%, sold at that day's close | spec | -0.035 | +0.085 | no | -0.077 | +1.499 | -0.016 | -1.268 | no | 32.600 | 65.600 | no | no |
-| low 3% below the prior close: cut to 0%, sold at that day's close | realistic | -0.041 | -0.072 | no | -0.097 | +1.090 | -0.019 | -1.377 | no | 53.400 | 40.000 | no | no |
-| low 4% below the prior close: cut to 0%, sold at that day's close | spec | -0.016 | -0.159 | no | -0.023 | -1.372 | -0.005 | -0.000 | no | 35.600 | 17.200 | no | no |
-| low 4% below the prior close: cut to 0%, sold at that day's close | realistic | -0.018 | -0.254 | no | -0.027 | -1.508 | -0.005 | -0.063 | no | 53.000 | 20.000 | no | no |
-| low 5% below the prior close: cut to 0%, sold at that day's close | spec | -0.005 | -0.178 | no | -0.016 | -0.159 | +0.001 | +0.000 | no | 46.800 | 10.000 | no | no |
-| low 5% below the prior close: cut to 0%, sold at that day's close | realistic | -0.007 | -0.124 | no | -0.018 | -0.254 | +0.001 | -0.000 | no | 58.800 | 12.200 | no | no |
-| low 7% below the prior close: cut to 0%, sold at that day's close | spec | +0.008 | -0.000 | no | -0.002 | -0.000 | +0.008 | -0.000 | no | 84.400 | 8.600 | no | no |
-| low 7% below the prior close: cut to 0%, sold at that day's close | realistic | +0.008 | +0.000 | no | -0.003 | +0.000 | +0.008 | +0.000 | no | 88.600 | 10.400 | no | no |
-| cuts wait 2 closes | spec | +0.030 | -1.265 | no | - | - | +0.001 | -0.192 | no | 99.400 | 3.800 | yes | no |
-| cuts wait 2 closes | realistic | +0.038 | -1.155 | no | - | - | +0.014 | -0.363 | no | 100.000 | 5.000 | yes | no |
-| cuts wait 3 closes | spec | +0.001 | -0.192 | no | +0.030 | -1.265 | +0.004 | -4.775 | no | 47.600 | 42.600 | no | no |
-| cuts wait 3 closes | realistic | +0.014 | -0.363 | no | +0.038 | -1.155 | +0.019 | -4.670 | no | 76.200 | 33.400 | no | no |
-| cuts wait 5 closes | spec | +0.046 | -4.743 | no | +0.004 | -4.775 | +0.044 | -3.419 | no | 97.800 | 0.000 | yes | no |
-| cuts wait 5 closes | realistic | +0.068 | -4.735 | no | +0.019 | -4.670 | +0.071 | -2.999 | no | 100.000 | 0.000 | yes | no |
-| increases wait 2 closes | spec | -0.008 | -0.180 | no | - | - | +0.024 | -0.365 | no | 20.800 | 34.400 | no | no |
-| increases wait 2 closes | realistic | +0.003 | -0.193 | no | - | - | +0.041 | +0.655 | yes | 54.800 | 34.000 | no | no |
-| increases wait 3 closes | spec | +0.024 | -0.365 | no | -0.008 | -0.180 | +0.045 | +0.900 | no | 92.000 | 31.800 | yes | no |
-| increases wait 3 closes | realistic | +0.041 | +0.655 | yes | +0.003 | -0.193 | +0.066 | +1.863 | no | 99.400 | 77.800 | yes | no |
-| increases wait 5 closes | spec | +0.059 | +1.117 | yes | +0.045 | +0.900 | +0.020 | +0.977 | yes | 98.200 | 82.800 | yes | yes |
-| increases wait 5 closes | realistic | +0.083 | +2.142 | yes | +0.066 | +1.863 | +0.048 | +2.029 | yes | 100.000 | 95.600 | yes | yes |
-| both wait 2 closes | spec | +0.026 | -0.942 | no | - | - | +0.054 | +0.042 | yes | 96.600 | 13.200 | yes | no |
-| both wait 2 closes | realistic | +0.041 | -0.855 | no | - | - | +0.077 | +1.635 | yes | 99.800 | 16.600 | yes | no |
-| both wait 3 closes | spec | +0.054 | +0.042 | yes | +0.026 | -0.942 | +0.099 | +1.629 | no | 99.800 | 57.000 | yes | no |
-| both wait 3 closes | realistic | +0.077 | +1.635 | yes | +0.041 | -0.855 | +0.125 | +1.677 | no | 100.000 | 93.800 | yes | no |
-| both wait 5 closes | spec | +0.132 | +0.125 | yes | +0.099 | +1.629 | +0.077 | -4.499 | no | 100.000 | 58.400 | yes | no |
-| both wait 5 closes | realistic | +0.163 | +0.856 | yes | +0.125 | +1.677 | +0.111 | -4.593 | no | 100.000 | 72.800 | yes | no |
-| flag level: a flag turning off waits 2 closes | spec | -0.036 | -1.521 | no | - | - | -0.004 | +0.604 | no | 0.200 | 4.000 | no | no |
-| flag level: a flag turning off waits 2 closes | realistic | -0.026 | -1.371 | no | - | - | +0.013 | +0.850 | yes | 1.800 | 4.200 | no | no |
-| flag level: a flag turning off waits 3 closes | spec | -0.004 | +0.604 | no | -0.036 | -1.521 | -0.020 | +0.963 | no | 32.200 | 89.600 | no | no |
-| flag level: a flag turning off waits 3 closes | realistic | +0.013 | +0.850 | yes | -0.026 | -1.371 | -0.000 | +1.217 | no | 89.200 | 92.200 | no | no |
-| flag level: a flag turning off waits 5 closes | spec | +0.017 | +1.405 | yes | -0.020 | +0.963 | +0.069 | +2.529 | no | 90.400 | 92.200 | yes | no |
-| flag level: a flag turning off waits 5 closes | realistic | +0.040 | +1.638 | yes | -0.000 | +1.217 | +0.096 | +2.840 | no | 100.000 | 93.200 | yes | no |
-| flag level: a flag turning on waits 2 closes | spec | +0.022 | -1.511 | no | - | - | +0.017 | -0.760 | no | 100.000 | 3.600 | yes | no |
-| flag level: a flag turning on waits 2 closes | realistic | +0.028 | -1.531 | no | - | - | +0.030 | -0.872 | no | 100.000 | 3.600 | yes | no |
-| flag level: a flag turning on waits 3 closes | spec | +0.017 | -0.760 | no | +0.022 | -1.511 | +0.010 | -4.243 | no | 97.400 | 11.000 | yes | no |
-| flag level: a flag turning on waits 3 closes | realistic | +0.030 | -0.872 | no | +0.028 | -1.531 | +0.025 | -4.243 | no | 100.000 | 10.600 | yes | no |
-| flag level: a flag turning on waits 5 closes | spec | +0.030 | -5.189 | no | +0.010 | -4.243 | +0.030 | -10.983 | no | 99.200 | 0.000 | yes | no |
-| flag level: a flag turning on waits 5 closes | realistic | +0.047 | -5.109 | no | +0.025 | -4.243 | +0.050 | -10.871 | no | 100.000 | 0.000 | yes | no |
-| flag level: a flag change either way waits 2 closes | spec | +0.011 | -1.846 | no | - | - | +0.040 | -0.674 | no | 89.000 | 4.400 | no | no |
-| flag level: a flag change either way waits 2 closes | realistic | +0.022 | -1.687 | no | - | - | +0.061 | -0.548 | no | 99.400 | 4.800 | yes | no |
-| flag level: a flag change either way waits 3 closes | spec | +0.040 | -0.674 | no | +0.011 | -1.846 | +0.083 | +0.152 | no | 100.000 | 17.200 | yes | no |
-| flag level: a flag change either way waits 3 closes | realistic | +0.061 | -0.548 | no | +0.022 | -1.687 | +0.106 | +0.453 | no | 100.000 | 19.200 | yes | no |
-| flag level: a flag change either way waits 5 closes | spec | +0.094 | -1.405 | no | +0.083 | +0.152 | +0.116 | -5.820 | no | 100.000 | 16.600 | yes | no |
-| flag level: a flag change either way waits 5 closes | realistic | +0.120 | -1.095 | no | +0.106 | +0.453 | +0.146 | -5.908 | no | 100.000 | 18.400 | yes | no |
-| 200% only within 5% of the 252-day high | spec | -0.020 | +1.101 | no | -0.011 | +1.101 | -0.003 | +1.101 | no | 42.800 | 76.600 | no | no |
-| 200% only within 5% of the 252-day high | realistic | -0.019 | +1.165 | no | -0.010 | +1.165 | +0.001 | +1.165 | no | 41.600 | 77.000 | no | no |
-| 200% only within 3% of the 252-day high | spec | -0.038 | +1.101 | no | -0.035 | +1.101 | -0.034 | +1.101 | no | 33.400 | 62.600 | no | no |
-| 200% only within 3% of the 252-day high | realistic | -0.039 | +1.165 | no | -0.039 | +1.165 | -0.033 | +1.165 | no | 31.600 | 64.200 | no | no |
-| 200% only within 10% of the 252-day high | spec | -0.023 | -0.085 | no | -0.011 | +1.101 | -0.015 | +1.006 | no | 27.200 | 3.600 | no | no |
-| 200% only within 10% of the 252-day high | realistic | -0.021 | -0.142 | no | -0.009 | +1.165 | -0.013 | +0.949 | no | 28.200 | 3.000 | no | no |
-| 200% only after 10 closes in a row with at most one flag (spec 4.9) | spec | +0.000 | +1.296 | yes | +0.006 | +1.296 | +0.014 | +1.296 | yes | 69.600 | 92.000 | no | no |
-| 200% only after 10 closes in a row with at most one flag (spec 4.9) | realistic | +0.004 | +1.391 | yes | +0.010 | +1.391 | +0.019 | +1.391 | yes | 58.600 | 93.800 | no | no |
-| fed funds down 0.25 in 21 sessions as a third gate leg | spec | -0.127 | -22.937 | no | -0.127 | -22.937 | -0.127 | -22.937 | no | 1.800 | 2.000 | no | no |
-| fed funds down 0.25 in 21 sessions as a third gate leg | realistic | -0.128 | -22.891 | no | -0.128 | -22.891 | -0.128 | -22.891 | no | 2.000 | 1.800 | no | no |
-| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | spec | -0.144 | -22.937 | no | -0.144 | -22.937 | -0.144 | -22.937 | no | 1.000 | 0.000 | no | no |
-| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | realistic | -0.146 | -22.891 | no | -0.146 | -22.891 | -0.146 | -22.891 | no | 1.000 | 0.000 | no | no |
+| liquidity read 1 week(s) later | spec | +0.054 | +0.297 | yes | +0.013 | -0.876 | +0.053 | -1.072 | no | 99.400 | 92.200 | yes | no |
+| liquidity read 1 week(s) later | realistic | +0.057 | +0.267 | yes | +0.014 | -1.046 | +0.055 | -1.157 | no | 99.800 | 92.600 | yes | no |
+| liquidity read 2 week(s) later | spec | +0.026 | -3.935 | no | +0.028 | +0.349 | +0.042 | -4.921 | no | 98.200 | 64.200 | yes | no |
+| liquidity read 2 week(s) later | realistic | +0.027 | -4.008 | no | +0.030 | +0.377 | +0.045 | -5.084 | no | 99.000 | 65.200 | yes | no |
+| RSP/SPY below its 200-day mean as a seventh (slow) flag | spec | +0.061 | -0.197 | no | +0.030 | -0.064 | +0.027 | +0.848 | no | 97.800 | 34.600 | yes | no |
+| RSP/SPY below its 200-day mean as a seventh (slow) flag | realistic | +0.078 | -0.169 | no | +0.044 | -0.042 | +0.045 | +0.896 | no | 99.400 | 34.600 | yes | no |
+| RSP/SPY below its 200-day mean in place of the rotation flag | spec | +0.031 | -4.319 | no | +0.011 | -3.999 | -0.001 | -4.158 | no | 96.200 | 18.400 | yes | no |
+| RSP/SPY below its 200-day mean in place of the rotation flag | realistic | +0.050 | -4.247 | no | +0.026 | -3.979 | +0.017 | -4.130 | no | 98.000 | 18.800 | yes | no |
+| low 3% below the prior close: cut to 0%, sold at the trigger level | spec | -0.023 | -0.392 | no | -0.048 | +1.414 | -0.022 | -4.055 | no | 49.200 | 28.800 | no | no |
+| low 3% below the prior close: cut to 0%, sold at the trigger level | realistic | -0.029 | -0.601 | no | -0.067 | +1.069 | -0.024 | -4.208 | no | 68.400 | 30.600 | no | no |
+| low 4% below the prior close: cut to 0%, sold at the trigger level | spec | -0.027 | -2.651 | no | -0.001 | -2.693 | -0.032 | -5.187 | no | 21.000 | 2.600 | no | no |
+| low 4% below the prior close: cut to 0%, sold at the trigger level | realistic | -0.027 | -2.793 | no | -0.005 | -2.830 | -0.031 | -5.286 | no | 33.800 | 3.400 | no | no |
+| low 5% below the prior close: cut to 0%, sold at the trigger level | spec | -0.037 | -5.443 | no | -0.027 | -2.651 | -0.043 | -5.436 | no | 1.000 | 0.800 | no | no |
+| low 5% below the prior close: cut to 0%, sold at the trigger level | realistic | -0.035 | -5.468 | no | -0.027 | -2.793 | -0.039 | -5.418 | no | 3.800 | 0.600 | no | no |
+| low 7% below the prior close: cut to 0%, sold at the trigger level | spec | -0.024 | -2.163 | no | -0.039 | -5.128 | -0.033 | -4.627 | no | 0.800 | 0.600 | no | no |
+| low 7% below the prior close: cut to 0%, sold at the trigger level | realistic | -0.017 | -0.000 | no | -0.036 | -5.112 | -0.023 | -0.627 | no | 9.400 | 11.600 | no | no |
+| low 3% below the prior close: cut to 0%, sold at that day's close | spec | -0.038 | +0.085 | no | -0.081 | +1.740 | -0.023 | -2.386 | no | 29.000 | 68.600 | no | no |
+| low 3% below the prior close: cut to 0%, sold at that day's close | realistic | -0.044 | -0.002 | no | -0.100 | +1.327 | -0.026 | -2.552 | no | 48.400 | 46.400 | no | no |
+| low 4% below the prior close: cut to 0%, sold at that day's close | spec | -0.015 | -0.160 | no | -0.030 | -2.489 | -0.004 | +0.000 | no | 36.800 | 18.400 | no | no |
+| low 4% below the prior close: cut to 0%, sold at that day's close | realistic | -0.016 | -0.215 | no | -0.034 | -2.682 | -0.004 | -0.000 | no | 55.400 | 22.600 | no | no |
+| low 5% below the prior close: cut to 0%, sold at that day's close | spec | -0.005 | -0.157 | no | -0.015 | -0.160 | +0.001 | -0.000 | no | 46.200 | 11.400 | no | no |
+| low 5% below the prior close: cut to 0%, sold at that day's close | realistic | -0.006 | -0.216 | no | -0.016 | -0.215 | +0.002 | -0.000 | no | 62.200 | 13.000 | no | no |
+| low 7% below the prior close: cut to 0%, sold at that day's close | spec | +0.008 | -0.000 | no | -0.002 | +0.000 | +0.008 | -0.000 | no | 84.200 | 8.800 | no | no |
+| low 7% below the prior close: cut to 0%, sold at that day's close | realistic | +0.009 | -0.000 | no | -0.002 | -0.000 | +0.009 | -0.000 | no | 90.800 | 11.400 | yes | no |
+| cuts wait 2 closes | spec | +0.008 | -1.893 | no | - | - | +0.004 | -3.459 | no | 74.800 | 0.000 | no | no |
+| cuts wait 2 closes | realistic | +0.015 | -1.840 | no | - | - | +0.011 | -3.486 | no | 89.000 | 0.000 | no | no |
+| cuts wait 3 closes | spec | +0.004 | -3.459 | no | +0.008 | -1.893 | -0.015 | -5.716 | no | 56.400 | 0.000 | no | no |
+| cuts wait 3 closes | realistic | +0.011 | -3.486 | no | +0.015 | -1.840 | -0.003 | -5.886 | no | 71.600 | 0.000 | no | no |
+| cuts wait 5 closes | spec | +0.054 | -5.438 | no | -0.015 | -5.716 | +0.054 | -5.062 | no | 99.200 | 0.000 | yes | no |
+| cuts wait 5 closes | realistic | +0.073 | -5.346 | no | -0.003 | -5.886 | +0.079 | -4.954 | no | 100.000 | 0.000 | yes | no |
+| increases wait 2 closes | spec | +0.016 | +0.543 | yes | - | - | +0.040 | -0.644 | no | 91.000 | 85.400 | yes | no |
+| increases wait 2 closes | realistic | +0.026 | +0.597 | yes | - | - | +0.055 | +1.140 | yes | 97.800 | 85.200 | yes | yes |
+| increases wait 3 closes | spec | +0.040 | -0.644 | no | +0.016 | +0.543 | +0.052 | +0.238 | yes | 99.000 | 19.200 | yes | no |
+| increases wait 3 closes | realistic | +0.055 | +1.140 | yes | +0.026 | +0.597 | +0.071 | +2.017 | yes | 100.000 | 89.200 | yes | yes |
+| increases wait 5 closes | spec | +0.078 | +0.404 | yes | +0.052 | +0.238 | +0.080 | +0.264 | yes | 100.000 | 77.200 | yes | yes |
+| increases wait 5 closes | realistic | +0.102 | +2.183 | yes | +0.071 | +2.017 | +0.108 | +2.085 | yes | 100.000 | 99.600 | yes | yes |
+| both wait 2 closes | spec | +0.021 | -1.708 | no | - | - | +0.058 | -1.977 | no | 91.600 | 1.400 | yes | no |
+| both wait 2 closes | realistic | +0.035 | -1.659 | no | - | - | +0.075 | -1.349 | no | 98.800 | 1.600 | yes | no |
+| both wait 3 closes | spec | +0.058 | -1.977 | no | +0.021 | -1.708 | +0.063 | -3.834 | no | 99.800 | 2.200 | yes | no |
+| both wait 3 closes | realistic | +0.075 | -1.349 | no | +0.035 | -1.659 | +0.086 | -3.729 | no | 100.000 | 8.600 | yes | no |
+| both wait 5 closes | spec | +0.151 | -4.936 | no | +0.063 | -3.834 | +0.115 | -5.844 | no | 100.000 | 0.600 | yes | no |
+| both wait 5 closes | realistic | +0.180 | -4.920 | no | +0.086 | -3.729 | +0.148 | -5.714 | no | 100.000 | 0.600 | yes | no |
+| flag level: a flag turning off waits 2 closes | spec | -0.022 | -3.276 | no | - | - | +0.002 | -0.108 | no | 1.200 | 2.200 | no | no |
+| flag level: a flag turning off waits 2 closes | realistic | -0.012 | -3.172 | no | - | - | +0.017 | +0.145 | yes | 3.800 | 2.200 | no | no |
+| flag level: a flag turning off waits 3 closes | spec | +0.002 | -0.108 | no | -0.022 | -3.276 | -0.024 | +0.251 | no | 55.200 | 28.000 | no | no |
+| flag level: a flag turning off waits 3 closes | realistic | +0.017 | +0.145 | yes | -0.012 | -3.172 | -0.006 | +0.511 | no | 95.200 | 83.400 | yes | no |
+| flag level: a flag turning off waits 5 closes | spec | +0.025 | +0.693 | yes | -0.024 | +0.251 | +0.081 | +1.816 | no | 97.200 | 86.600 | yes | no |
+| flag level: a flag turning off waits 5 closes | realistic | +0.047 | +0.933 | yes | -0.006 | +0.511 | +0.107 | +2.135 | no | 100.000 | 89.600 | yes | no |
+| flag level: a flag turning on waits 2 closes | spec | +0.015 | -1.231 | no | - | - | +0.030 | -0.468 | no | 99.000 | 3.400 | yes | no |
+| flag level: a flag turning on waits 2 closes | realistic | +0.019 | -1.556 | no | - | - | +0.038 | -0.528 | no | 99.800 | 3.200 | yes | no |
+| flag level: a flag turning on waits 3 closes | spec | +0.030 | -0.468 | no | +0.015 | -1.231 | +0.011 | -4.637 | no | 99.800 | 17.200 | yes | no |
+| flag level: a flag turning on waits 3 closes | realistic | +0.038 | -0.528 | no | +0.019 | -1.556 | +0.023 | -4.603 | no | 100.000 | 14.800 | yes | no |
+| flag level: a flag turning on waits 5 closes | spec | +0.054 | -5.902 | no | +0.011 | -4.637 | +0.054 | -11.460 | no | 100.000 | 0.200 | yes | no |
+| flag level: a flag turning on waits 5 closes | realistic | +0.069 | -5.814 | no | +0.023 | -4.603 | +0.073 | -11.362 | no | 100.000 | 0.600 | yes | no |
+| flag level: a flag change either way waits 2 closes | spec | +0.010 | -3.913 | no | - | - | +0.042 | -1.191 | no | 90.000 | 3.000 | yes | no |
+| flag level: a flag change either way waits 2 closes | realistic | +0.022 | -4.275 | no | - | - | +0.058 | -1.057 | no | 99.200 | 3.000 | yes | no |
+| flag level: a flag change either way waits 3 closes | spec | +0.042 | -1.191 | no | +0.010 | -3.913 | +0.052 | -1.085 | no | 100.000 | 10.400 | yes | no |
+| flag level: a flag change either way waits 3 closes | realistic | +0.058 | -1.057 | no | +0.022 | -4.275 | +0.072 | -0.776 | no | 100.000 | 11.200 | yes | no |
+| flag level: a flag change either way waits 5 closes | spec | +0.136 | -2.118 | no | +0.052 | -1.085 | +0.137 | -6.278 | no | 100.000 | 15.200 | yes | no |
+| flag level: a flag change either way waits 5 closes | realistic | +0.160 | -1.800 | no | +0.072 | -0.776 | +0.165 | -6.383 | no | 100.000 | 17.200 | yes | no |
+| 200% only within 5% of the 252-day high | spec | -0.010 | +1.290 | no | +0.003 | +1.290 | +0.007 | +1.290 | yes | 50.400 | 80.600 | no | no |
+| 200% only within 5% of the 252-day high | realistic | -0.011 | +1.308 | no | +0.003 | +1.267 | +0.009 | +1.308 | yes | 48.200 | 81.000 | no | no |
+| 200% only within 3% of the 252-day high | spec | -0.027 | +1.231 | no | -0.025 | +1.290 | -0.020 | +1.290 | no | 38.400 | 66.800 | no | no |
+| 200% only within 3% of the 252-day high | realistic | -0.031 | +0.873 | no | -0.032 | +1.308 | -0.020 | +1.267 | no | 34.000 | 66.200 | no | no |
+| 200% only within 10% of the 252-day high | spec | -0.009 | +0.091 | no | +0.002 | +1.290 | -0.001 | +1.195 | no | 46.800 | 86.200 | no | no |
+| 200% only within 10% of the 252-day high | realistic | -0.007 | -0.013 | no | +0.004 | +1.308 | +0.001 | +1.090 | yes | 47.800 | 4.600 | no | no |
+| 200% only after 10 closes in a row with at most one flag (spec 4.9) | spec | -0.013 | +1.432 | no | -0.002 | +1.432 | -0.001 | +1.432 | no | 46.200 | 90.800 | no | no |
+| 200% only after 10 closes in a row with at most one flag (spec 4.9) | realistic | -0.007 | +1.365 | no | +0.003 | +1.365 | +0.007 | +1.365 | yes | 41.400 | 91.800 | no | no |
+| fed funds down 0.25 in 21 sessions as a third gate leg | spec | -0.127 | -23.867 | no | -0.127 | -23.867 | -0.128 | -23.873 | no | 2.200 | 2.400 | no | no |
+| fed funds down 0.25 in 21 sessions as a third gate leg | realistic | -0.129 | -23.684 | no | -0.129 | -23.684 | -0.129 | -23.697 | no | 2.200 | 2.400 | no | no |
+| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | spec | -0.143 | -23.867 | no | -0.143 | -23.867 | -0.143 | -23.873 | no | 1.600 | 2.400 | no | no |
+| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | realistic | -0.145 | -23.684 | no | -0.145 | -23.684 | -0.145 | -23.697 | no | 1.800 | 2.400 | no | no |
 
 ## 18. Candidate or not
 
 - Candidate = all three lines hold on both accounts. A candidate is not adopted here. It would need a later, separately approved change.
 - 36 variants were tested. With that many, one or two can meet the lines by chance.
+- The same filter inside the spec's range, 'increases wait 3 closes': spec account d Sharpe +0.040, d drawdown -0.64, lines met: 2, 3; realistic account d Sharpe +0.055, d drawdown +1.14, lines met: 1, 2, 3.
+- The same wait on the six flags, 'flag level: a flag turning off waits 2 closes': spec account d Sharpe -0.022, d drawdown -3.28, lines met: none; realistic account d Sharpe -0.012, d drawdown -3.17, lines met: 2.
+- The same filter inside the spec's range, 'increases wait 2 closes': spec account d Sharpe +0.016, d drawdown +0.54, lines met: 1, 3; realistic account d Sharpe +0.026, d drawdown +0.60, lines met: 1, 2, 3.
+- The same wait on the six flags, 'flag level: a flag turning off waits 3 closes': spec account d Sharpe +0.002, d drawdown -0.11, lines met: none; realistic account d Sharpe +0.017, d drawdown +0.14, lines met: 1, 3.
 - 'increases wait 5 closes': spec section 9 item 6 says a flag change should persist 2 to 3 closes. This candidate waits 5 closes, outside that range, and filters the final target. Its status rests on both departures.
-- The same filter inside the spec's range, 'increases wait 2 closes': spec account d Sharpe -0.008, d drawdown -0.18, lines met: none; realistic account d Sharpe +0.003, d drawdown -0.19, lines met: 2.
-- The same filter inside the spec's range, 'increases wait 3 closes': spec account d Sharpe +0.024, d drawdown -0.36, lines met: 3; realistic account d Sharpe +0.041, d drawdown +0.65, lines met: 1, 3.
-- The same wait on the six flags, 'flag level: a flag turning off waits 5 closes': spec account d Sharpe +0.017, d drawdown +1.41, lines met: 1, 3; realistic account d Sharpe +0.040, d drawdown +1.64, lines met: 1, 3.
+- The same filter inside the spec's range, 'increases wait 2 closes': spec account d Sharpe +0.016, d drawdown +0.54, lines met: 1, 3; realistic account d Sharpe +0.026, d drawdown +0.60, lines met: 1, 2, 3.
+- The same filter inside the spec's range, 'increases wait 3 closes': spec account d Sharpe +0.040, d drawdown -0.64, lines met: 2, 3; realistic account d Sharpe +0.055, d drawdown +1.14, lines met: 1, 2, 3.
+- The same wait on the six flags, 'flag level: a flag turning off waits 5 closes': spec account d Sharpe +0.025, d drawdown +0.69, lines met: 1, 3; realistic account d Sharpe +0.047, d drawdown +0.93, lines met: 1, 3.
 
 | case | all three lines, spec account | all three lines, realistic account | candidate |
 | --- | --- | --- | --- |
@@ -711,8 +718,8 @@
 | cuts wait 2 closes | no | no | not a candidate |
 | cuts wait 3 closes | no | no | not a candidate |
 | cuts wait 5 closes | no | no | not a candidate |
-| increases wait 2 closes | no | no | not a candidate |
-| increases wait 3 closes | no | no | not a candidate |
+| increases wait 2 closes | no | yes | not a candidate |
+| increases wait 3 closes | no | yes | not a candidate |
 | increases wait 5 closes | yes | yes | candidate |
 | both wait 2 closes | no | no | not a candidate |
 | both wait 3 closes | no | no | not a candidate |
@@ -737,17 +744,29 @@
 
 - Only items that meet all three lines on at least one account are shown. The lines themselves are full-period lines; this table is for information.
 - 2005-17 and 2018-end, the two parts used in the spec's section 6.
+- The same filter inside the spec's range, 'increases wait 3 closes': spec account d Sharpe +0.040, d drawdown -0.64, lines met: 2, 3; realistic account d Sharpe +0.055, d drawdown +1.14, lines met: 1, 2, 3.
+- The same wait on the six flags, 'flag level: a flag turning off waits 2 closes': spec account d Sharpe -0.022, d drawdown -3.28, lines met: none; realistic account d Sharpe -0.012, d drawdown -3.17, lines met: 2.
+- The same filter inside the spec's range, 'increases wait 2 closes': spec account d Sharpe +0.016, d drawdown +0.54, lines met: 1, 3; realistic account d Sharpe +0.026, d drawdown +0.60, lines met: 1, 2, 3.
+- The same wait on the six flags, 'flag level: a flag turning off waits 3 closes': spec account d Sharpe +0.002, d drawdown -0.11, lines met: none; realistic account d Sharpe +0.017, d drawdown +0.14, lines met: 1, 3.
 - 'increases wait 5 closes': spec section 9 item 6 says a flag change should persist 2 to 3 closes. This candidate waits 5 closes, outside that range, and filters the final target. Its status rests on both departures.
-- The same filter inside the spec's range, 'increases wait 2 closes': spec account d Sharpe -0.008, d drawdown -0.18, lines met: none; realistic account d Sharpe +0.003, d drawdown -0.19, lines met: 2.
-- The same filter inside the spec's range, 'increases wait 3 closes': spec account d Sharpe +0.024, d drawdown -0.36, lines met: 3; realistic account d Sharpe +0.041, d drawdown +0.65, lines met: 1, 3.
-- The same wait on the six flags, 'flag level: a flag turning off waits 5 closes': spec account d Sharpe +0.017, d drawdown +1.41, lines met: 1, 3; realistic account d Sharpe +0.040, d drawdown +1.64, lines met: 1, 3.
+- The same filter inside the spec's range, 'increases wait 2 closes': spec account d Sharpe +0.016, d drawdown +0.54, lines met: 1, 3; realistic account d Sharpe +0.026, d drawdown +0.60, lines met: 1, 2, 3.
+- The same filter inside the spec's range, 'increases wait 3 closes': spec account d Sharpe +0.040, d drawdown -0.64, lines met: 2, 3; realistic account d Sharpe +0.055, d drawdown +1.14, lines met: 1, 2, 3.
+- The same wait on the six flags, 'flag level: a flag turning off waits 5 closes': spec account d Sharpe +0.025, d drawdown +0.69, lines met: 1, 3; realistic account d Sharpe +0.047, d drawdown +0.93, lines met: 1, 3.
 
 | case | account | part | return %/yr | vol % | Sharpe above cash | max drawdown % | d return | d Sharpe | d drawdown |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| increases wait 5 closes | spec | 2005-17 | 11.99 | 15.85 | 0.71 | -21.75 | -1.56 | -0.05 | -1.07 |
-| increases wait 5 closes | spec | 2018-end | 20.28 | 15.40 | 1.10 | -14.71 | +2.50 | +0.22 | +8.16 |
-| increases wait 5 closes | realistic | 2005-17 | 11.04 | 15.46 | 0.67 | -21.19 | -0.95 | -0.02 | -0.54 |
-| increases wait 5 closes | realistic | 2018-end | 19.10 | 15.21 | 1.05 | -15.01 | +2.97 | +0.24 | +8.32 |
+| increases wait 2 closes | spec | 2005-17 | 13.22 | 16.60 | 0.75 | -21.29 | -0.04 | +0.01 | -1.06 |
+| increases wait 2 closes | spec | 2018-end | 17.13 | 16.73 | 0.87 | -21.61 | +0.01 | +0.02 | +0.54 |
+| increases wait 2 closes | realistic | 2005-17 | 11.88 | 16.03 | 0.70 | -20.35 | +0.16 | +0.02 | -0.33 |
+| increases wait 2 closes | realistic | 2018-end | 15.78 | 16.55 | 0.81 | -22.03 | +0.31 | +0.04 | +0.60 |
+| increases wait 3 closes | spec | 2005-17 | 12.75 | 16.41 | 0.73 | -22.80 | -0.51 | -0.01 | -2.57 |
+| increases wait 3 closes | spec | 2018-end | 18.39 | 16.22 | 0.96 | -19.57 | +1.26 | +0.11 | +2.58 |
+| increases wait 3 closes | realistic | 2005-17 | 11.49 | 15.83 | 0.68 | -21.49 | -0.23 | +0.00 | -1.47 |
+| increases wait 3 closes | realistic | 2018-end | 17.12 | 16.05 | 0.90 | -20.00 | +1.64 | +0.13 | +2.63 |
+| increases wait 5 closes | spec | 2005-17 | 11.57 | 16.07 | 0.68 | -21.75 | -1.69 | -0.06 | -1.52 |
+| increases wait 5 closes | spec | 2018-end | 20.93 | 15.35 | 1.14 | -14.33 | +3.80 | +0.29 | +7.83 |
+| increases wait 5 closes | realistic | 2005-17 | 10.52 | 15.55 | 0.64 | -20.45 | -1.19 | -0.04 | -0.43 |
+| increases wait 5 closes | realistic | 2018-end | 19.76 | 15.15 | 1.09 | -13.88 | +4.29 | +0.32 | +8.75 |
 
 ## 20. Where the placebo versions landed
 
@@ -756,82 +775,82 @@
 
 | case | account | real Sharpe | placebo Sharpe 10th pct | placebo Sharpe median | placebo Sharpe 90th pct | placebos beaten on Sharpe % | real drawdown % | placebo drawdown median % |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| liquidity read 1 week(s) later | spec | 0.85 | 0.67 | 0.75 | 0.81 | 99.00 | -22.82 | -26.60 |
-| liquidity read 1 week(s) later | realistic | 0.78 | 0.58 | 0.67 | 0.73 | 99.60 | -23.29 | -27.23 |
-| liquidity read 1 week(s) later [whole cue shifted; for information, not line 3] | spec | 0.85 | 0.50 | 0.60 | 0.74 | 99.60 | -22.82 | -45.17 |
-| liquidity read 1 week(s) later [whole cue shifted; for information, not line 3] | realistic | 0.78 | 0.44 | 0.53 | 0.68 | 99.60 | -23.29 | -45.66 |
-| liquidity read 2 week(s) later | spec | 0.84 | 0.64 | 0.74 | 0.80 | 98.40 | -26.28 | -28.11 |
-| liquidity read 2 week(s) later | realistic | 0.77 | 0.56 | 0.66 | 0.72 | 99.20 | -26.68 | -28.91 |
-| liquidity read 2 week(s) later [whole cue shifted; for information, not line 3] | spec | 0.84 | 0.50 | 0.60 | 0.74 | 99.60 | -26.28 | -44.97 |
-| liquidity read 2 week(s) later [whole cue shifted; for information, not line 3] | realistic | 0.77 | 0.43 | 0.52 | 0.66 | 99.60 | -26.68 | -45.50 |
-| RSP/SPY below its 200-day mean as a seventh (slow) flag | spec | 0.86 | 0.71 | 0.76 | 0.82 | 96.80 | -23.06 | -22.87 |
-| RSP/SPY below its 200-day mean as a seventh (slow) flag | realistic | 0.80 | 0.65 | 0.70 | 0.76 | 97.80 | -23.50 | -23.33 |
-| RSP/SPY below its 200-day mean in place of the rotation flag | spec | 0.83 | 0.67 | 0.75 | 0.80 | 97.80 | -27.20 | -25.62 |
-| RSP/SPY below its 200-day mean in place of the rotation flag | realistic | 0.78 | 0.61 | 0.69 | 0.74 | 98.60 | -27.70 | -26.22 |
-| low 3% below the prior close: cut to 0%, sold at the trigger level | spec | 0.79 | 0.75 | 0.79 | 0.82 | 51.00 | -24.01 | -22.87 |
-| low 3% below the prior close: cut to 0%, sold at the trigger level | realistic | 0.71 | 0.65 | 0.69 | 0.73 | 70.20 | -24.74 | -23.33 |
-| low 4% below the prior close: cut to 0%, sold at the trigger level | spec | 0.78 | 0.77 | 0.80 | 0.83 | 17.20 | -25.98 | -22.87 |
-| low 4% below the prior close: cut to 0%, sold at the trigger level | realistic | 0.71 | 0.69 | 0.72 | 0.75 | 29.20 | -26.53 | -23.33 |
-| low 5% below the prior close: cut to 0%, sold at the trigger level | spec | 0.77 | 0.79 | 0.80 | 0.82 | 0.80 | -28.28 | -22.87 |
-| low 5% below the prior close: cut to 0%, sold at the trigger level | realistic | 0.70 | 0.71 | 0.73 | 0.75 | 2.00 | -28.67 | -23.33 |
-| low 7% below the prior close: cut to 0%, sold at the trigger level | spec | 0.78 | 0.79 | 0.81 | 0.82 | 0.80 | -24.74 | -22.87 |
-| low 7% below the prior close: cut to 0%, sold at the trigger level | realistic | 0.72 | 0.72 | 0.73 | 0.75 | 3.80 | -23.62 | -23.33 |
-| low 3% below the prior close: cut to 0%, sold at that day's close | spec | 0.77 | 0.75 | 0.79 | 0.82 | 32.60 | -22.78 | -22.87 |
-| low 3% below the prior close: cut to 0%, sold at that day's close | realistic | 0.70 | 0.66 | 0.70 | 0.73 | 53.40 | -23.41 | -23.33 |
-| low 4% below the prior close: cut to 0%, sold at that day's close | spec | 0.79 | 0.77 | 0.80 | 0.83 | 35.60 | -23.03 | -22.87 |
-| low 4% below the prior close: cut to 0%, sold at that day's close | realistic | 0.72 | 0.69 | 0.72 | 0.75 | 53.00 | -23.59 | -23.33 |
-| low 5% below the prior close: cut to 0%, sold at that day's close | spec | 0.80 | 0.79 | 0.80 | 0.82 | 46.80 | -23.05 | -22.87 |
-| low 5% below the prior close: cut to 0%, sold at that day's close | realistic | 0.73 | 0.71 | 0.73 | 0.75 | 58.80 | -23.46 | -23.33 |
-| low 7% below the prior close: cut to 0%, sold at that day's close | spec | 0.82 | 0.79 | 0.81 | 0.82 | 84.40 | -22.87 | -22.87 |
-| low 7% below the prior close: cut to 0%, sold at that day's close | realistic | 0.75 | 0.72 | 0.73 | 0.75 | 88.60 | -23.33 | -23.33 |
-| cuts wait 2 closes | spec | 0.84 | 0.79 | 0.81 | 0.82 | 99.40 | -24.13 | -22.91 |
-| cuts wait 2 closes | realistic | 0.78 | 0.73 | 0.74 | 0.75 | 100.00 | -24.49 | -23.36 |
-| cuts wait 3 closes | spec | 0.81 | 0.79 | 0.81 | 0.83 | 47.60 | -23.06 | -22.87 |
-| cuts wait 3 closes | realistic | 0.75 | 0.72 | 0.74 | 0.76 | 76.20 | -23.70 | -23.33 |
-| cuts wait 5 closes | spec | 0.85 | 0.79 | 0.82 | 0.84 | 97.80 | -27.61 | -22.90 |
-| cuts wait 5 closes | realistic | 0.81 | 0.72 | 0.75 | 0.78 | 100.00 | -28.07 | -23.33 |
-| increases wait 2 closes | spec | 0.80 | 0.80 | 0.81 | 0.82 | 20.80 | -23.05 | -22.87 |
-| increases wait 2 closes | realistic | 0.74 | 0.73 | 0.74 | 0.75 | 54.80 | -23.53 | -23.33 |
-| increases wait 3 closes | spec | 0.83 | 0.79 | 0.81 | 0.83 | 92.00 | -23.23 | -22.87 |
-| increases wait 3 closes | realistic | 0.78 | 0.72 | 0.74 | 0.76 | 99.40 | -22.68 | -23.33 |
-| increases wait 5 closes | spec | 0.87 | 0.79 | 0.81 | 0.84 | 98.20 | -21.75 | -22.88 |
-| increases wait 5 closes | realistic | 0.82 | 0.72 | 0.75 | 0.78 | 100.00 | -21.19 | -23.33 |
-| both wait 2 closes | spec | 0.83 | 0.79 | 0.81 | 0.83 | 96.60 | -23.81 | -23.03 |
-| both wait 2 closes | realistic | 0.78 | 0.72 | 0.74 | 0.76 | 99.80 | -24.19 | -23.49 |
-| both wait 3 closes | spec | 0.86 | 0.79 | 0.81 | 0.83 | 99.80 | -22.83 | -22.92 |
-| both wait 3 closes | realistic | 0.82 | 0.72 | 0.74 | 0.77 | 100.00 | -21.70 | -23.36 |
-| both wait 5 closes | spec | 0.94 | 0.78 | 0.82 | 0.85 | 100.00 | -22.74 | -22.97 |
-| both wait 5 closes | realistic | 0.90 | 0.72 | 0.75 | 0.79 | 100.00 | -22.48 | -23.35 |
-| flag level: a flag turning off waits 2 closes | spec | 0.77 | 0.80 | 0.81 | 0.82 | 0.20 | -24.39 | -22.87 |
-| flag level: a flag turning off waits 2 closes | realistic | 0.71 | 0.73 | 0.74 | 0.75 | 1.80 | -24.71 | -23.33 |
-| flag level: a flag turning off waits 3 closes | spec | 0.80 | 0.79 | 0.81 | 0.82 | 32.20 | -22.26 | -22.87 |
-| flag level: a flag turning off waits 3 closes | realistic | 0.75 | 0.72 | 0.74 | 0.75 | 89.20 | -22.48 | -23.33 |
-| flag level: a flag turning off waits 5 closes | spec | 0.83 | 0.79 | 0.81 | 0.82 | 90.40 | -21.46 | -22.87 |
-| flag level: a flag turning off waits 5 closes | realistic | 0.78 | 0.72 | 0.74 | 0.76 | 100.00 | -21.70 | -23.33 |
-| flag level: a flag turning on waits 2 closes | spec | 0.83 | 0.80 | 0.81 | 0.82 | 100.00 | -24.38 | -22.87 |
-| flag level: a flag turning on waits 2 closes | realistic | 0.77 | 0.73 | 0.74 | 0.75 | 100.00 | -24.87 | -23.33 |
-| flag level: a flag turning on waits 3 closes | spec | 0.82 | 0.79 | 0.81 | 0.82 | 97.40 | -23.63 | -22.87 |
-| flag level: a flag turning on waits 3 closes | realistic | 0.77 | 0.72 | 0.74 | 0.75 | 100.00 | -24.21 | -23.33 |
-| flag level: a flag turning on waits 5 closes | spec | 0.84 | 0.79 | 0.81 | 0.82 | 99.20 | -28.06 | -22.87 |
-| flag level: a flag turning on waits 5 closes | realistic | 0.79 | 0.72 | 0.74 | 0.76 | 100.00 | -28.44 | -23.33 |
-| flag level: a flag change either way waits 2 closes | spec | 0.82 | 0.80 | 0.81 | 0.82 | 89.00 | -24.71 | -22.87 |
-| flag level: a flag change either way waits 2 closes | realistic | 0.76 | 0.73 | 0.74 | 0.75 | 99.40 | -25.02 | -23.33 |
-| flag level: a flag change either way waits 3 closes | spec | 0.85 | 0.79 | 0.81 | 0.82 | 100.00 | -23.54 | -22.87 |
-| flag level: a flag change either way waits 3 closes | realistic | 0.80 | 0.72 | 0.74 | 0.75 | 100.00 | -23.88 | -23.33 |
-| flag level: a flag change either way waits 5 closes | spec | 0.90 | 0.79 | 0.81 | 0.83 | 100.00 | -24.27 | -22.87 |
-| flag level: a flag change either way waits 5 closes | realistic | 0.86 | 0.72 | 0.74 | 0.76 | 100.00 | -24.43 | -23.33 |
-| 200% only within 5% of the 252-day high | spec | 0.79 | 0.74 | 0.79 | 0.84 | 42.80 | -21.77 | -22.87 |
-| 200% only within 5% of the 252-day high | realistic | 0.72 | 0.67 | 0.73 | 0.77 | 41.60 | -22.17 | -23.33 |
-| 200% only within 3% of the 252-day high | spec | 0.77 | 0.74 | 0.79 | 0.85 | 33.40 | -21.77 | -22.87 |
-| 200% only within 3% of the 252-day high | realistic | 0.70 | 0.67 | 0.72 | 0.79 | 31.60 | -22.17 | -23.33 |
-| 200% only within 10% of the 252-day high | spec | 0.79 | 0.77 | 0.80 | 0.83 | 27.20 | -22.95 | -22.87 |
-| 200% only within 10% of the 252-day high | realistic | 0.72 | 0.70 | 0.73 | 0.77 | 28.20 | -23.48 | -23.33 |
-| 200% only after 10 closes in a row with at most one flag (spec 4.9) | spec | 0.81 | 0.74 | 0.79 | 0.84 | 69.60 | -21.57 | -21.77 |
-| 200% only after 10 closes in a row with at most one flag (spec 4.9) | realistic | 0.74 | 0.68 | 0.73 | 0.78 | 58.60 | -21.94 | -22.26 |
-| fed funds down 0.25 in 21 sessions as a third gate leg | spec | 0.68 | 0.77 | 0.81 | 0.81 | 1.80 | -45.80 | -22.87 |
-| fed funds down 0.25 in 21 sessions as a third gate leg | realistic | 0.61 | 0.70 | 0.74 | 0.74 | 2.00 | -46.23 | -23.33 |
-| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | spec | 0.66 | 0.76 | 0.80 | 0.80 | 1.00 | -45.80 | -22.87 |
-| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | realistic | 0.59 | 0.69 | 0.73 | 0.73 | 1.00 | -46.23 | -23.33 |
+| liquidity read 1 week(s) later | spec | 0.84 | 0.64 | 0.73 | 0.79 | 99.40 | -21.86 | -26.50 |
+| liquidity read 1 week(s) later | realistic | 0.77 | 0.56 | 0.65 | 0.70 | 99.80 | -22.36 | -27.17 |
+| liquidity read 1 week(s) later [whole cue shifted; for information, not line 3] | spec | 0.84 | 0.49 | 0.59 | 0.73 | 99.20 | -21.86 | -44.89 |
+| liquidity read 1 week(s) later [whole cue shifted; for information, not line 3] | realistic | 0.77 | 0.42 | 0.52 | 0.66 | 99.20 | -22.36 | -45.26 |
+| liquidity read 2 week(s) later | spec | 0.81 | 0.62 | 0.72 | 0.78 | 98.20 | -26.09 | -28.36 |
+| liquidity read 2 week(s) later | realistic | 0.74 | 0.54 | 0.63 | 0.69 | 99.00 | -26.64 | -29.07 |
+| liquidity read 2 week(s) later [whole cue shifted; for information, not line 3] | spec | 0.81 | 0.49 | 0.59 | 0.72 | 99.40 | -26.09 | -44.48 |
+| liquidity read 2 week(s) later [whole cue shifted; for information, not line 3] | realistic | 0.74 | 0.42 | 0.52 | 0.65 | 99.40 | -26.64 | -44.88 |
+| RSP/SPY below its 200-day mean as a seventh (slow) flag | spec | 0.84 | 0.69 | 0.75 | 0.81 | 97.80 | -22.35 | -21.86 |
+| RSP/SPY below its 200-day mean as a seventh (slow) flag | realistic | 0.79 | 0.63 | 0.69 | 0.75 | 99.40 | -22.80 | -22.32 |
+| RSP/SPY below its 200-day mean in place of the rotation flag | spec | 0.81 | 0.67 | 0.74 | 0.80 | 96.20 | -26.47 | -24.82 |
+| RSP/SPY below its 200-day mean in place of the rotation flag | realistic | 0.77 | 0.61 | 0.68 | 0.74 | 98.00 | -26.88 | -25.27 |
+| low 3% below the prior close: cut to 0%, sold at the trigger level | spec | 0.76 | 0.73 | 0.76 | 0.80 | 49.20 | -22.55 | -22.16 |
+| low 3% below the prior close: cut to 0%, sold at the trigger level | realistic | 0.69 | 0.63 | 0.67 | 0.71 | 68.40 | -23.23 | -22.63 |
+| low 4% below the prior close: cut to 0%, sold at the trigger level | spec | 0.76 | 0.75 | 0.77 | 0.80 | 21.00 | -24.81 | -22.16 |
+| low 4% below the prior close: cut to 0%, sold at the trigger level | realistic | 0.69 | 0.67 | 0.70 | 0.73 | 33.80 | -25.42 | -22.63 |
+| low 5% below the prior close: cut to 0%, sold at the trigger level | spec | 0.75 | 0.76 | 0.78 | 0.80 | 1.00 | -27.60 | -22.16 |
+| low 5% below the prior close: cut to 0%, sold at the trigger level | realistic | 0.68 | 0.69 | 0.71 | 0.72 | 3.80 | -28.10 | -22.63 |
+| low 7% below the prior close: cut to 0%, sold at the trigger level | spec | 0.76 | 0.77 | 0.78 | 0.80 | 0.80 | -24.32 | -22.16 |
+| low 7% below the prior close: cut to 0%, sold at the trigger level | realistic | 0.70 | 0.70 | 0.71 | 0.72 | 9.40 | -22.63 | -22.63 |
+| low 3% below the prior close: cut to 0%, sold at that day's close | spec | 0.75 | 0.73 | 0.76 | 0.80 | 29.00 | -22.07 | -22.16 |
+| low 3% below the prior close: cut to 0%, sold at that day's close | realistic | 0.67 | 0.64 | 0.67 | 0.71 | 48.40 | -22.63 | -22.63 |
+| low 4% below the prior close: cut to 0%, sold at that day's close | spec | 0.77 | 0.75 | 0.77 | 0.80 | 36.80 | -22.32 | -22.16 |
+| low 4% below the prior close: cut to 0%, sold at that day's close | realistic | 0.70 | 0.67 | 0.70 | 0.73 | 55.40 | -22.84 | -22.63 |
+| low 5% below the prior close: cut to 0%, sold at that day's close | spec | 0.78 | 0.76 | 0.78 | 0.80 | 46.20 | -22.31 | -22.16 |
+| low 5% below the prior close: cut to 0%, sold at that day's close | realistic | 0.71 | 0.69 | 0.71 | 0.72 | 62.20 | -22.85 | -22.63 |
+| low 7% below the prior close: cut to 0%, sold at that day's close | spec | 0.79 | 0.77 | 0.78 | 0.80 | 84.20 | -22.16 | -22.16 |
+| low 7% below the prior close: cut to 0%, sold at that day's close | realistic | 0.73 | 0.70 | 0.71 | 0.73 | 90.80 | -22.63 | -22.63 |
+| cuts wait 2 closes | spec | 0.79 | 0.77 | 0.78 | 0.80 | 74.80 | -24.05 | -22.16 |
+| cuts wait 2 closes | realistic | 0.73 | 0.70 | 0.72 | 0.73 | 89.00 | -24.47 | -22.63 |
+| cuts wait 3 closes | spec | 0.79 | 0.77 | 0.79 | 0.81 | 56.40 | -25.61 | -22.16 |
+| cuts wait 3 closes | realistic | 0.73 | 0.70 | 0.72 | 0.74 | 71.60 | -26.11 | -22.63 |
+| cuts wait 5 closes | spec | 0.84 | 0.76 | 0.79 | 0.82 | 99.20 | -27.59 | -22.30 |
+| cuts wait 5 closes | realistic | 0.79 | 0.70 | 0.72 | 0.75 | 100.00 | -27.98 | -22.68 |
+| increases wait 2 closes | spec | 0.80 | 0.77 | 0.78 | 0.80 | 91.00 | -21.61 | -22.16 |
+| increases wait 2 closes | realistic | 0.74 | 0.70 | 0.72 | 0.73 | 97.80 | -22.03 | -22.63 |
+| increases wait 3 closes | spec | 0.82 | 0.77 | 0.78 | 0.81 | 99.00 | -22.80 | -22.16 |
+| increases wait 3 closes | realistic | 0.77 | 0.70 | 0.72 | 0.74 | 100.00 | -21.49 | -22.63 |
+| increases wait 5 closes | spec | 0.86 | 0.76 | 0.79 | 0.82 | 100.00 | -21.75 | -22.50 |
+| increases wait 5 closes | realistic | 0.82 | 0.70 | 0.72 | 0.75 | 100.00 | -20.45 | -22.80 |
+| both wait 2 closes | spec | 0.80 | 0.77 | 0.79 | 0.80 | 91.60 | -23.86 | -22.28 |
+| both wait 2 closes | realistic | 0.75 | 0.70 | 0.72 | 0.74 | 98.80 | -24.29 | -22.75 |
+| both wait 3 closes | spec | 0.84 | 0.76 | 0.79 | 0.81 | 99.80 | -24.13 | -22.28 |
+| both wait 3 closes | realistic | 0.79 | 0.70 | 0.72 | 0.74 | 100.00 | -23.98 | -22.71 |
+| both wait 5 closes | spec | 0.93 | 0.76 | 0.79 | 0.82 | 100.00 | -27.09 | -22.64 |
+| both wait 5 closes | realistic | 0.90 | 0.70 | 0.73 | 0.76 | 100.00 | -27.55 | -23.00 |
+| flag level: a flag turning off waits 2 closes | spec | 0.76 | 0.78 | 0.78 | 0.79 | 1.20 | -25.43 | -22.16 |
+| flag level: a flag turning off waits 2 closes | realistic | 0.70 | 0.71 | 0.72 | 0.72 | 3.80 | -25.80 | -22.63 |
+| flag level: a flag turning off waits 3 closes | spec | 0.79 | 0.77 | 0.78 | 0.79 | 55.20 | -22.26 | -22.16 |
+| flag level: a flag turning off waits 3 closes | realistic | 0.73 | 0.70 | 0.72 | 0.73 | 95.20 | -22.48 | -22.63 |
+| flag level: a flag turning off waits 5 closes | spec | 0.81 | 0.77 | 0.78 | 0.80 | 97.20 | -21.46 | -22.16 |
+| flag level: a flag turning off waits 5 closes | realistic | 0.76 | 0.70 | 0.72 | 0.73 | 100.00 | -21.70 | -22.63 |
+| flag level: a flag turning on waits 2 closes | spec | 0.80 | 0.78 | 0.78 | 0.79 | 99.00 | -23.39 | -22.16 |
+| flag level: a flag turning on waits 2 closes | realistic | 0.74 | 0.71 | 0.72 | 0.72 | 99.80 | -24.19 | -22.63 |
+| flag level: a flag turning on waits 3 closes | spec | 0.81 | 0.77 | 0.78 | 0.79 | 99.80 | -22.62 | -22.16 |
+| flag level: a flag turning on waits 3 closes | realistic | 0.75 | 0.70 | 0.72 | 0.73 | 100.00 | -23.16 | -22.63 |
+| flag level: a flag turning on waits 5 closes | spec | 0.84 | 0.77 | 0.79 | 0.80 | 100.00 | -28.06 | -22.16 |
+| flag level: a flag turning on waits 5 closes | realistic | 0.79 | 0.70 | 0.72 | 0.73 | 100.00 | -28.44 | -22.63 |
+| flag level: a flag change either way waits 2 closes | spec | 0.79 | 0.77 | 0.78 | 0.79 | 90.00 | -26.07 | -22.16 |
+| flag level: a flag change either way waits 2 closes | realistic | 0.74 | 0.71 | 0.72 | 0.73 | 99.20 | -26.90 | -22.63 |
+| flag level: a flag change either way waits 3 closes | spec | 0.83 | 0.77 | 0.78 | 0.80 | 100.00 | -23.35 | -22.16 |
+| flag level: a flag change either way waits 3 closes | realistic | 0.77 | 0.70 | 0.72 | 0.73 | 100.00 | -23.69 | -22.63 |
+| flag level: a flag change either way waits 5 closes | spec | 0.92 | 0.76 | 0.78 | 0.80 | 100.00 | -24.27 | -22.16 |
+| flag level: a flag change either way waits 5 closes | realistic | 0.88 | 0.70 | 0.72 | 0.74 | 100.00 | -24.43 | -22.63 |
+| 200% only within 5% of the 252-day high | spec | 0.77 | 0.72 | 0.77 | 0.82 | 50.40 | -20.87 | -22.16 |
+| 200% only within 5% of the 252-day high | realistic | 0.71 | 0.66 | 0.71 | 0.76 | 48.20 | -21.32 | -22.63 |
+| 200% only within 3% of the 252-day high | spec | 0.76 | 0.72 | 0.77 | 0.83 | 38.40 | -20.92 | -22.16 |
+| 200% only within 3% of the 252-day high | realistic | 0.68 | 0.66 | 0.71 | 0.77 | 34.00 | -21.76 | -22.63 |
+| 200% only within 10% of the 252-day high | spec | 0.77 | 0.74 | 0.78 | 0.81 | 46.80 | -22.06 | -22.16 |
+| 200% only within 10% of the 252-day high | realistic | 0.71 | 0.68 | 0.71 | 0.74 | 47.80 | -22.64 | -22.63 |
+| 200% only after 10 closes in a row with at most one flag (spec 4.9) | spec | 0.77 | 0.73 | 0.77 | 0.82 | 46.20 | -20.72 | -21.18 |
+| 200% only after 10 closes in a row with at most one flag (spec 4.9) | realistic | 0.71 | 0.67 | 0.72 | 0.76 | 41.40 | -21.26 | -21.98 |
+| fed funds down 0.25 in 21 sessions as a third gate leg | spec | 0.66 | 0.75 | 0.78 | 0.79 | 2.20 | -46.02 | -22.16 |
+| fed funds down 0.25 in 21 sessions as a third gate leg | realistic | 0.59 | 0.68 | 0.72 | 0.72 | 2.20 | -46.31 | -22.63 |
+| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | spec | 0.64 | 0.73 | 0.76 | 0.77 | 1.60 | -46.02 | -22.16 |
+| fed funds down 0.25 in 21 sessions in place of the yield / Sahm leg | realistic | 0.57 | 0.66 | 0.70 | 0.70 | 1.80 | -46.31 | -22.63 |
 
 ## 21. Section 9 item 1 as written: does SPY lag liquidity?
 
@@ -865,7 +884,7 @@
 ## 22. Caveats
 
 - October 1987: SPY starts in 1993 and FRED's SP500 series covers ten years. The price rules were run on the VFINX fund's NAV instead (sections 5 to 5c). A fund NAV is a proxy: one price a day, no intraday low, and two capital-gain distributions that the series does not adjust for. Only the trend flag and the volatility exit were run for 1987. The 20.47% fall and the six closes of section 5d are stated figures.
-- Which price basis the trend flag is read on decides the 1987 result. The dividend-adjusted basis is the one the backtest uses.
+- Which price basis the trend flag is read on decides the 1987 result. NAV as published is the basis the backtest uses since Amendment 2.
 - The one-day arithmetic uses closes. Inside a session the fall can be deeper, and a broker can call margin inside the session. The deepest low against the prior close in `data/extra/SPY_ohlc.csv` is -11.87% on 2020-03-16. From 200% that leaves equity / position at 43.3%.
 - The 25%, 30% and 50% levels are examples. A broker can raise its requirement in a crisis without notice.
 - A 2x daily ETF is not modelled. It cannot get a margin call, and it resets its leverage every day.
