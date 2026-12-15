@@ -198,3 +198,19 @@ From `05-bootstrap.md` sections 2, 5 and 8.
 - No new experiment was added. The near-high cue and the RSP / SPY cue of the section 9 items still read dividend-adjusted closes. They are test cues, not rules of section 4.
 - The five-day 1987 replay was not run at 130%.
 - The re-run was not recomputed by an independent checker. The first run was.
+
+## Owner rulings, 15 December 2026 (cards Q-28, Q-29, Q-30, Q-31)
+
+This note was added on 15 December 2026. Nothing above it was changed.
+
+- **Q-28.** The owner accepted the recommendation: C2, C3 and C5 are not ruled for the results above. They stay "not a pass". The three wordings are to be fixed before the first review.
+- **Proposed wordings** are in `05-CRITERIA-NEXT-REVIEW.md`. In short:
+  - **C2:** block length 63 sessions, realistic account.
+  - **C3:** "best point" means strictly best on Sharpe above cash, realistic account; a tie is not "best"; parameters that a 20% move cannot change are left out of the count.
+  - **C5:** the metric is Sharpe above cash, realistic account. Return and drawdown are reported beside it.
+- **They apply from the next review only.** They do not re-judge the results of 14 and 15 December 2026. The verdict above stays REDUCE as written, by the two rules of the re-run section.
+- **`05-CRITERIA.md` is not edited.** The proposal is a separate file. It waits for the owner's confirmation.
+- The wordings were written after the December results were seen. That is a weakness. It is the reason they do not apply backwards.
+- **Q-29.** Default accepted: C10 passes as worded, and the October 1987 replay is reported beside it.
+- **Q-30.** The candidate "increases wait 5 closes" is dropped. No further work.
+- **Q-31.** No paid dividend source. The owner states that dividends before 1999 are not cross-checked and that the dividends for 1996 to 1998 are estimated. This was not verified here. Two results above start before 1999 and carry that flag: criterion C6 (1994 to 2004) and the C10 tail tests (SPY from 1993, the VFINX fund from 1980, October 1987). Their results files `05-history.md` and `05-tail-and-open-items.md` were made again on 15 December 2026 with the flag printed. No number changed.

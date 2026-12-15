@@ -1,4 +1,4 @@
-Baseline: the rules after Amendment 2 of 14 December 2026 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from its publication day). Run on 15 December 2026. The results on the baseline before Amendment 2 are in git history: `git show 04a8b14:.planning/phases/05-tail-and-open-items.md`.
+Baseline: the rules after Amendment 2 of 14 December 2026 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from its publication day). Run on 15 December 2026. The results on the baseline before Amendment 2 are in git history: `git show 04a8b14:.planning/phases/05-tail-and-open-items.md`. Made again on 15 December 2026 with `python robust_tail.py --markdown` to add the dividend flag of card Q-31 (dividends before 1999). No number changed. The two outputs differ only in the 7 flag lines.
 
 # Phase 5: the tail at 200% and the spec section 9 open items (ROB-10, ROB-11)
 
@@ -11,10 +11,12 @@ Baseline: the rules after Amendment 2 of 14 December 2026 (fed_easing reads WSHO
 - Spec account: spec section 4.8 (2 bp cost, margin at fed funds + 1.5%, reset to the target every day, no tax). Realistic account: the Phase 4 definition (5 bp cost, margin at fed funds + 2.5% on calendar days, cash at fed funds - 0.15%, 15% dividend withholding, positions drift between trades).
 - Sharpe above cash: mean daily return above fed funds, over the volatility of the daily return, per year.
 - No rule was changed. Every case that was run is in a table.
+- FLAG (card Q-31): this period starts before 1999. Dividends before 1999 are not cross-checked against a second source, and the dividends for 1996 to 1998 are estimated. That is the owner's statement of 15 December 2026. It was not verified here. No number was changed. In this file that is sections 1 to 6: SPY's record and the VFINX fund's record, from 1980-01-02 on. The owner also states that from 1999 on the free Alpha Vantage dividend data match Twelve Data on every date checked. That was not verified here either.
 - Random draws: 500 per section 9 item, seed 20261213.
 
 ## 1. One-day falls from 200% (C10)
 
+- FLAG (card Q-31): starts before 1999. Dividends before 1999 are not cross-checked; see "How to read this".
 - SPY falls: the five worst close-to-close falls in `data/SPY.csv`, 1993-01-29 to 2026-12-11, dividend-adjusted closes.
 - October 1987: FRED's daily SP500 series covers ten years only (the copy in `data/extra/` starts 2016-12-12), so it does not reach 1987. The first row uses the known close-to-close fall of the S&P 500 on 19 October 1987, 20.47%. It is a stated figure, not downloaded.
 - The VFINX row is downloaded: the worst one-day fall of the Vanguard 500 Index fund's NAV before SPY existed (`data/extra/VFINX.csv`, Twelve Data, 1980-01-02 on). It confirms the stated figure.
@@ -51,6 +53,7 @@ Baseline: the rules after Amendment 2 of 14 December 2026 (fed_easing reads WSHO
 
 ## 3. The five worst five-session SPY windows
 
+- FLAG (card Q-31): starts before 1999. Dividends before 1999 are not cross-checked; see "How to read this".
 - Windows that do not overlap, 1994-02-09 to 2026-12-11. The first year of SPY is left out because the volatility exit needs 262 sessions of history.
 - The last four columns show the real state at the close before the window. In the backtest the strategy was not at 200% at the start of any of them where the column shows less than 200. The backtest starts in 2005, so earlier windows show a dash.
 
@@ -146,6 +149,7 @@ Baseline: the rules after Amendment 2 of 14 December 2026 (fed_easing reads WSHO
 
 ## 4c. Every five-session SPY window: the worst account losses with the rules on schedule
 
+- FLAG (card Q-31): starts before 1999. Dividends before 1999 are not cross-checked; see "How to read this".
 - Sections 3 to 4b pick windows by SPY's own fall. That misses the worst account loss. The first two sessions are always held at 200%, so what counts is the fall of those two sessions, not SPY's five-session total.
 - Here every five-session window is replayed the same way: 8261 windows with a first session from 1994-02-09 to 2026-12-07. Start at 200% in the hypothetical zero-flag state, price rules only, 2-session lag, rules on schedule.
 - The table shows the five largest losses of the realistic account among windows that do not overlap. The largest loss of the spec account over all windows is 27.06% (window from 2020-03-11).
@@ -161,6 +165,7 @@ Baseline: the rules after Amendment 2 of 14 December 2026 (fed_easing reads WSHO
 
 ## 5. October 1987 on the fund's NAV: what the price rules read
 
+- FLAG (card Q-31): starts before 1999. Dividends before 1999 are not cross-checked; see "How to read this".
 - Data: `data/extra/VFINX.csv`, daily NAV of the Vanguard 500 Index fund (VFINX) from Twelve Data, 1980-01-02 to 2026-12-11. Made by `python robust_tail.py --fetch-fund`. A fund NAV is a proxy for SPY, which did not exist. It tracks the stated S&P 500 figures: see the one-day column.
 - The trend flag (close below its 200-day mean) and the volatility exit (10-day realized volatility above 2 times its 252-day median) are worked out with strategy.py's own functions, as for SPY.
 - Two price bases. NAV as published is the basis the backtest uses for SPY's price rules since Amendment 2 (price closes). Dividend-adjusted NAV was the basis before it. Both are shown because the two disagree on the trend flag at the close of 15 October 1987.
@@ -248,6 +253,7 @@ Baseline: the rules after Amendment 2 of 14 December 2026 (fed_easing reads WSHO
 
 ## 6. Criterion C10: measured values next to its lines
 
+- FLAG (card Q-31): starts before 1999. Dividends before 1999 are not cross-checked; see "How to read this".
 - C10 test: worst one-day and five-day SPY falls on record (including an October 1987 size day) from a zero-flag state. C10 pass: the one-day loss leaves equity above a 25% maintenance requirement; the five-day loss, with the rules acting on schedule, costs under 50% of the account. C10 fail: a one-day fall on record forces a sale.
 - The start is 200% at target, as the criterion says. The drifted start is in section 1 for information.
 - Five-day value: the worst account loss over every five-session window (section 4c), not only over the windows with the largest SPY fall.
@@ -883,6 +889,7 @@ Baseline: the rules after Amendment 2 of 14 December 2026 (fed_easing reads WSHO
 
 ## 22. Caveats
 
+- FLAG (card Q-31): this period starts before 1999. Dividends before 1999 are not cross-checked against a second source, and the dividends for 1996 to 1998 are estimated. That is the owner's statement of 15 December 2026. It was not verified here. No number was changed. In this file that is sections 1 to 6: SPY's record and the VFINX fund's record, from 1980-01-02 on. Sections 7 to 21 are on 2005 to 2026 and are not flagged.
 - October 1987: SPY starts in 1993 and FRED's SP500 series covers ten years. The price rules were run on the VFINX fund's NAV instead (sections 5 to 5c). A fund NAV is a proxy: one price a day, no intraday low, and two capital-gain distributions that the series does not adjust for. Only the trend flag and the volatility exit were run for 1987. The 20.47% fall and the six closes of section 5d are stated figures.
 - Which price basis the trend flag is read on decides the 1987 result. NAV as published is the basis the backtest uses since Amendment 2.
 - The one-day arithmetic uses closes. Inside a session the fall can be deeper, and a broker can call margin inside the session. The deepest low against the prior close in `data/extra/SPY_ohlc.csv` is -11.87% on 2020-03-16. From 200% that leaves equity / position at 43.3%.

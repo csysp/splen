@@ -487,6 +487,23 @@ def test_real_output_renders_in_both_forms(real_sections):
     assert "nan" not in markdown.lower().replace("finance", "")
 
 
+def test_results_that_start_before_1999_carry_the_dividend_flag(real_sections):
+    """Card Q-31, owner ruling of 15 December 2026: dividends before 1999 are not cross-checked and 1996 to
+    1998 are estimated (the owner's statement). Every "before 2005" result starts in 1994, so the flag is
+    printed with each of them, on the console and in the results file. The other-asset sections start in 2005."""
+    assert "1996 to 1998 are estimated" in rh.DIVIDEND_FLAG and "not cross-checked" in rh.DIVIDEND_FLAG
+    assert "owner's statement" in rh.DIVIDEND_FLAG and "not verified here" in rh.DIVIDEND_FLAG
+    flagged = [s.title for s in real_sections if any("FLAG (card Q-31)" in note for note in s.notes)]
+    assert flagged == ["How to read this", "3. Before 2005: results, spec account",
+                       "4. Before 2005: results, realistic account", "5. Before 2005: calendar years, spec account",
+                       "6. Criterion C6", "6b. Sensitivity: rotation flag off until its mean is complete",
+                       "What could not be done, and other caveats"]
+    for form in (rh.render_text(real_sections), rh.render_markdown(real_sections, rh.TITLE)):
+        assert form.count("FLAG (card") == 7
+    path = os.path.join(os.path.dirname(os.path.abspath(rh.__file__)), ".planning", "phases", "05-history.md")
+    assert open(path).read().count("FLAG (card Q-31)") == 7                 # the committed results file has it
+
+
 # ------------------------------------------------------------------ added after the review of 14 December 2026
 ROTATION_FUNDS = strategy.CYCLICALS + strategy.DEFENSIVES
 LATE_SECTORS = 500        # the made-up sector funds start on this session (500: the padded flag moves the target)

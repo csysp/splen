@@ -21,7 +21,7 @@ value on a day counts as off; the denominators stay 7 and 8. weekly_watch.py and
 
 The eighth signal exists only from the first day a 12-week change can be computed from
 data/factset/estimates.csv (30 November 2018; the estimates start in September 2018). Before that day it is
-not counted, so the score there is the 7-signal score and revenue_raised is UNVALIDATED before then: the
+off, and revenue_raised is UNVALIDATED before then: the
 2007 to 2018 tops in the event study say nothing about it (spec checklist, last item). On a later day
 with no usable estimate (unknown 12-week change, or a newest report more than 13 days old) the
 signal counts as off, as the hedging signal does. Without a usable estimates file revenue_raised is not

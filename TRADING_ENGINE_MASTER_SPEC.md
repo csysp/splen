@@ -162,6 +162,18 @@ Decided by the owner on 14 December 2026 ("Move to 12 weeks", card Q-34 in `.pla
 - **Reading on 2026-12-11:** unchanged at +0.9 points, 9.1% to 10.0%, "Raised 0.25–1 pt". The earlier report is now the one of 18 September 2026, not 11 September. Both gave 9.1%.
 - **Names:** the code and the tracker output say `rev12` where they said `rev13`.
 
+## Amendment 4 (15 December 2026): the spec is frozen as version 1.0; owner rulings of 15 December
+
+Decided by the owner on 15 December 2026 (cards Q-05, Q-06, Q-07, Q-32, Q-34, Q-38 and Q-39 in `.planning/OPEN-QUESTIONS.md`). The text below the amendment blocks is unchanged. Where it disagrees with this block, this block wins. Amendments 1 to 3 stay in force. No threshold or window of section 4 changes. The backtest is not touched: `python report.py` on 15 December 2026 still gives 14.82% a year and −22.16%.
+
+- **Frozen (Q-07).** This spec is version 1.0. From now on every change to a rule or to its wording is a new block like this one: dated, numbered, placed after the last amendment. The body is not edited. A hand override of the tracker's target is logged in the ledger as an override. That includes the choice of 130% after a D11 prompt. The ledger is built in Phase 6 (card Q-20).
+- **Volatility exit and a new re-entry (Q-06).** A new re-entry may fire while the volatility exit is on, and the target is then the re-entry floor of 100%. This is the rule as coded. D6 is read that way. No code change.
+- **Track record (Q-05).** The clean live track record starts on 14 December 2026. Rows before that day stay labelled replay. The $100,000 start on 1 June 2026 (D14) stays as the start of the paper run.
+- **Top-risk score and the D11 prompt (Q-38).** The "3 or more" of D11 is judged on the 7 original signals of section 5.1. `revenue_raised` is reported separately. The score is shown as "x/7 (y/8)": x counts the 7, y adds `revenue_raised`. A signal that could not be evaluated counts as off and is named. `revenue_raised` joins the threshold only after it has been through the 2005 to 2026 event study. Where section 5.1 gives the score as 0 to 8, read this.
+- **NFCI as published in the tracker (Q-39).** The publication lag stays at 5 days. When the week that is due is not yet in the release in force at the last close, the tracker carries the last published value forward and still gives a signal, with a warning. The limit is 12 calendar days, counted from the date of that release to the date of the last close. Past 12 days there is no signal. The download-age check of a live run is unchanged. This replaces "its newest release is behind" in the Amendment 1 list of stops. Reverse repo: one missing value is allowed and the last value is carried forward, as coded. Details: `docs/STALE-DATA-PROTOCOL.md`.
+- **Revenue look-back, wording (Q-34).** The owner's wording: the report dated 84 days earlier, or the nearest earlier report within 14 days if that one is missing. Amendment 3 already says this (84 to 98 days). Two details of Amendment 3 stay: the days are counted between the Fridays of the two weeks, and a report that leaves out the year is passed over like a missing one. No code change.
+- **`macro5.py` (Q-32).** The five-level gauge no longer applies revenue caps. Its `rev` argument is accepted and ignored, as D16 requires. The file is still context only and is not used by the tracker.
+
 ---
 
 ## 1. Summary of decisions

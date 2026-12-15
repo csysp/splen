@@ -119,8 +119,11 @@ def test_the_rules_do_not_import_the_revenue_reader():
     assert "strategy" not in open(revenue_estimates.__file__).read().replace("strategy.py", "")
 
 
-def test_top_risk_score_of_three_does_not_change_the_target(near_high, monkeypatch):
-    """D11: a score of 3 or more is a prompt for the owner. The target stays at 200%."""
+def test_three_of_8_signals_with_two_of_7_gives_no_prompt_and_does_not_change_the_target(near_high, monkeypatch):
+    """D11 and the owner ruling of 15 December 2026 (card Q-38). A whole run, nothing forced: two of the 7
+    original signals come on (narrow, complacent) and revenue_raised is on. That is 3 of 8 and 2 of 7. The
+    score is 2, there is no judgment prompt, and the target stays at 200% with the same order.
+    (Before the ruling this run had a score of 3. The prompt at 3 of 7 is tested in tests/test_tracker.py.)"""
     status, base = run_tracker(near_high, since=NEAR_HIGH_PREV, today=NEAR_HIGH_DAY)
     assert base["top_risk"]["near_52w_high"] is True
     assert base["target_exposure_pct"] == 200
@@ -133,10 +136,14 @@ def test_top_risk_score_of_three_does_not_change_the_target(near_high, monkeypat
     monkeypatch.setattr(ww, "cboe_index_pc", put_call(1.5, 0.8))
     status, out = run_tracker(near_high, since=NEAR_HIGH_PREV, today=NEAR_HIGH_DAY, use_cboe=True)
     assert status == 0
-    assert out["top_risk"]["signals"]["narrow"] is True
-    assert out["top_risk"]["score"] >= 3
-    assert out["top_risk"]["score"] > base["top_risk"]["score"]
+    top = out["top_risk"]
+    assert top["signals"]["narrow"] is True and top["signals"]["complacent"] is True and top["revenue_raised"] is True
+    assert [name for name, on in top["signals"].items() if on] == ["narrow", "complacent"]
+    assert top["score"] == 2 and top["score_of_8"] == 3 and top["score_text"] == "2/7 (3/8)"
+    assert top["score"] > base["top_risk"]["score"]
+    assert "d11_judgment_prompt" not in out and "d11_judgment_prompt" not in base
     assert out["target_exposure_pct"] == 200
+    assert out["order_for_next_close"] == base["order_for_next_close"]
     assert trading_part(out) == trading_part(base)
 
 
@@ -161,6 +168,53 @@ def test_rule_inputs_do_not_include_context_data():
                       "dgs2", "sahm", "vix_median", "baa_mean", "signal_spy"}
     assert not set(ww.REGIME_LAGS) & set(ww.RULE_SERIES)
     assert not set(ww.REGIME_LAGS) & set(S.FRED_LAG_DAYS)
+
+
+def test_toprisk_and_the_tracker_judge_the_score_on_the_same_7_signals():
+    """Owner ruling of 15 December 2026 (card Q-38): the score held against 3 counts the 7 original signals.
+    revenue_raised is reported separately, as the y of "x/7 (y/8)". toprisk.py (and paper.py, which uses its
+    functions) counts as weekly_watch.py does."""
+    import toprisk
+    assert toprisk.ORIGINAL_SIGNALS == ww.TOP_RISK_JUDGED and len(ww.TOP_RISK_JUDGED) == 7
+    assert [toprisk.REPORTED_ONLY] == ww.TOP_RISK_REPORTED_ONLY == ["revenue_raised"]
+    days = pd.bdate_range("2026-01-05", periods=4)
+    sig = pd.DataFrame(False, index=days, columns=toprisk.ORIGINAL_SIGNALS + ["revenue_raised"])
+    sig.loc[days[0], ["credit", "defensive", "revenue_raised"]] = True          # 2 of 7, 3 of 8
+    sig.loc[days[1], ["credit", "defensive", "breadth"]] = True                 # 3 of 7, 3 of 8
+    sig.loc[days[2], ["credit", "defensive", "breadth", "revenue_raised"]] = True    # 3 of 7, 4 of 8, not near
+    sig.loc[days[3], ["revenue_raised"]] = True                                 # 0 of 7, 1 of 8
+    near = pd.Series([True, True, False, True], index=days)
+    s7, s8 = toprisk.score_of_7(sig, near), toprisk.score_of_8(sig, near)
+    assert list(s7) == [2, 3, 0, 0] and list(s8) == [3, 3, 0, 1]
+    assert [toprisk.score_text(a, b) for a, b in zip(s7, s8)] == ["2/7 (3/8)", "3/7 (3/8)", "0/7 (0/8)", "0/7 (1/8)"]
+    assert list(s7 >= 3) == [False, True, False, False]            # the first day: 3 of 8 is not a high score
+    without = sig.drop(columns="revenue_raised")                   # no estimates file, or --no-revenue
+    assert list(toprisk.score_of_8(without, near)) == list(toprisk.score_of_7(without, near)) == [2, 3, 0, 0]
+    source = open(toprisk.__file__).read()
+    assert "score = score_of_7(s, near)" in source                 # what score_frame returns, and paper.py prints
+    paper = open(os.path.join(os.path.dirname(toprisk.__file__), "paper.py")).read()
+    assert "TR.score_of_8(_sig, _near)" in paper and "TR.score_text(TOPSCORE.loc[last], TOPSCORE8.loc[last])" in paper
+
+
+def test_macro5_ignores_revenue():
+    """Card Q-32, owner ruling of 15 December 2026, spec D16: "Do not use revenue to cap the macro gauge".
+    level_row still takes rev and gives the same level with any revenue input. Only the level function is
+    tested: the script part of macro5.py reads files that are not in this repository."""
+    import itertools
+    import macro5
+    bad = {"ntm_growth": -0.10, "ttm_yoy": -0.05, "rev4w": -0.02}          # was: no better than ORANGE
+    weak = {"ntm_growth": 0.01, "ttm_yoy": 0.08, "rev4w": -0.01}           # was: no better than YELLOW
+    thin = {"ntm_growth": 0.02, "ttm_yoy": 0.02, "rev4w": 0.0}             # was: DARK GREEN not allowed
+    seen = set()
+    for q, pending, gauge, g, chg, i_up in itertools.product(
+            ["Goldilocks", "Reflation", "Deflation", "Stagflation"], [None, "Deflation"], ["GREEN", "AMBER", "RED"],
+            [-0.5, 0.0, 0.5], [-0.1, 0.1], [False, True]):
+        plain = macro5.level_row(q, pending, gauge, g, chg, g > 0, i_up)
+        seen.add(plain)
+        for rev in (bad, weak, thin, {}, None):
+            assert macro5.level_row(q, pending, gauge, g, chg, g > 0, i_up, rev=rev) == plain
+    assert seen == set(macro5.ORDER)                                   # all five levels were reached
+    assert macro5.level_row("Goldilocks", None, "GREEN", 0.5, 0.1, True, False, rev=bad) == "DARK GREEN"
 
 
 def test_toprisk_study_without_options_is_the_strategy(synthetic_dir, repo_on_synthetic):

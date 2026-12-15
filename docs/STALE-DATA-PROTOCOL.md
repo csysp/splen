@@ -2,6 +2,8 @@
 
 Owner decision of 14 December 2026 (card Q-19): "setup strict stale data protocols". This page is the protocol. The code is `weekly_watch.py`. The tests are in `tests/test_tracker.py`.
 
+Owner ruling of 15 December 2026 (card Q-39, spec Amendment 4): the NFCI keeps its 5-day publication lag, and the last published value is carried forward for up to 12 calendar days. The reverse-repo limit stays at 1, carried forward. The section "NFCI as published" below has the rule and its measuring points.
+
 ## The rule in one paragraph
 
 The tracker prints a target only when every rule input is the newest one that the rules read at the last close. If one check fails, it prints no target and no order. No option gives `"status": "ok"` from inputs that failed a check. The option `--allow-stale` was removed on 14 December 2026.
@@ -62,7 +64,7 @@ The exit status is 1. The output is still valid JSON:
 | DFF | FRED | The same | 0 | None. The rate stands still for months | No signal |
 | RRPONTSYD | FRED | The same | 1 at the end, and 1 inside the window | None. The balance stands still for weeks | No signal past the limit |
 | WSHOSHO, WTREGEN (Wednesday level) | FRED | The Wednesday two days or more before the last close. Also: rows 7 days apart, from 140 days before the window | 0 | None. Weekly | No signal |
-| NFCI as published | `data/vintage/NFCI.csv` (ALFRED) | The week ending on the Friday five days or more before the last close | 0 | None. Weekly | No signal |
+| NFCI as published | `data/vintage/NFCI.csv` (ALFRED) | The week ending on the Friday five days or more before the last close, in the release in force at the last close | 0. A missing week is carried: see the next column | None. Weekly | Signal with a warning while the release in force is at most 12 calendar days old at the last close. Past 12 days: no signal |
 | NFCI, today's revised history | FRED | Checked only when the price window starts before the first release on file (25 May 2011): the Friday five days before the last close | 0 | None | No signal |
 | Sahm value | FRED | Every month that has a publication day on or before the last close. Also, by a calendar that reads neither file: every month up to the newest one that is due. A month is due by the close of the 11th of the next month | 0 | None. Monthly | No signal |
 | Sahm publication days | `data/vintage/SAHMREALTIME_dates.csv` (ALFRED), `data/events.json` | Every Sahm value in the FRED file has its day on file | 0 | None | No signal |
@@ -95,12 +97,28 @@ Every number here comes from `data/` as downloaded on 13 December 2026. The scri
 
 **Weekly FRED series. Limit 0 (unchanged).** WSHOSHO and WTREGEN are Wednesday levels, read two days later.
 
-**NFCI as published. Limit 0, asked for 5 days after the week's Friday (unchanged, card Q-25).**
+**NFCI as published. Asked for 5 days after the week's Friday; carried forward for up to 12 calendar days (owner ruling of 15 December 2026, card Q-39).**
 
-- Of the 808 releases on file, 691 came on a Wednesday (5 days after the week's Friday) and 117 on a Thursday (6 days).
-- The check asks for the week 5 days after its Friday. That is the lag the backtest uses and the default on card Q-25: fail closed.
-- Cost: at the close of a Wednesday before a Thursday release the week is not there and the tracker stops. That was 8 of the last 320 closes: 15 October and 12 November 2025, 21 January, 18 February, 27 May, 9 September, 14 October and 11 November 2026 (test `test_replay_of_the_last_320_real_sessions_stops_only_before_a_thursday_nfci_release`). A run on the next day passes. A Saturday run is not affected.
-- On 14 December 2026 this check was loosened to 6 days for some hours. That was not an owner decision and it let a mid-week replay read last week's release when this week's was out (review finding P-07). It was put back to 5 on 15 December 2026. Card Q-39 keeps the question open.
+- The check asks for the week 5 days after its Friday. That is the lag the backtest uses and the default on card Q-25. It did not change.
+- **Release dates on file** (`data/vintage/NFCI.csv`, 808 releases from 25 May 2011 to 9 December 2026, counted on 15 December 2026 with a scratch script, see "Stops on real data"): 691 came on a Wednesday, 5 days after the week's Friday. 117 came on a Thursday, 6 days after. None came on another weekday.
+- **"Wednesday, or Thursday after a holiday".** Of the 117 Thursday releases, 116 are in a week with a federal holiday on its Monday, Tuesday or Wednesday. The other one is 6 January 2022; the holiday there was the Friday before (31 December 2021). Two Wednesday releases came in a week with such a closed day: 6 July 2011 (Monday 4 July) and 5 December 2018 (the day of mourning). So the rule of thumb fits the data with three exceptions. The tracker does not use it. It reads only the release dates in the file.
+- Releases are 6, 7 or 8 days apart in 804 of 807 steps. The three longer steps are the weeks the Chicago Fed skipped: 14 days to 7 November 2012, 13 days to 8 January 2020 and 22 days to 5 January 2023.
+- **The carry rule and its measuring points.**
+  - **Last close:** the last session that has closed by the run (`data_checks.last_session_closed`).
+  - **Release in force:** the newest release in the file that is dated on or before the last close. This is the release the finance flag of the last close reads. A release counts from the close of its release day (Amendment 1). A release dated after the last close is not in force at that close, even when it is in the file.
+  - **Week that is due:** the last week whose Friday is 5 days or more before the last close.
+  - **Carried:** the release in force does not hold the week that is due. The flag then reads the last published value. The backtest does the same on such a day.
+  - **Age:** the calendar days from the date of the release in force to the date of the last close. Both are dates; no hour is used. A release of Wednesday 2 December is 7 days old at the close of Wednesday 9 December.
+  - **Limit:** `NFCI_CARRY_MAX_DAYS = 12`. Carried and age 12 or less: the signal is printed. Carried and age 13 or more: no signal.
+  - One more condition: the release in force must have held the week that was due on its own release day. A release that was already behind when it came out is a damaged file. It is not carried.
+- **What the output says.** `data_checks.nfci_carried_forward` is always there: `carried` (true or false), `release_in_force`, `last_week_in_release`, `weeks_not_yet_on_file`, `release_age_days_at_last_close` and `limit_days`. When a value was carried, `warnings` also has one line that starts with "NFCI carried forward". With `--revised-nfci` the field is `null`: the vintage file is not read.
+- **The download-age check still applies.** A live run still needs the vintage file to have been fetched after the last close and at most 24 hours before the run. So in a live run "not yet on file" means "ALFRED did not have it when the file was fetched".
+- **What this costs.** A replay has no download-age check. In a replay, a file that lacks one release passes with the warning for up to 12 days. Before the ruling it stopped. Example on the test data: with the release of 9 December 2026 removed, a run for the close of 11 December reads the release of 2 December (9 days old) and prints a signal with the warning. With the release of 2 December removed too, the release of 25 November is 16 days old and the run stops (test `test_a_vintage_file_one_release_behind_is_carried_with_a_warning_and_two_behind_fails`).
+- **The rule on every close since the first release** (3,911 SPY closes from 25 May 2011 to 11 December 2026; the checks alone, each close read with the releases dated on or before it; scratch script `carry_history.py`, see "Stops on real data"): 126 closes carry a value. 112 of them are Wednesdays. On 119 the release is 6 to 12 days old and the signal is printed (105 of them at 7 days). On 7 it is 13 to 21 days old and there is no signal: 6 November 2012, and 27 December 2022 to 4 January 2023. Those are two of the three skipped weeks. In the third (January 2020) the release was 12 days old at the last close before the next one, so the signal was printed. On a close where nothing is carried the release is at most 6 days old.
+- **Before the ruling** the tracker stopped at the close of a Wednesday before a Thursday release. That was 8 of the last 320 closes: 15 October and 12 November 2025, 21 January, 18 February, 27 May, 9 September, 14 October and 11 November 2026. Those 8 runs now print a signal and carry a release that is 7 days old.
+- On 14 December 2026 this check was loosened to 6 days for some hours. That was not an owner decision (review finding P-07). It was put back to 5 on 15 December 2026. The lag is still 5.
+
+**Reverse repo (RRPONTSYD). Limit 1, carried forward (confirmed by the owner on 15 December 2026, card Q-39).** One missing value at the end of the file, and one inside the window, pass. The rules then read the last value on file: `strategy.asof` carries the latest public value forward, in the backtest and in the tracker. A blank row in the FRED file is dropped before that, so it is never read as zero. Zero is used only for days before the series starts. More than one missing value at the end of the file, or more than one inside the window, stops the tracker.
 
 **Sahm. Limit 0 (was 1 release).**
 
@@ -151,7 +169,7 @@ Every number here comes from `data/` as downloaded on 13 December 2026. The scri
 
 ## What the output names
 
-`data_as_of` gives the last date of every input: each price file, each FRED series, the NFCI release and its last week, the newest Sahm publication day, Cboe and FactSet. `data_checks` gives the run date, live or replay, the last close and the download-age result.
+`data_as_of` gives the last date of every input: each price file, each FRED series, the NFCI release and its last week, the newest Sahm publication day, Cboe and FactSet. `data_checks` gives the run date, live or replay, the last close, the download-age result and `nfci_carried_forward` (was the NFCI value of the last close carried, from which release, and how old that release is).
 
 ## Stops on real data
 
@@ -171,7 +189,9 @@ Every number here comes from `data/` as downloaded on 13 December 2026. The scri
 - The Sahm calendar cannot see a value that is missing between its publication day and the 11th of the month.
 - A row on a day that is not a session is caught only at the end of the price file, not inside the window.
 - A new special closure of the exchange (a day of mourning, a storm) stops the tracker until the date is added to `SPECIAL_CLOSURES`. A late jobs report stops it until the month is added to `SAHM_LATE_REPORTS`.
-- A mid-week run at the close of a Wednesday before a Thursday NFCI release stops (card Q-39).
+- A run for the close of a Wednesday before a Thursday NFCI release no longer stops. It carries last week's release and says so (owner ruling of 15 December 2026, card Q-39).
+- In a replay a vintage file that lacks its newest release passes with a warning for up to 12 days. In a live run the download-age check stands against an old file.
+- After a week the Chicago Fed skips, the tracker gives no signal from the 13th day after the last release until the next release. On the history on file that would have been 7 closes.
 - The fetch time in the manifest is not proof. The file can be edited, and only the NFCI vintage file is compared with its checksum.
 - A live run today on `data/` gives no signal: the manifest there has no fetch time for the price and FRED files. `python fetch_data.py --refresh` writes them.
 - Spec section 7, steps 2 and 3, as written give no signal: a price folder that the task fills itself has no manifest. The README names the two commands that work. The task prompt is outside the repository (card Q-22).

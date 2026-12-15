@@ -927,6 +927,28 @@ def test_evaluate_and_every_table_and_both_renderings(ctx):
     assert "could not be run" not in markdown and "assumed:" not in markdown
     assert "## 4c. Every five-session SPY window" in markdown and "## 5b. October 1987 replayed" in markdown
     assert "not a candidate" in markdown or "| candidate |" in markdown
+    # card Q-31: the dividend flag is printed exactly when the price records start before 1999
+    before_1999 = rt.tail_first_day(ctx) < rt.DIVIDEND_FLAG_FROM
+    assert ("FLAG (card Q-31)" in markdown) == before_1999 and ("FLAG (card Q-31)" in text) == before_1999
+
+
+def test_dividend_flag_for_periods_that_start_before_1999():
+    """Card Q-31, owner ruling of 15 December 2026: a result whose period starts before 1999 is flagged.
+    Sections 1 to 6 read SPY from 1993 and the fund from 1980; the committed results file carries the flag."""
+    assert rt.dividend_flag("1998-12-31") == [rt.DIVIDEND_FLAG_SHORT]
+    assert rt.dividend_flag("1980-01-02", short=False) == [rt.DIVIDEND_FLAG]
+    assert rt.dividend_flag("1999-01-04") == [] and rt.dividend_flag("2005-01-03", short=False) == []
+    assert "1996 to 1998 are estimated" in rt.DIVIDEND_FLAG and "not cross-checked" in rt.DIVIDEND_FLAG
+    assert "owner's statement" in rt.DIVIDEND_FLAG and "not verified here" in rt.DIVIDEND_FLAG
+    path = os.path.join(os.path.dirname(os.path.abspath(rt.__file__)), ".planning", "phases",
+                        "05-tail-and-open-items.md")
+    results = open(path).read()
+    assert results.count("FLAG (card Q-31)") == 7
+    for title in ("## How to read this", "## 1. One-day falls from 200% (C10)", "## 3. The five worst",
+                  "## 4c. Every five-session SPY window", "## 5. October 1987 on the fund's NAV",
+                  "## 6. Criterion C10", "## 22. Caveats"):
+        body = results.split(title, 1)[1].split("\n## ", 1)[0]
+        assert "FLAG (card Q-31)" in body, title
 
 
 # ------------------------------------------------------------------ real data
