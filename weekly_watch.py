@@ -91,7 +91,11 @@ target is printed as usual, the reason goes to "warnings", and the top-risk sign
 unknown (null, or left out for 'narrow'), never as false. One exception stays: the series of the regime
 gauge are context too, but an old one still stops the signal. The FactSet estimates count as too old when the
 newest report dated on or before the last close is more than FACTSET_MAX_AGE_DAYS before the run date.
-"top_risk.score" counts the signals that are on, and "signals_evaluated" says out of how many.
+"top_risk.score" counts the 7 original signals that are on (TOP_RISK_JUDGED; owner ruling of 15 December
+2026, card Q-38, spec Amendment 4). The D11 judgment prompt is judged on that score. "revenue_raised", the
+eighth signal, is reported beside it under its own key and is never part of "score". "score_text" reads
+"x/7 (y/8)": x is "score", y is "score_of_8" (x plus one when revenue_raised is on). A signal that could not
+be evaluated counts as off; the two denominators stay 7 and 8 and "score_text" names the signals left out.
 
 For the vintage file "unreadable" includes a value that is not a number, two rows for one release and
 observation date, a release whose observation dates are not 7 days apart, and a last line that is cut off.
@@ -210,6 +214,11 @@ WEEK_ROWS = 5                             # days in the "week" block of the outp
 # Top-risk signals of spec 5.1, in the order of its table.
 TOP_RISK_SIGNALS = ["narrow", "breadth", "credit", "vol_w_price", "complacent", "defensive", "late_cycle",
                     "revenue_raised"]
+# Owner ruling of 15 December 2026 (card Q-38, spec Amendment 4): the score, and with it the D11 judgment
+# prompt, is judged on the 7 original signals, the ones the 2005 to 2026 event study counted. revenue_raised is
+# reported separately and joins the threshold only after it has been through that event study.
+TOP_RISK_REPORTED_ONLY = ["revenue_raised"]
+TOP_RISK_JUDGED = [name for name in TOP_RISK_SIGNALS if name not in TOP_RISK_REPORTED_ONLY]
 # Spec D11 (owner, 14 December 2026, Q-27): a score of 3 or more is a judgment prompt. The owner may then choose
 # 130% instead of 200%. It is not automatic and the tracker's target does not change.
 D11_SCORE = 3
@@ -1187,9 +1196,13 @@ def top_risk(folder, spy, sectors, rsp, inp, rotation_on, hedge, warnings, reven
     None when the file is absent or unusable (main has then put the reason in the warnings).
     revenue: the dict of revenue_reading, or None when the FactSet estimates were not read.
 
-    A signal that could not be evaluated is None in "signals" ('narrow' is left out, as before) and is
-    named in "signals_not_evaluated". The score counts the signals that are on, so it is "out of
-    signals_evaluated", not out of 8."""
+    Owner ruling of 15 December 2026 (card Q-38): "score" counts the 7 original signals (TOP_RISK_JUDGED) and
+    is what the D11 prompt is judged on. "signals" holds those 7. revenue_raised is reported separately, under
+    its own key, and is counted only in "score_of_8". "score_text" reads "x/7 (y/8)".
+
+    A signal that could not be evaluated is None ('narrow' is left out of "signals", as before), is named in
+    "signals_not_evaluated" and counts as off. The denominators stay 7 and 8; "score_text" names what was
+    left out. "signals_evaluated" says how many of the 7 were evaluated."""
     idx = spy.index
     near = bool(spy.iloc[-1] >= 0.95 * spy.rolling(252, min_periods=60).max().iloc[-1])
     top = {}
@@ -1215,16 +1228,25 @@ def top_risk(folder, spy, sectors, rsp, inp, rotation_on, hedge, warnings, reven
     top["complacent"] = None if hedge is None else bool(hedge["rank_vs_past_year"] <= 0.2)
     top["defensive"] = bool(rotation_on)
     top["late_cycle"] = bool(inp.sahm.iloc[-1] - inp.sahm.iloc[-64] >= 0.15)
-    top["revenue_raised"] = None if revenue is None else revenue["revenue_raised"]
-    on = sum(v is True for v in top.values())
-    not_evaluated = [name for name in TOP_RISK_SIGNALS if top.get(name) is None]
-    evaluated = len(TOP_RISK_SIGNALS) - len(not_evaluated)
+    revenue_raised = None if revenue is None else revenue["revenue_raised"]      # reported separately (Q-38)
+    on = sum(top.get(name) is True for name in TOP_RISK_JUDGED)
+    on_of_8 = on + (revenue_raised is True)
+    not_evaluated = [name for name in TOP_RISK_JUDGED if top.get(name) is None]
+    evaluated = len(TOP_RISK_JUDGED) - len(not_evaluated)
     score = on if near else 0
-    return {"score": int(score), "near_52w_high": near, "signals": top, "narrow_basis": basis,
-            "signals_on": int(on), "signals_evaluated": evaluated, "signals_defined": len(TOP_RISK_SIGNALS),
-            "signals_not_evaluated": not_evaluated,
-            "score_text": f"{int(score)} of {evaluated} signals evaluated ({len(TOP_RISK_SIGNALS)} defined)"
-                          + ("" if near else "; SPY is not within 5% of its 52-week high, so the score is 0"),
+    score_of_8 = on_of_8 if near else 0
+    text = f"{int(score)}/{len(TOP_RISK_JUDGED)} ({int(score_of_8)}/{len(TOP_RISK_SIGNALS)})"
+    if not_evaluated:
+        text += f"; not evaluated and counted as off: {', '.join(not_evaluated)}"
+    if revenue_raised is None:
+        text += "; revenue_raised is unknown and counted as off in the second figure"
+    if not near:
+        text += "; SPY is not within 5% of its 52-week high, so the score is 0"
+    return {"score": int(score), "score_of_8": int(score_of_8), "near_52w_high": near, "signals": top,
+            "revenue_raised": revenue_raised, "narrow_basis": basis,
+            "signals_on": int(on), "signals_evaluated": evaluated, "signals_judged": len(TOP_RISK_JUDGED),
+            "signals_defined": len(TOP_RISK_SIGNALS), "signals_not_evaluated": not_evaluated,
+            "score_text": text,
             "revenue": revenue}
 
 
@@ -1264,14 +1286,19 @@ def parse_date(text, name):
 
 def d11_prompt(target_pct, top, p):
     """The judgment prompt of spec D11 (Q-27), or None. It is there only when the target is the calm-day
-    exposure of 200% and the top-risk score is 3 or more. It is words for the owner: it changes no number."""
+    exposure of 200% and the top-risk score is 3 or more. The score is the one of the 7 original signals
+    (top["score"]; owner ruling of 15 December 2026, Q-38): revenue_raised never brings the prompt on.
+    It is words for the owner: it changes no number."""
     calm = pct(p.calm_exposure)
     if target_pct != calm or target_pct != 200 or top["score"] < D11_SCORE:
         return None
-    return {"score": top["score"], "threshold": D11_SCORE, "signals_evaluated": top["signals_evaluated"],
+    judged = top.get("signals_judged", len(TOP_RISK_JUDGED))
+    return {"score": top["score"], "score_text": top.get("score_text"), "threshold": D11_SCORE,
+            "signals_judged": judged, "signals_evaluated": top["signals_evaluated"],
             "signals_defined": top["signals_defined"], "tracker_target_pct": target_pct,
             "exposure_you_may_choose_pct": D11_EXPOSURE_PCT, "automatic": False,
-            "message": f"Judgment prompt (spec D11): the top-risk score is {top['score']}, which is {D11_SCORE} or "
+            "message": f"Judgment prompt (spec D11): the top-risk score is {top['score']} of the {judged} original "
+                       f"signals, which is {D11_SCORE} or "
                        f"more. You may choose to hold {D11_EXPOSURE_PCT}% instead of {target_pct}%, and to add no "
                        f"new money. This is your decision. It is not automatic. The tracker's target stays "
                        f"{target_pct}%."}
