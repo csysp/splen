@@ -75,8 +75,11 @@ also have "status": "replay" (run date in the past) or "comparison" (--revised-n
   age      after the last close and at most 24 hours before the run. A run with --today in the past is a
            replay: the check is skipped and "data_checks" says so. In a live run a row dated after the run
            date is a failed check.
-  vintages the newest NFCI release in the vintage file (dated on or before the run date) is not behind: no
-           week that ended NFCI_RELEASE_LAG_DAYS (5) days or more before the last close is absent from it;
+  vintages the NFCI release in force at the last close (the newest one in the vintage file dated on or before
+           the last close) holds every week that ended NFCI_RELEASE_LAG_DAYS (5) days or more before the
+           last close. When it does not, its value is carried forward and the signal is printed with a
+           warning, as long as that release is dated at most NFCI_CARRY_MAX_DAYS (12) calendar days before
+           the last close (owner ruling of 15 December 2026, card Q-39). Past 12 days: no signal;
            no release is missing inside the price window (two releases more than MAX_RELEASE_GAP_DAYS apart,
            or a release whose last week is more than 7 days after the one before; the three weeks the
            Chicago Fed skipped, KNOWN_SKIPPED_RELEASES, are allowed);
@@ -175,8 +178,13 @@ SPECIAL_CLOSURES = ["1994-04-27", "2001-09-11", "2001-09-12", "2001-09-13", "200
                     "2007-01-02", "2012-10-29", "2012-10-30", "2018-12-05", "2025-01-09"]
 # The Chicago Fed publishes the NFCI of a week ending Friday on the next Wednesday, or on Thursday (117 of the
 # 808 releases on file). A week is asked for 5 days after its Friday, the lag of strategy.FRED_LAG_DAYS and the
-# default kept on card Q-25: at the close of a Wednesday before a Thursday release the tracker stops (card Q-39).
+# default kept on card Q-25.
 NFCI_RELEASE_LAG_DAYS = S.FRED_LAG_DAYS[S.VINTAGE_SERIES]
+# Owner ruling of 15 December 2026 (card Q-39, spec Amendment 4): the lag stays at 5 days, but when the week
+# that is due is not in the release in force, the tracker carries the last published value forward and still
+# gives a signal, with a warning. The limit: the release in force is dated at most this many calendar days
+# before the last close (release date to the date of the last close, both ends as dates). Past it: no signal.
+NFCI_CARRY_MAX_DAYS = 12
 # Sahm: a calendar of its own, which does not come from the FRED file or the file of publication days. The value
 # of a month is due by the close of the 11th of the next month: the 1st plus SAHM_DUE_DAYS. 260 of the 263
 # publication days on file are that early. The reports that came later, or not at all, are named here with the
@@ -865,23 +873,64 @@ def missing_releases(vintages, idx):
             f"release. Refresh the file with: {S.VINTAGE_COMMAND}"]
 
 
+def nfci_carry(vintages, last_close):
+    """How the finance flag of the last close stands against the publication calendar (card Q-39).
+
+    The release in force is the newest one in the file dated on or before the last close: the one the rule
+    reads at that close (Amendment 1). The week that is due is the last week ending NFCI_RELEASE_LAG_DAYS (5)
+    days or more before the last close. Returns None when no release is dated on or before the last close,
+    else a dict:
+      release_date, last_week   the release in force and the last week it holds
+      weeks_missed              weeks that are due and are not in it (0: nothing is carried)
+      age_days                  calendar days from release_date to the date of the last close
+      carried                   weeks_missed > 0: the flag reads a value carried forward
+      allowed                   carried, age_days <= NFCI_CARRY_MAX_DAYS, and the release held the week that
+                                was due on its own release date (a release that was behind when it came out
+                                is a damaged file, not a late publication)"""
+    in_force = vintages[vintages["vintage_date"] <= last_close]
+    if in_force.empty:
+        return None
+    release = in_force["vintage_date"].max()
+    last = in_force[in_force["vintage_date"] == release]["observation_date"].max()
+    missed = rule_observations_missed(S.VINTAGE_SERIES, last, last_close, NFCI_RELEASE_LAG_DAYS)
+    age = int((last_close - release).days)
+    complete = rule_observations_missed(S.VINTAGE_SERIES, last, release, NFCI_RELEASE_LAG_DAYS) == 0
+    carried = missed > MAX_MISSED[S.VINTAGE_SERIES]
+    return {"release_date": release, "last_week": last, "weeks_missed": int(missed), "age_days": age,
+            "carried": bool(carried), "allowed": bool(carried and complete and age <= NFCI_CARRY_MAX_DAYS)}
+
+
+def nfci_carry_warning(carry):
+    """The warning line of a run that printed a signal from a carried NFCI value."""
+    return (f"{S.VINTAGE_SERIES} carried forward: the release in force at the last close is dated "
+            f"{carry['release_date'].date()} ({carry['age_days']} calendar days before it, limit "
+            f"{NFCI_CARRY_MAX_DAYS}) and ends with the week of {carry['last_week'].date()}; the newer week is "
+            f"not yet on file, so the finance flag reads the last published value (owner ruling of "
+            f"15 December 2026, card Q-39)")
+
+
 def check_vintages(vintages, today, idx, p, path=None, last_close=None):
     """The NFCI vintage file: current, without a hole, long enough, plausible, covering the days the output
     needs, and (path given, manifest there) the file that fetch_data.py recorded.
-    last_close: the last session that has closed by the run (last_session); None: the last SPY row."""
+    last_close: the last session that has closed by the run (last_session); None: the last SPY row.
+    A release that lacks the week that is due is not a problem while its value may be carried forward
+    (nfci_carry; run() then prints the warning and the data_checks field)."""
     problems = []
     name = f"{S.VINTAGE_SERIES} vintages"
-    newest = vintages["vintage_date"].max()
-    latest = vintages[vintages["vintage_date"] == newest]
-    last = latest["observation_date"].max()
     if last_close is None:
         last_close = idx[-1]
-    missed = rule_observations_missed(S.VINTAGE_SERIES, last, last_close, NFCI_RELEASE_LAG_DAYS)
-    limit = MAX_MISSED[S.VINTAGE_SERIES]
-    if missed > limit:
-        problems.append(f"{name}: the newest release in the file is dated {newest.date()} and ends with the week of "
-                        f"{last.date()}; {missed} later weekly observations should be public at the close of "
-                        f"{last_close.date()} (limit: {limit}). Refresh the file with: {S.VINTAGE_COMMAND} . If "
+    carry = nfci_carry(vintages, last_close)
+    if carry is None:
+        problems.append(f"{name}: no release in the file is dated on or before the close of {last_close.date()}. "
+                        f"Refresh the file with: {S.VINTAGE_COMMAND}")
+    elif carry["carried"] and not carry["allowed"]:
+        problems.append(f"{name}: the newest release in the file on or before the last close is dated "
+                        f"{carry['release_date'].date()} and ends with the week of {carry['last_week'].date()}; "
+                        f"{carry['weeks_missed']} later weekly observations should be public at the close of "
+                        f"{last_close.date()}, and the release is {carry['age_days']} calendar days old at that "
+                        f"close: its value may be carried forward for {NFCI_CARRY_MAX_DAYS} days at most, and "
+                        f"only when the release was complete on its own day. "
+                        f"Refresh the file with: {S.VINTAGE_COMMAND} . If "
                         f"that adds nothing and the Chicago Fed has published this week (it publishes on "
                         f"Wednesday, on Thursday in a holiday week), the file is damaged: {VINTAGE_REPAIR_COMMAND}")
     problems += missing_releases(vintages, idx)
@@ -1423,6 +1472,17 @@ def run(folder, since, fred_dir, use_cboe, today, p, close_is_final, vintage_dir
     # download age and dates after the run date: a live run only (a replay reads files fetched later on purpose)
     checks = {"protocol": PROTOCOL_DOC, "run_date": str(today.date()), "run_mode": "live" if live else "replay",
               "last_session_closed": str(last_close.date())}
+    # NFCI as published: was the value of the last close carried forward (card Q-39)?
+    carry = None if vintages is None else nfci_carry(vintages, last_close)
+    if carry is None:
+        checks["nfci_carried_forward"] = None              # --revised-nfci: the vintage file is not read
+    else:
+        checks["nfci_carried_forward"] = {
+            "carried": carry["carried"], "release_in_force": str(carry["release_date"].date()),
+            "last_week_in_release": str(carry["last_week"].date()), "weeks_not_yet_on_file": carry["weeks_missed"],
+            "release_age_days_at_last_close": carry["age_days"], "limit_days": NFCI_CARRY_MAX_DAYS}
+        if carry["carried"] and carry["allowed"]:
+            warnings.append(nfci_carry_warning(carry))
     # "ok" only for a live run with the rules in force: every check was made, the download age among them
     status = STATUS_OK if live and p == PARAMS else STATUS_REPLAY if p == PARAMS else STATUS_COMPARISON
     if live:
