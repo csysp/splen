@@ -99,7 +99,7 @@ Relayed by the owner from their planning agent. The owner then said "Build from 
 - Not flagged: everything measured from 2005 on, and the tracker's calendar and frozen-feed checks, which read price closes and dates only. The legacy scripts `layer1_reversal.py` and `reversal_backtest.py` start in 1993, belong to the dropped sector engine and were not changed.
 - The owner's statement was not verified here. Card Q-26 found two SPY dividends missing after 1999 (December 2005, September 2012); whether those dates were among the ones checked is not known here.
 
-**Tests:** `python -m pytest -q` on 15 December 2026 gave 1078 passed, 0 failed, in 627 seconds (1071 before this work).
+**Tests:** `python -m pytest -q` on 15 December 2026 after the review fixes gave 1155 passed, 0 failed, in 636 seconds (1071 at commit 777acdb, 1141 at the review).
 
 **Scratch scripts** (not in the repository): folder `/tmp/claude-0/s/992114728929/scratchpad/p6/`. `q34.py` (the revenue look-back). After the review, in its subfolder `fix/`: `replay.py` (the 320-session replay), `carry_week.py` (the carry rule on every close since 2011), `live_sim.txt` (simulated live runs). The NFCI weekday counts came from an inline script on `data/vintage/NFCI.csv`.
 
