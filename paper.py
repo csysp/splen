@@ -27,7 +27,9 @@ live = d.loc[START:]
 eq = CAP * (1 + live.strat_ret).cumprod(); spy_eq = CAP * (1 + live.spy_ret).cumprod()
 RULES = strategy.Params()
 flagcols = strategy.FLAGS
+# card Q-38 (owner, 15 December 2026): TOPSCORE counts the 7 original signals; TOPSCORE8 adds revenue_raised
 _sig, TOPSCORE, _near = TR.score_frame(df)
+TOPSCORE8 = TR.score_of_8(_sig, _near)
 VOLX = df["vol_exit"]
 # the closes the trend flag is worked out on: price closes since Amendment 2
 SIGNAL_SPY = strategy.price_closes("SPY", idx)
@@ -67,7 +69,8 @@ for m, gm in live.groupby(live.index.to_period("M")):
         "inst_hedging_rank": None if np.isnan(hr.loc[last]) else round(float(hr.loc[last]) * 100),
         "regime": reg.quadrant.loc[last], "gauge": wl.level, "gauge_prev": wprev.level,
         "growth_score": round(float(f["macro"].g_comp.loc[last]), 2),
-        "top_risk_score": int(TOPSCORE.loc[last]), "vol_exit_days_in_month": int(VOLX.loc[gm.index].sum()),
+        "top_risk_score": int(TOPSCORE.loc[last]),
+        "top_risk_score_text": TR.score_text(TOPSCORE.loc[last], TOPSCORE8.loc[last]), "vol_exit_days_in_month": int(VOLX.loc[gm.index].sum()),
     })
 print(json.dumps(out, indent=1))
 dd = (eq / eq.cummax() - 1).min(); sdd = (spy_eq / spy_eq.cummax() - 1).min()

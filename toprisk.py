@@ -11,6 +11,12 @@ Score (0-8, spec 5.1) counts divergences, active only while SPY is within 5% of 
                  year 12 weeks earlier (revenue_estimates.py, spec 5.4 and Amendment 3; added 14 December 2026)
 High top-risk = score >= 3.  All data known at the close; trades lag two closes as in the engine.
 
+Owner ruling of 15 December 2026 (card Q-38, spec Amendment 4): the score that is held against 3 counts the 7
+ORIGINAL signals (1 to 7), the ones of the 2005 to 2026 event study. revenue_raised is reported separately and
+joins the threshold only after it has been through that event study. score_frame returns the 7-signal score.
+score_of_8 gives the count with revenue_raised, and score_text writes the two as "x/7 (y/8)". A signal with no
+value on a day counts as off; the denominators stay 7 and 8. weekly_watch.py and paper.py count the same way.
+
     python toprisk.py [--revised-nfci] [--no-revenue]
 
 The eighth signal exists only from the first day a 12-week change can be computed from
@@ -18,8 +24,9 @@ data/factset/estimates.csv (30 November 2018; the estimates start in September 2
 not counted, so the score there is the 7-signal score and revenue_raised is UNVALIDATED before then: the
 2007 to 2018 tops in the event study say nothing about it (spec checklist, last item). On a later day
 with no usable estimate (unknown 12-week change, or a newest report more than 13 days old) the
-signal counts as off, as the hedging signal does. Without a usable estimates file the score has 7 signals and
-the output says so. --no-revenue gives the 7-signal score throughout: the study behind spec section 8.
+signal counts as off, as the hedging signal does. Without a usable estimates file revenue_raised is not
+reported and the output says so. --no-revenue leaves it out throughout: the study behind spec section 8.
+Since 15 December 2026 the rule tests of section 3 use the 7-signal score with or without --no-revenue.
 
 The stress flags come from ref.build, so the finance flag reads the NFCI as published at the time
 (Amendment 1). --revised-nfci gives the rule before the amendment; spec section 8 was written with it.
@@ -36,6 +43,27 @@ import numpy as np, pandas as pd, ref, strategy, data as D, stress_overlay as S
 import revenue_estimates as RE
 
 REVENUE_MAX_AGE_DAYS = RE.MAX_AGE_DAYS      # 13, also the tracker's limit: one skipped week never blanks a day
+# Card Q-38 (owner, 15 December 2026): the score and the "3 or more" line are judged on these 7. The same list
+# as weekly_watch.TOP_RISK_JUDGED (tests/test_context.py holds the two against each other).
+ORIGINAL_SIGNALS = ["narrow", "breadth", "credit", "vol_w_price", "complacent", "defensive", "late_cycle"]
+REPORTED_ONLY = "revenue_raised"
+
+
+def score_of_7(signals, near):
+    """The score that is judged: the 7 original signals that are on, counted only near the 52-week high."""
+    return signals[ORIGINAL_SIGNALS].sum(axis=1).where(near, 0)
+
+
+def score_of_8(signals, near):
+    """The 7-signal score plus revenue_raised, for the "(y/8)" of the score text. Reported, never judged.
+    Without the revenue column (no estimates file, or --no-revenue) it equals the 7-signal score."""
+    extra = signals[REPORTED_ONLY] if REPORTED_ONLY in signals.columns else False
+    return (signals[ORIGINAL_SIGNALS].sum(axis=1) + extra).where(near, 0)
+
+
+def score_text(score7, score8):
+    """ "x/7 (y/8)": x is judged against 3 (spec D11), y adds revenue_raised and is reported only."""
+    return f"{int(score7)}/{len(ORIGINAL_SIGNALS)} ({int(score8)}/{len(ORIGINAL_SIGNALS) + 1})"
 
 
 def revenue_column(idx, folder=None):
@@ -57,9 +85,10 @@ def revenue_column(idx, folder=None):
 
 
 def score_frame(df, revenue=True, factset_dir=None):
-    """Signals, score and the near-high mask. revenue=True adds the eighth signal when the estimates file is
-    there; the first day it is counted is in the returned frame's attrs["revenue_raised_from"] (None when
-    the signal is not in the score)."""
+    """Signals, score and the near-high mask. The score counts the 7 original signals (card Q-38).
+    revenue=True adds the column revenue_raised to the signals when the estimates file is there. It is
+    reported separately and is not in the score: score_of_8(signals, near) gives the count with it. The first
+    day it has a value is in the returned frame's attrs["revenue_raised_from"] (None when it is not reported)."""
     idx = df.index; spy = df.spy
     P = D.load_prices()
     rsp = pd.read_csv(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "RSP.csv"), index_col=0, parse_dates=True)["Adj Close"].reindex(idx)
@@ -86,7 +115,7 @@ def score_frame(df, revenue=True, factset_dir=None):
     if first is not None:
         s["revenue_raised"] = raised
     s.attrs["revenue_raised_from"] = first
-    score = s.sum(axis=1).where(near, 0)
+    score = score_of_7(s, near)                 # judged on the 7 original signals; revenue_raised is not in it
     return s, score, near
 
 def run(target, df):
@@ -116,11 +145,14 @@ if __name__ == "__main__":
     df = ref.build(final=True, calm=1.3, nfci="revised" if "--revised-nfci" in sys.argv else None, all_columns=True); idx = df.index; spy = df.spy
     sig, score, near = score_frame(df, revenue="--no-revenue" not in sys.argv)
     rev_from = sig.attrs["revenue_raised_from"]
+    score8 = score_of_8(sig, near)
+    print("The score counts the 7 original signals (owner ruling of 15 December 2026, card Q-38). The line of "
+          "3 or more is held against that score.")
     if rev_from is None:
-        print("Score of 7 signals: revenue_raised is not counted (--no-revenue, or no data/factset/estimates.csv).\n")
+        print("revenue_raised is not reported (--no-revenue, or no data/factset/estimates.csv).\n")
     else:
-        print(f"Score of 8 signals from {rev_from.date()}, the first day revenue_raised can be computed. Before "
-              f"that day the score has 7 signals and revenue_raised is UNVALIDATED.\n")
+        print(f"revenue_raised is reported separately from {rev_from.date()}, the first day it can be computed. "
+              f"It is UNVALIDATED before that day and is not in the score. Scores are shown as x/7 (y/8).\n")
     # --- event study: peaks before declines of 10%+ (2007-06 onward, when hedging data is usable)
     v = spy.values; n = len(v); peaks = []; pk = 0; i = 0
     while i < n:
@@ -163,12 +195,15 @@ if __name__ == "__main__":
             if len(x):
                 print(f"   score {lo if lo==hi_ else str(lo)+'+'}: {len(x)/len(Y)*100:4.0f}% of near-high days | SPY next 6m {x.f126.mean()*100:+5.1f}% | "
                       f"10%+ drop within 6m: {(x.dd126 <= -0.10).mean()*100:3.0f}% | avg worst dip {x.dd126.mean()*100:5.1f}%")
+        both = pd.DataFrame({"s7": score, "s8": score8}).reindex(Y.index)
+        print(f"   days with 3 or more of 8 but fewer than 3 of 7 (no prompt under the ruling): "
+              f"{int(((both.s8 >= 3) & (both.s7 < 3)).sum())} of {len(Y)}")
         r_on = sig["revenue_raised"].reindex(Y.index)
         for name, x in (("revenue_raised on", Y[r_on.values]), ("revenue_raised off or unknown", Y[~r_on.values])):
             if len(x):
                 print(f"   {name}: {len(x)} near-high days | SPY next 6m {x.f126.mean()*100:+5.1f}% | "
                       f"10%+ drop within 6m: {(x.dd126 <= -0.10).mean()*100:3.0f}%")
-        print("   The rule tests below use the 8-signal score from that day. --no-revenue gives the study of spec section 8.")
+        print("   The rule tests below use the 7-signal score. revenue_raised is not in them.")
     # --- rule tests
     cases = [("Current rules, 130%", dict(calm=1.3, volexit=False)),
              ("130% + vol exit", dict(calm=1.3)),
@@ -189,5 +224,6 @@ if __name__ == "__main__":
     print("\n3. Rules, full history and paper run (SPY paper $", round(100000 * (1 + df.spy_ret.loc['2026-06-01':]).prod()), ")")
     print(pd.DataFrame(out).to_string(index=False))
     print(pd.DataFrame(yrs).T[[2007, 2008, 2015, 2018, 2019, 2020, 2021, 2022, 2024, 2025]].round(1).to_string())
-    print("\nScore now:", int(score.iloc[-1]), {c: bool(sig[c].iloc[-1]) for c in sig.columns}, "near high:", bool(near.iloc[-1]))
+    print("\nScore now:", score_text(score.iloc[-1], score8.iloc[-1]), {c: bool(sig[c].iloc[-1]) for c in sig.columns},
+          "near high:", bool(near.iloc[-1]))
     sc = score.loc["2026-06-01":]; print("2026 score path (month-end):", sc.resample("ME").max().astype(int).to_dict())
