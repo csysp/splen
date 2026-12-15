@@ -938,8 +938,10 @@ def test_dividend_flag_for_periods_that_start_before_1999():
     assert rt.dividend_flag("1998-12-31") == [rt.DIVIDEND_FLAG_SHORT]
     assert rt.dividend_flag("1980-01-02", short=False) == [rt.DIVIDEND_FLAG]
     assert rt.dividend_flag("1999-01-04") == [] and rt.dividend_flag("2005-01-03", short=False) == []
-    assert "1996 to 1998 are estimated" in rt.DIVIDEND_FLAG and "not cross-checked" in rt.DIVIDEND_FLAG
+    assert "1996 to 1998 are estimated" in rt.DIVIDEND_FLAG and "matches Twelve Data on every date checked from 1999 on" in rt.DIVIDEND_FLAG
+    assert "Nothing before 1999 is cross-checked here" in rt.DIVIDEND_FLAG and "Nothing before 1999 is cross-checked here" in rt.DIVIDEND_FLAG_SHORT
     assert "owner's statement" in rt.DIVIDEND_FLAG and "not verified here" in rt.DIVIDEND_FLAG
+    assert "Dividends before 1999 are not cross-checked" not in rt.DIVIDEND_FLAG      # not the owner's words (review F4)
     path = os.path.join(os.path.dirname(os.path.abspath(rt.__file__)), ".planning", "phases",
                         "05-tail-and-open-items.md")
     results = open(path).read()

@@ -49,6 +49,8 @@ def test_spec_strategy_column_is_strategy_build_exactly(market, joints, syntheti
 
 
 def test_strategy_column_is_strategy_build_exactly_on_real_data(real_dir):
+    """Q-31 flag: this test reads the record from 29 January 1993, before 1999. Nothing before 1999 is cross-checked
+    against a second dividend source; the owner states that 1996 to 1998 are estimated."""
     market = honest.load_market(real_dir)
     built = strategy.build(RULES, real_dir)
     j = rb.joint_table(market, "spec")

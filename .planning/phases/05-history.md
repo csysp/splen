@@ -14,7 +14,7 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 - `hold` columns are buy and hold of the traded asset on the same days. `d` columns are the rules minus buy and hold. Drawdown cut: 1 minus the rules' worst drawdown over buy and hold's, in percent.
 - Returns are total returns from dividend-adjusted closes (Twelve Data, `adjust=all`). The trend flag, the volatility exit, the 20-day low, the rotation ratio and breadth read price closes (the `Close` column).
 - Nothing here is random, so there is no seed.
-- FLAG (card Q-31): this period starts before 1999. Dividends before 1999 are not cross-checked against a second source, and the dividends for 1996 to 1998 are estimated. That is the owner's statement of 15 December 2026. It was not verified here. No number was changed. It applies to every "before 2005" result: sections 2 to 6b, and criterion C6. The owner also states that from 1999 on the free Alpha Vantage dividend data match Twelve Data on every date checked. That was not verified here either. Sections 7 to 10 start in 2005 and are not flagged.
+- FLAG (card Q-31): this period starts before 1999. The owner's statement of 15 December 2026: Alpha Vantage's free dividend data matches Twelve Data on every date checked from 1999 on, and the dividends for 1996 to 1998 are estimated. Nothing before 1999 is cross-checked here, and the owner's statement was not verified here. No number was changed. It applies to every "before 2005" result: sections 2 to 6b, and criterion C6. The owner also states that from 1999 on the free Alpha Vantage dividend data match Twelve Data on every date checked. That was not verified here either. Sections 7 to 10 start in 2005 and are not flagged.
 
 **Choices fixed before any result was read**
 
@@ -76,7 +76,7 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 ## 3. Before 2005: results, spec account
 
-- FLAG (card Q-31): starts before 1999. Dividends before 1999 are not cross-checked; see "How to read this".
+- FLAG (card Q-31): starts before 1999. Nothing before 1999 is cross-checked here; see "How to read this".
 - `hold` is SPY buy and hold, total return, no tax.
 - The `every input exists` rows are the same for the four treatments: no earlier re-entry carries over.
 - `low on` is the day of the lowest point of the rules' worst drawdown in the window.
@@ -102,7 +102,7 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 ## 4. Before 2005: results, realistic account
 
-- FLAG (card Q-31): starts before 1999. Dividends before 1999 are not cross-checked; see "How to read this".
+- FLAG (card Q-31): starts before 1999. Nothing before 1999 is cross-checked here; see "How to read this".
 - `hold` is SPY buy and hold after 15% dividend withholding.
 
 | treatment | window | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on | hold return %/yr | hold vol % | hold Sharpe | hold drawdown % | d return | d Sharpe | drawdown cut % |
@@ -126,7 +126,7 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 ## 5. Before 2005: calendar years, spec account
 
-- FLAG (card Q-31): starts before 1999. Dividends before 1999 are not cross-checked; see "How to read this".
+- FLAG (card Q-31): starts before 1999. Nothing before 1999 is cross-checked here; see "How to read this".
 - 1994 starts on 1994-02-14. All figures are percent for the year.
 
 | year | treatment A % | treatment B % | treatment C % | treatment D % | SPY % |
@@ -146,7 +146,7 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 ## 6. Criterion C6
 
 - **How to carry C6 into the verdict: Pass on the pre-registered row; not informative for the 200% step (exposure could not pass 100% on 84% of the days); 1 of 4 treatments (D) meet the fail line on the whole span, and so does the one window where every input exists.** C6 is not evidence for or against the 200% level when no flag is on.
-- FLAG (card Q-31): this period starts before 1999. Dividends before 1999 are not cross-checked against a second source, and the dividends for 1996 to 1998 are estimated. That is the owner's statement of 15 December 2026. It was not verified here. No number was changed.
+- FLAG (card Q-31): this period starts before 1999. The owner's statement of 15 December 2026: Alpha Vantage's free dividend data matches Twelve Data on every date checked from 1999 on, and the dividends for 1996 to 1998 are estimated. Nothing before 1999 is cross-checked here, and the owner's statement was not verified here. No number was changed.
 - Pass line: drawdown shallower than SPY's and return no more than 1 point a year below SPY.
 - Fail line: deeper drawdown than SPY, or more than 3 points a year below.
 - The first row is the primary row named at the top. The others are for comparison.
@@ -181,7 +181,7 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 ## 6b. Sensitivity: rotation flag off until its mean is complete
 
-- FLAG (card Q-31): starts before 1999. Dividends before 1999 are not cross-checked; see "How to read this".
+- FLAG (card Q-31): starts before 1999. Nothing before 1999 is cross-checked here; see "How to read this".
 - `A-rot` is treatment A with the rotation flag forced off before 1999-10-07, the first session on which its 200-day mean holds real sector prices only. `A` is the rule as coded and stays the primary row. Nothing after 2005 changes: the mean is complete from 1999.
 - The target exposure differs on 1 of the 2741 sessions of the whole span.
 - The every-input window starts in 2003. On the spec account it is the same in both rows. On the realistic account it is also opened fresh in 2003, so it is the same there too.
@@ -417,7 +417,7 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 ## What could not be done, and other caveats
 
-- FLAG (card Q-31): this period starts before 1999. Dividends before 1999 are not cross-checked against a second source, and the dividends for 1996 to 1998 are estimated. That is the owner's statement of 15 December 2026. It was not verified here. No number was changed. Every result before 2005 in this file starts in 1994.
+- FLAG (card Q-31): this period starts before 1999. The owner's statement of 15 December 2026: Alpha Vantage's free dividend data matches Twelve Data on every date checked from 1999 on, and the dividends for 1996 to 1998 are estimated. Nothing before 1999 is cross-checked here, and the owner's statement was not verified here. No number was changed. Every result before 2005 in this file starts in 1994.
 - Core liquidity has no history before 18 December 2002 (WSHOSHO, WTREGEN and WALCL all start there on FRED). No proxy was built, because a proxy would be a new rule input. Treatments A to D bracket it instead.
 - The rotation flag and the breadth recovery flag have no input before the sector funds start (1998-12-22). They are off there. No treatment with them on before that day was run.
 - From 1998-12-22 to the day before 1999-10-07 the rotation flag ran on a 200-day mean made partly of padded 1.0 values. It was on for 5 sessions. Section 6b shows the result with the flag held off there. `strategy.py` was not changed; 2005 on is not affected.

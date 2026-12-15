@@ -979,11 +979,10 @@ def test_vintage_file_with_no_release_before_the_run_date_is_an_error(synthetic_
     assert_fails(synthetic_dir, "NFCI vintages: could not be read", today="2020-06-01")
 
 
-def test_a_vintage_file_one_release_behind_is_carried_with_a_warning_and_two_behind_fails(copy_of_synthetic, good):
-    """Run date Sunday 13 December, last close Friday 11. Owner ruling of 15 December 2026 (card Q-39): when the
-    release of Wednesday 9 December (week of 4 December) is not on file, the release of 2 December is carried
-    forward. It is 9 calendar days old at the last close (limit 12), so the signal is printed with a warning.
-    The release of 25 November is 16 days old: no signal."""
+def test_stale_vintage_file_fails_and_the_newest_release_passes(copy_of_synthetic, good):
+    """Run date Sunday 13 December, last close Friday 11. The release of Wednesday 9 December (week of
+    4 December) must be in the file. Without it the release of 2 December is in force. Its last week
+    (27 November) ended 14 calendar days before the last close, past the carry limit of 12 (card Q-39): no signal."""
     releases = pd.read_csv(os.path.join(copy_of_synthetic, VINTAGE), parse_dates=["vintage_date"])["vintage_date"]
     newest = releases[releases <= TODAY].max()
     assert str(newest.date()) == "2026-12-09"
@@ -992,28 +991,65 @@ def test_a_vintage_file_one_release_behind_is_carried_with_a_warning_and_two_beh
     assert status == 0 and out == good                      # the releases after the run date were never read
     assert good["data_checks"]["nfci_carried_forward"] == {
         "carried": False, "release_in_force": "2026-12-09", "last_week_in_release": "2026-12-04",
-        "weeks_not_yet_on_file": 0, "release_age_days_at_last_close": 2, "limit_days": 12}
+        "weeks_due_and_not_in_release": 0, "last_week_age_days_at_last_close": 7, "limit_days": 12,
+        "release_age_days_at_last_close": 2, "newer_release_on_file": None}
     assert not any("carried forward" in w for w in good["warnings"])
     edit_vintages(copy_of_synthetic, lambda d: d[pd.to_datetime(d["vintage_date"]) < newest])
-    status, out = run_tracker(copy_of_synthetic)
+    out = assert_fails(copy_of_synthetic, "NFCI vintages: the release in force at the last close is dated 2026-12-02")
+    assert len(out["problems"]) == 1
+    assert "1 later weekly observations" in out["problems"][0] and "python fetch_data.py --vintage" in out["problems"][0]
+    assert "ended 14 calendar days before" in out["problems"][0] and "12 days at most" in out["problems"][0]
+    assert "--vintage-full --refresh" in out["problems"][0]    # the remedy when the plain refresh adds nothing
+
+
+def thursday_release(d):
+    """The synthetic vintage file with the release of Wednesday 9 December 2026 dated Thursday 10 December."""
+    d = d.copy()
+    d.loc[d["vintage_date"] == "2026-12-09", "vintage_date"] = "2026-12-10"
+    return d
+
+
+def test_the_close_of_a_wednesday_before_a_thursday_release_carries_the_nfci_with_a_warning(copy_of_synthetic, tmp_path):
+    """Owner ruling of 15 December 2026 (card Q-39). The release of 9 December is moved to Thursday 10 December.
+    At the close of Wednesday 9 December the week of 4 December is due and the release in force (2 December)
+    ends with the week of 27 November, 12 calendar days before the close. The signal is printed, the output
+    says that the value was carried, and the flag is the one the rules give with that file."""
+    edit_vintages(copy_of_synthetic, thursday_release)
+    status, out = run_tracker(copy_of_synthetic, today="2026-12-09", close_is_final=True)
     assert status == 0, out
+    assert out["as_of_close"] == "2026-12-09" and out["status"] == ww.STATUS_REPLAY
     assert out["data_checks"]["nfci_carried_forward"] == {
         "carried": True, "release_in_force": "2026-12-02", "last_week_in_release": "2026-11-27",
-        "weeks_not_yet_on_file": 1, "release_age_days_at_last_close": 9, "limit_days": 12}
+        "weeks_due_and_not_in_release": 1, "last_week_age_days_at_last_close": 12, "limit_days": 12,
+        "release_age_days_at_last_close": 7, "newer_release_on_file": None}
     carried = [w for w in out["warnings"] if w.startswith("NFCI carried forward")]
-    assert len(carried) == 1 and "2026-12-02" in carried[0] and "9 calendar days" in carried[0]
+    assert len(carried) == 1 and "2026-12-02" in carried[0] and "12 calendar days before the last close" in carried[0]
+    assert "not in that release" in carried[0] and "on file" not in carried[0]
     assert out["data_as_of"]["nfci_vintage"] == "2026-12-02"
-    # the flag is the one the rules give with that file: the backtest's rule, a release counts until the next
     _, want = tracker_frame(copy_of_synthetic)
+    want = want.loc[:"2026-12-09"]
     assert out["target_exposure_pct"] == ww.pct(want["target"].iloc[-1])
     assert out["flags"]["finance"] == bool(want["finance"].iloc[-1])
-    older = releases[releases < newest].max()
-    edit_vintages(copy_of_synthetic, lambda d: d[pd.to_datetime(d["vintage_date"]) < older])
-    out = assert_fails(copy_of_synthetic, "NFCI vintages: the release in force at the last close is dated 2026-11-25")
-    assert len(out["problems"]) == 1
-    assert "2 later weekly observations" in out["problems"][0] and "python fetch_data.py --vintage" in out["problems"][0]
-    assert "16 calendar days old" in out["problems"][0] and "12 days at most" in out["problems"][0]
-    assert "--vintage-full --refresh" in out["problems"][0]    # the remedy when the plain refresh adds nothing
+    # the same close, run on the Thursday with the Thursday release in the file (review finding F2): the value
+    # of the Wednesday close is still the carried one, and the warning names the newer release instead of
+    # saying that nothing newer is on file
+    thursday = folder_as_of(copy_of_synthetic, str(tmp_path / "thursday"), "2026-12-09")     # no price row of the 10th yet
+    shutil.copy(os.path.join(copy_of_synthetic, VINTAGE), os.path.join(thursday, VINTAGE))
+    status, later = run_tracker(thursday, today="2026-12-10")
+    assert status == 0, later
+    assert later["as_of_close"] == "2026-12-09"
+    field = later["data_checks"]["nfci_carried_forward"]
+    assert field["carried"] is True and field["release_in_force"] == "2026-12-02"
+    assert field["newer_release_on_file"] == "2026-12-10"
+    carried = [w for w in later["warnings"] if w.startswith("NFCI carried forward")]
+    assert len(carried) == 1 and "A newer release dated 2026-12-10 is on file" in carried[0]
+    assert "not read for that close" in carried[0] and "not yet on file" not in carried[0]
+    assert later["target_exposure_pct"] == out["target_exposure_pct"] and later["flags"] == out["flags"]
+    # one day on with no new release: the week of 27 November is 13 days old, no signal
+    edit_vintages(copy_of_synthetic, lambda d: d[pd.to_datetime(d["vintage_date"]) < "2026-12-10"])
+    out = assert_fails(copy_of_synthetic, "NFCI vintages: the release in force at the last close is dated 2026-12-02",
+                       today="2026-12-10", close_is_final=True)
+    assert "ended 13 calendar days before" in out["problems"][0]
 
 
 def carry_file(release_days):
@@ -1028,48 +1064,71 @@ def carry_file(release_days):
 
 def test_nfci_carry_rule_measuring_points_and_the_12_day_limit():
     """Card Q-39, owner ruling of 15 December 2026. The lag stays 5 days. The release in force is the newest one
-    dated on or before the last close. Its age is counted in calendar days from its release date to the date
-    of the last close. Carried and 12 days old: signal. 13 days: no signal."""
+    dated on or before the last close. The value it carries is as old as its last week: calendar days from
+    that week's Friday to the date of the last close. Carried and 12 days old: signal. 13 days: no signal.
+    The count from the week's Friday is the stricter of two readings of the ruling (review finding F1): the
+    count from the release date would also carry a release that is up to 12 days old, whatever week it holds."""
     assert ww.NFCI_CARRY_MAX_DAYS == 12 and ww.NFCI_RELEASE_LAG_DAYS == 5
     # Wednesday 2 December 2026 (week of 27 November), then nothing until Thursday 10 December
     v = carry_file(["2026-11-25", "2026-12-02", "2026-12-10"])
     at = lambda close, rows=v: ww.nfci_carry(rows, pd.Timestamp(close))
     c = at("2026-12-08")                                   # Tuesday: nothing is due yet
-    assert (c["carried"], c["weeks_missed"], c["age_days"]) == (False, 0, 6)
-    c = at("2026-12-09")                                   # Wednesday before a Thursday release: carried, 7 days
-    assert (c["carried"], c["allowed"], c["weeks_missed"], c["age_days"]) == (True, True, 1, 7)
+    assert (c["carried"], c["allowed"], c["weeks_missed"], c["age_days"], c["week_age_days"]) == (False, False, 0, 6, 11)
+    c = at("2026-12-09")                                   # Wednesday before a Thursday release: carried, 12 days
+    assert (c["carried"], c["allowed"], c["weeks_missed"], c["age_days"], c["week_age_days"]) == (True, True, 1, 7, 12)
     assert str(c["release_date"].date()) == "2026-12-02" and str(c["last_week"].date()) == "2026-11-27"
+    # a release dated after the last close is not the one in force, even when it is in the file; it is named
+    assert str(c["newer_release"].date()) == "2026-12-10"
     c = at("2026-12-10")                                   # the Thursday release is in force from its own close
-    assert (c["carried"], c["age_days"]) == (False, 0) and str(c["release_date"].date()) == "2026-12-10"
-    # a release dated after the last close is not the one in force, even when it is in the file
-    assert str(at("2026-12-09")["release_date"].date()) == "2026-12-02"
-    # the limit: the release of 2 December with nothing after it
+    assert (c["carried"], c["age_days"], c["week_age_days"]) == (False, 0, 6)
+    assert str(c["release_date"].date()) == "2026-12-10" and c["newer_release"] is None
+    # the limit: the release of 2 December with nothing after it. The release is 8 and 9 days old on the next
+    # two closes, inside a 12-day count from the release date, but its week is 13 and 14 days old: no signal
     alone = carry_file(["2026-11-25", "2026-12-02"])
-    for close, age, allowed in [("2026-12-11", 9, True), ("2026-12-14", 12, True), ("2026-12-15", 13, False),
-                                ("2026-12-16", 14, False)]:
+    for close, release_age, week_age, allowed in [("2026-12-09", 7, 12, True), ("2026-12-10", 8, 13, False),
+                                                  ("2026-12-11", 9, 14, False), ("2026-12-14", 12, 17, False),
+                                                  ("2026-12-15", 13, 18, False)]:
         c = at(close, alone)
-        assert (c["carried"], c["age_days"], c["allowed"]) == (True, age, allowed), close
+        assert (c["carried"], c["age_days"], c["week_age_days"], c["allowed"]) == (True, release_age, week_age, allowed), close
+        assert c["newer_release"] is None
     assert at("2026-12-15", alone)["weeks_missed"] == 1 and at("2026-12-16", alone)["weeks_missed"] == 2
-    # a release that was already behind on its own day is a damaged file: never carried
-    behind = alone.copy()
-    behind = behind[~((behind["vintage_date"] == "2026-12-02") & (behind["observation_date"] > "2026-11-13"))]
-    c = at("2026-12-03", behind)
-    assert c["carried"] is True and c["allowed"] is False
+    # a release that came out one week behind: its value is 12 days old on its own day and 13 the day after
+    behind = alone[~((alone["vintage_date"] == "2026-12-02") & (alone["observation_date"] > "2026-11-20"))]
+    assert (at("2026-12-02", behind)["week_age_days"], at("2026-12-02", behind)["allowed"]) == (12, True)
+    assert (at("2026-12-03", behind)["week_age_days"], at("2026-12-03", behind)["allowed"]) == (13, False)
     assert ww.nfci_carry(v, pd.Timestamp("2026-11-24")) is None          # no release on or before the close
     # check_vintages follows it: carried and allowed is no problem, past the limit is one
     idx = pd.bdate_range("2026-11-25", "2026-12-16")
     problems = lambda close: [x for x in ww.check_vintages(alone, pd.Timestamp(close), idx[idx <= close], ww.PARAMS,
                                                          last_close=pd.Timestamp(close))
                               if "release in force" in x]
-    assert problems("2026-12-14") == [] and len(problems("2026-12-15")) == 1
-    assert "13 calendar days old" in problems("2026-12-15")[0]
-    assert "2026-12-02" in ww.nfci_carry_warning(at("2026-12-09")) and "limit 12" in ww.nfci_carry_warning(at("2026-12-09"))
+    assert problems("2026-12-09") == [] and len(problems("2026-12-10")) == 1
+    assert "ended 13 calendar days before" in problems("2026-12-10")[0]
+    warning = ww.nfci_carry_warning(at("2026-12-09", alone))
+    assert "2026-12-02" in warning and "limit 12" in warning and "newer release" not in warning
+    assert "A newer release dated 2026-12-10 is on file" in ww.nfci_carry_warning(at("2026-12-09"))
+
+
+def test_a_week_the_chicago_fed_skipped_is_not_carried(real_dir):
+    """Review finding F1 on the real file. At the close of 7 January 2020 the release in force was that of
+    26 December 2019: 12 days old, with the week of 20 December, 18 days old. A count from the release date
+    carries it. The count from the week's Friday does not: no signal until the release of 8 January."""
+    if not os.path.exists(S.vintage_path(real_dir)):
+        pytest.skip("real vintages not present (data/vintage/NFCI.csv)")
+    vintages = ww.read_vintages(os.path.join(real_dir, "vintage"))
+    c = ww.nfci_carry(vintages[vintages["vintage_date"] <= "2020-01-08"], pd.Timestamp("2020-01-07"))
+    assert str(c["release_date"].date()) == "2019-12-26" and str(c["last_week"].date()) == "2019-12-20"
+    assert (c["carried"], c["age_days"], c["week_age_days"], c["allowed"]) == (True, 12, 18, False)
+    assert str(c["newer_release"].date()) == "2020-01-08"
+    c = ww.nfci_carry(vintages[vintages["vintage_date"] <= "2020-01-08"], pd.Timestamp("2020-01-08"))
+    assert c["carried"] is False
 
 
 def test_vintage_staleness_has_no_tolerance_and_asks_for_a_week_five_days_after_its_friday():
     """The default of card Q-25: a week is asked for 5 days after its Friday. The Chicago Fed publishes on
     Wednesday, and on Thursday in 117 of the 808 releases on file. Since the owner ruling of 15 December 2026
-    (card Q-39) a week that is due and not on file is carried for up to 12 days (nfci_carry); the 5 days and
+    (card Q-39) a week that is due and not in the release in force is carried while the last published week
+    is at most 12 days old (nfci_carry); the 5 days and
     the limit of 0 for "is anything carried" are unchanged."""
     assert ww.FREQUENCY[ww.S.VINTAGE_SERIES] == "weekly" and ww.MAX_MISSED[ww.S.VINTAGE_SERIES] == 0
     missed = lambda close: ww.rule_observations_missed("NFCI", pd.Timestamp("2026-11-27"), pd.Timestamp(close),
@@ -2075,7 +2134,7 @@ def test_replay_of_the_last_320_real_sessions_never_stops_and_carries_the_nfci_b
     One pattern did until 15 December 2026: the NFCI release that came on a Thursday. At the close of the
     Wednesday before it the week is asked for (5 days, card Q-25) and is not there. Those were 8 stops.
     Owner ruling of 15 December 2026 (card Q-39): the last published value is carried forward, for 12 calendar
-    days at most. So no close stops, the same 8 closes carry a value, and no close reads a release older
+    days at most. So no close stops, the same 8 closes carry a value, and no close reads a week older
     than 12 days."""
     p = ww.PARAMS
     window = REPLAY_SESSIONS + ww.rows_for_output(p) + 40
@@ -2104,18 +2163,18 @@ def test_replay_of_the_last_320_real_sessions_never_stops_and_carries_the_nfci_b
         if problems:
             stops[str(day.date())] = problems
         carry = ww.nfci_carry(vintages[vintages["vintage_date"] <= day], day)
-        oldest = max(oldest, carry["age_days"])            # the release every run of that close reads
+        oldest = max(oldest, carry["week_age_days"])       # the week every run of that close reads
         if carry["carried"]:
             assert carry["allowed"]
-            carried[str(day.date())] = carry["age_days"]
+            carried[str(day.date())] = (carry["age_days"], carry["week_age_days"])
     assert len(days) == REPLAY_SESSIONS
     if days[-1] != pd.Timestamp("2026-12-11"):
         pytest.skip("data/ is not the download of 13 December 2026")
     assert stops == {}
     assert sorted(carried) == ["2025-10-15", "2025-11-12", "2026-01-21", "2026-02-18", "2026-05-27", "2026-09-09",
                                "2026-10-14", "2026-11-11"]
-    assert set(carried.values()) == {7}                    # each carried release was a Wednesday release, 7 days old
-    assert oldest == 7 <= ww.NFCI_CARRY_MAX_DAYS
+    assert set(carried.values()) == {(7, 12)}              # a Wednesday release 7 days old, its week 12 days old
+    assert oldest == 12 == ww.NFCI_CARRY_MAX_DAYS
     releases = set(vintages["vintage_date"])
     for date in carried:
         day = pd.Timestamp(date)

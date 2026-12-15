@@ -54,10 +54,11 @@ EARLY_END = pd.Timestamp("2004-12-31")
 # Card Q-31, owner ruling of 15 December 2026: no paid dividend source. The flag below is printed with every
 # result whose period starts before 1999. It repeats the owner's statement; nothing in this file checks it.
 DIVIDEND_FLAG_FROM = pd.Timestamp("1999-01-01")
-DIVIDEND_FLAG = ("FLAG (card Q-31): this period starts before 1999. Dividends before 1999 are not cross-checked "
-                 "against a second source, and the dividends for 1996 to 1998 are estimated. That is the "
-                 "owner's statement of 15 December 2026. It was not verified here. No number was changed.")
-DIVIDEND_FLAG_SHORT = "FLAG (card Q-31): starts before 1999. Dividends before 1999 are not cross-checked; see \"How to read this\"."
+DIVIDEND_FLAG = ("FLAG (card Q-31): this period starts before 1999. The owner's statement of 15 December 2026: "
+                 "Alpha Vantage's free dividend data matches Twelve Data on every date checked from 1999 on, and "
+                 "the dividends for 1996 to 1998 are estimated. Nothing before 1999 is cross-checked here, and the "
+                 "owner's statement was not verified here. No number was changed.")
+DIVIDEND_FLAG_SHORT = "FLAG (card Q-31): starts before 1999. Nothing before 1999 is cross-checked here; see \"How to read this\"."
 MODERN_START = pd.Timestamp("2005-01-01")
 BEAR = ("2000-01-01", "2002-12-31")
 

@@ -2,8 +2,115 @@
 
 **Updated:** 15 December 2026
 **Branch:** `claude/fervent-wright-ohfkgj`
-**Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (frozen version 1.0, plus Amendment 1 of 13 December 2026, Amendment 2 of 14 December 2026 and Amendment 3 of 14 December 2026, which is context only)
-**Current phase:** Phases 1 to 4 done. On 14 December 2026 the owner answered seven cards (Q-01, Q-08, Q-09, Q-13, Q-19, Q-27, Q-36); the section below says what was built. Phase 5 was run again on the Amendment 2 default on 15 December 2026 (see "Phase 5 re-run" below). Its verdict is still **reduce**; the owner chose no blanket cap (Q-27), on the older numbers. Q-28 to Q-31 are still open. Phase 6 not started. Open questions carded in `OPEN-QUESTIONS.md`. The FactSet revenue reader (context only, Q-34) was added on 14 December 2026.
+**Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (frozen as version 1.0 by the owner on 15 December 2026, plus Amendment 1 of 13 December 2026, Amendment 2 of 14 December 2026, Amendment 3 of 14 December 2026, which is context only, and Amendment 4 of 15 December 2026, which records the owner's rulings of that day)
+**Current phase:** Phases 1 to 4 done. On 14 December 2026 the owner answered seven cards (Q-01, Q-08, Q-09, Q-13, Q-19, Q-27, Q-36); the section below says what was built. Phase 5 was run again on the Amendment 2 default on 15 December 2026 (see "Phase 5 re-run" below). Its verdict is still **reduce**, by two rules on the Amendment 2 baseline; the owner chose no blanket cap (Q-27), on the older numbers. On 15 December 2026 the owner ruled on 22 more cards (the section below). Still open: Q-02 (the backtest is done, the owner decides), Q-04 (broker figures) and the Phase 6 cards. Phase 6 not started. The short list of open cards is `OPEN-CARDS.md`; the full text is in `OPEN-QUESTIONS.md`. The FactSet revenue reader (context only, Q-34) was added on 14 December 2026.
+
+## Owner rulings of 15 December 2026
+
+Relayed by the owner from their planning agent. The owner then said "Build from the note". Nothing of this is committed by the agent that built it. The work was compared with commit 777acdb.
+
+**Headline: unchanged.** `python report.py` on 15 December 2026 gives 14.82% a year and −22.16% (3 January 2005 to 11 December 2026). `strategy.py` was not touched.
+
+**Decided, no code change**
+
+| Card | Ruling |
+| --- | --- |
+| Q-05 | The clean live track record starts on 14 December 2026. Rows before that stay labelled replay |
+| Q-06 | A new re-entry may fire while the volatility exit is on. As coded |
+| Q-07 | The spec is frozen as version 1.0. Every change is a numbered amendment. Hand overrides are logged (the ledger is Phase 6) |
+| Q-24, Q-29, Q-33, Q-35, Q-37 | The defaults on the cards are accepted |
+| Q-10, Q-11, Q-14, Q-16, Q-18 | The defaults on the cards are accepted |
+| Q-30 | Dropped |
+| Q-34 | Wording: the report 84 days earlier, or the nearest earlier report within 14 days. The built rule has the same window and two details more; see below. The owner is asked to confirm them |
+
+**Decided and built**
+
+| Card | Ruling | Built | Effect |
+| --- | --- | --- | --- |
+| Q-07 | Frozen spec | Amendment 4 in the spec, after Amendment 3. It also records Q-05, Q-06, Q-32, Q-34, Q-38 and Q-39 | None |
+| Q-28 | Fix the C2, C3 and C5 wordings before the first review | `phases/05-CRITERIA-NEXT-REVIEW.md` (a proposal) and a dated note at the end of `phases/05-VERDICT.md`. `05-CRITERIA.md` is not edited | None. The December results are not re-judged |
+| Q-31 | No paid dividend source; flag any test or result that starts before 1999 | The flag is printed by `robust_history.py` and `robust_tail.py` and is in both results files. The tests that compare the whole record from 1993 carry it in their docstring | No number changed. Each results file differs from the one before the ruling in 7 flag lines and its first line |
+| Q-32 | `macro5.py` ignores revenue | The two caps and the revenue condition for DARK GREEN are removed from `level_row`; `rev` is accepted and ignored | None: the file is not wired in |
+| Q-38 | The D11 prompt is judged on the 7 original signals; `revenue_raised` separately; "x/7 (y/8)" | `weekly_watch.py`, `toprisk.py`, `paper.py` | Tracker output changes inside `top_risk` only |
+| Q-39 | NFCI: lag 5 days, last value carried for up to 12 calendar days. Reverse repo: limit 1, carried forward | `weekly_watch.py`, `docs/STALE-DATA-PROTOCOL.md`. The 12 days are counted from the Friday of the last published week: the stricter of two readings, the owner is asked to confirm | The 8 Wednesday stops of the 320-session replay are gone |
+
+**Q-38 in the tracker**
+
+- `top_risk.score` counts the 7 original signals. `d11_judgment_prompt` is judged on it.
+- `top_risk.revenue_raised` is a field of its own. It is no longer in `top_risk.signals`. `top_risk.score_of_8` adds it.
+- `top_risk.score_text` reads "x/7 (y/8)". A signal that could not be evaluated counts as off; the 7 and the 8 stay; the text names what was left out.
+- Side effect (review finding F8): without the Cboe file `complacent` is never evaluated and counts as off, so the first figure is a lower bound. In the 320-session replay 11 days that prompted on 3 of 8 no longer prompt (27 January to 9 February and 21 to 24 September 2026; each "2/7 (3/8)", target 200% and order unchanged). Counting an unevaluated signal as off is a choice made here, not part of the ruling.
+- `signals_evaluated` and `signals_not_evaluated` now cover the 7. New field: `signals_judged`.
+- `toprisk.py` and `paper.py` use the same count (`score_of_7`, `score_of_8`, `score_text`). They were not run to the end: the Cboe history is not in `data/` (Q-21).
+- A whole run with 2 of 7 and 3 of 8 gives a score of 2 and no prompt. The target (200%) and the order are the same (`tests/test_context.py`).
+
+**Q-39 in the tracker**
+
+- Release in force: the newest release in the vintage file dated on or before the last close. The age of its value: calendar days from the Friday that ends its last week to the date of the last close.
+- When it lacks the week that is due and its value is 12 days old, the run prints its signal, one warning line ("NFCI carried forward ...") and `data_checks.nfci_carried_forward`. At 13 days or more: no signal. A carried value is never younger than 12 days, so the rule passes exactly the close of a Wednesday on which the new week is due and not out.
+- **The count is a reading (review finding F1).** The ruling says "up to 12 calendar days" and not from which date. The first build of 15 December counted from the release date and recorded that as the ruling. The review showed that this also carries a value through a week the Chicago Fed skipped (9 closes in the history on file, the value 13 to 18 days old). The code now counts from the week's Friday, which is the stricter reading: every carry it allows is allowed by the other one too. Amendment 4 and card Q-39 mark the count as built, not ruled. The owner is asked which is meant.
+- When a newer release dated after the last close is in the file (a Thursday run for a Wednesday close), the warning and the field `newer_release_on_file` say so (review finding F2).
+- The download-age check of a live run is unchanged.
+- Release weekdays in `data/vintage/NFCI.csv` (808 releases, 25 May 2011 to 9 December 2026): 691 Wednesday, 117 Thursday. 116 of the 117 Thursday releases are in a week with a federal holiday from Monday to Wednesday. One is not (6 January 2022; the holiday was the Friday before). Two Wednesday releases came in such a week (6 July 2011, 5 December 2018). The rule in the code reads the file's dates only.
+- Every close since the first release (3,911; scratch script `fix/carry_week.py`): 126 carry a value. 110 print a signal, all on a Wednesday with a value 12 days old. 16 give no signal: 1 to 6 November 2012, 2 to 7 January 2020 and 22 December 2022 to 4 January 2023. Under the release-date count 9 of these 16 would print a signal.
+- Reverse repo, confirmed in the code: limit 1, blanks dropped, last value carried forward, zero only before the series starts.
+- Cost (review finding F3): the tracker cannot tell "not published yet" from "missing from the file". For the close of a Wednesday a vintage file that lacks that Wednesday's release passes with the warning, in a replay and in a live run with a fresh manifest (status `ok`). It stopped before. From the Thursday close on it stops. Simulated live on a copy of `data/` with the release of 18 November 2026 removed (scratch script, `fix/live_sim.txt`): close of 18 November status `ok`, carried, finance flag on (off with the full file), target 0% in both; closes of 19, 23 and 24 November no signal.
+- The first build also had a condition "the release must have been complete on its own day". It is not in the ruling and was taken out. With the count from the week's Friday it matters only for the close of the release day itself.
+
+**Replay of the whole tracker at the close of each of the last 320 sessions** (5 September 2025 to 11 December 2026; scratch script `fix/replay.py`, run on 15 December 2026 after the review fixes)
+
+| Run | Runs | No-signal runs, before | No-signal runs, now | Runs that carried the NFCI | Oldest NFCI value any run read | Target differs from the backtest |
+| --- | --- | --- | --- | --- | --- | --- |
+| At each close (`--close-is-final`) | 320 | 8 | 0 | 8 | 12 days | 0 runs |
+| On the day before the next session, for sessions before a weekend or a holiday | 71 | 0 | 0 | 0 | 7 days | 0 runs |
+
+- The 8 runs that carried a value are the 8 closes that stopped before: Wednesday 15 October and 12 November 2025, 21 January, 18 February, 27 May, 9 September, 14 October and 11 November 2026. Each read the release of the Wednesday before (7 days old), whose last week was 12 days old. Their targets were 100%, 100%, 200%, 100%, 200%, 100%, 50% and 0%, the same as the backtest on those days.
+- No run read a value older than 12 days. "Value" is the last week in the release in force; its age is counted from that week's Friday.
+- The "before" column is from the same replay on 15 December 2026 before this change (card Q-19).
+- A third mode of the script (run date = the calendar day after each close) was not valid: on most days that date is a session with a price row, and the tracker rightly refuses a row dated on the run date. Its output is not used. The case "a Thursday run for a Wednesday close" is covered by `test_the_close_of_a_wednesday_before_a_thursday_release_carries_the_nfci_with_a_warning` (a whole run) and by the unit test `test_nfci_carry_rule_measuring_points_and_the_12_day_limit`.
+
+**Tracker at the 11 December 2026 close** (`python weekly_watch.py data --fred-dir data --no-cboe --today 2026-12-12`, on commit 777acdb and on the code now)
+
+| | 777acdb | Now |
+| --- | --- | --- |
+| `status` | `replay` | `replay` |
+| Target exposure | 100% | 100% |
+| Order for the next close | none | none |
+| `top_risk.score_text` | "0 of 7 signals evaluated (8 defined); SPY is not within 5% of its 52-week high, so the score is 0" | "0/7 (0/8); not evaluated and counted as off: complacent; SPY is not within 5% of its 52-week high, so the score is 0" |
+| `top_risk.signals.revenue_raised` | true | moved to `top_risk.revenue_raised`: true |
+| `top_risk.signals_on` / `signals_evaluated` | 3 / 7 (of 8) | 2 / 6 (of the 7) |
+| New fields | | `top_risk.score_of_8` (0), `top_risk.signals_judged` (7), `data_checks.nfci_carried_forward` (carried: false; release of 9 December, its last week 7 days old at the close; no newer release on file) |
+
+- Every other field is the same in the two outputs: only the keys `top_risk` and `data_checks` differ, and the `rules` block is equal (compared in Python on 15 December 2026 after the review fixes).
+
+**Q-34: the built rule against the owner's wording**
+
+- Same window: 84 to 98 days back, the nearest report first. Of 277 known readings, 240 use the report 84 days back, 27 the one 91 days back, 10 the one 98 days back.
+- Two details of the built rule are not in the wording. Days are counted between the Fridays of the two weeks (27 of 381 reports are dated Thursday or Wednesday). A report that leaves out the year is passed over like a missing one (5 readings).
+- Counted on plain report dates, 2 readings would be unknown (1 April 2021 and 2 April 2026) and 13 would compare with another report. No reading known both ways changes its `revenue_raised`. No code change.
+
+**Q-31: what starts before 1999**
+
+- `robust_history.py`: the "before 2005" results, from 14 February 1994 (criterion C6).
+- `robust_tail.py`: sections 1 to 6, SPY from 29 January 1993 and the VFINX fund from 2 January 1980 (criterion C10, October 1987).
+- Their tests on real data: `tests/test_robust_history.py` and `tests/test_robust_tail.py`.
+- Tests that compare the whole record from 29 January 1993, flagged in their docstring since the review (finding F4): in `tests/test_real_data.py` the three golden-frame tests, `test_the_three_sets_of_golden_frames_differ` and `test_strategy_matches_the_spec_oracle_on_real_data`; `test_parity_on_real_data`; `test_real_data_backtest_does_not_look_ahead`; `test_default_variant_is_strategy_build_exactly_on_real_data` (`test_robust_ablation.py`); `test_strategy_column_is_strategy_build_exactly_on_real_data` (`test_robust_bootstrap.py`); `test_real_baseline_is_strategy_build_and_a_window_move_matches` (`test_robust_params.py`); and two tests of `test_q02_reentry.py`. They compare two runs of the same files. The list was made by reading the tests that use the real data folder; a test that reads early prices only to warm up a signal is not on it.
+- The flag text now gives the owner's statement as made: the two sources match on every date checked from 1999 on, and 1996 to 1998 are estimated. It adds that nothing before 1999 is cross-checked here.
+- Not flagged: everything measured from 2005 on, and the tracker's calendar and frozen-feed checks, which read price closes and dates only. The legacy scripts `layer1_reversal.py` and `reversal_backtest.py` start in 1993, belong to the dropped sector engine and were not changed.
+- The owner's statement was not verified here. Card Q-26 found two SPY dividends missing after 1999 (December 2005, September 2012); whether those dates were among the ones checked is not known here.
+
+**Tests:** `python -m pytest -q` on 15 December 2026 gave 1078 passed, 0 failed, in 627 seconds (1071 before this work).
+
+**Scratch scripts** (not in the repository): folder `/tmp/claude-0/s/992114728929/scratchpad/p6/`. `q34.py` (the revenue look-back). After the review, in its subfolder `fix/`: `replay.py` (the 320-session replay), `carry_week.py` (the carry rule on every close since 2011), `live_sim.txt` (simulated live runs). The NFCI weekday counts came from an inline script on `data/vintage/NFCI.csv`.
+
+**Left open**
+
+- Q-02: the backtest of the two re-entry decisions is done (15 December 2026, `phases/Q-02-REENTRY-DECISIONS.md`, made by `python q02_reentry.py --markdown`). The owner decides. No default changed. The measurement lives in `q02_reentry.py`, which has its own copy of the re-entry loop; `strategy.py`, `report.py`, `tests/spec_oracle.py` and `tests/helpers.py` are as at 777acdb.
+- Q-04: broker margin rate, commissions, currency. Tax on gains inside the corporation is not modelled.
+- Q-28: the wordings are a proposal until the owner confirms them.
+- Q-38: `revenue_raised` has not been through the 2005 to 2026 event study. Its history starts in September 2018.
+- Q-22: `SATURDAY_TASK_PROMPT.md` is Phase 6 work. A reader of the tracker output must follow the changed `top_risk` fields.
+- `phases/05-VERDICT.md` above its dated notes, the body of the spec and the older sections of this file keep their earlier wording. "By one criterion" there is the first run.
 
 ## Owner decisions of 14 December 2026
 
@@ -307,9 +414,9 @@ The spec's D1 to D15 stand. Decisions recorded here on 13 December before the sp
 | --- | --- | --- |
 | D-01 daily action, weekly recap | Decided | Stands; conflicts with the weekly-only tracker. See Q-03. |
 | D-02 Fed-easing series | Open | Decided 14 December 2026: WSHOSHO everywhere. See Q-01. |
-| D-03 no same-day re-fire | Decided | Parked: spec pseudo-code applies. See Q-02. |
-| D-04 re-entry only from a cut position | Decided | Parked: spec pseudo-code applies. See Q-02. |
-| D-05 margin | Decided | Reopened by spec section 2. See Q-04. |
+| D-03 no same-day re-fire | Decided | Parked: spec pseudo-code applies. Backtest done on 15 December 2026; the owner decides. See Q-02. |
+| D-04 re-entry only from a cut position | Decided | Parked: spec pseudo-code applies. Backtest done on 15 December 2026; the owner decides. See Q-02. |
+| D-05 margin | Decided | Owner, 15 December 2026: a taxable corporate account with margin, not an RRSP. Broker figures follow later. See Q-04. |
 | D-06 2× not adopted | Decided | Overturned by spec D5: 200% is the rule. |
 
 ## Instruction from owner
@@ -318,8 +425,9 @@ Planning phase: no building beyond what the owner asks for explicitly.
 
 ## Blockers
 
-- Answers to Q-02 to Q-07, Q-24 and Q-26 in `OPEN-QUESTIONS.md` (Q-25 was answered on 13 December 2026; Q-01, Q-08, Q-09, Q-13, Q-19, Q-27 and Q-36 on 14 December 2026).
-- Phase 5: Q-28 (the three open wordings in the criteria), Q-29 (October 1987), Q-30 (the whipsaw candidate), Q-31 (dividend data).
-- New cards for the owner: Q-38 (top-risk threshold with 8 signals) and Q-39 (RRPONTSYD limit 1; NFCI after 5 or 6 days).
+- Q-02: the owner's decision on the two re-entry decisions. The backtest was done on 15 December 2026.
+- Q-04: the broker's margin rate, commissions and currency.
+- Q-28: the owner's confirmation of the proposed C2, C3 and C5 wordings, before the first review.
+- Answered and no longer blocking: Q-25 on 13 December 2026; Q-01, Q-08, Q-09, Q-13, Q-19, Q-27, Q-34 and Q-36 on 14 December 2026; Q-05, Q-06, Q-07, Q-24, Q-28 to Q-33, Q-35, Q-37, Q-38, Q-39 and Q-10, Q-11, Q-14, Q-16, Q-18 on 15 December 2026.
 - A live tracker run needs prices and FRED files fetched through `fetch_data.py` within 24 hours (Q-19, Q-22). Spec section 7 and the Saturday task's prompt still describe the old flow, which now gives no signal.
 - Cboe put/call history is not yet in this session's `data/` (run `python fetch_data.py --cboe --cftc`).

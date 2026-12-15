@@ -155,6 +155,8 @@ def test_the_test_catches_a_leak_in_a_rolling_median(synthetic_dir, tmp_path, mo
 @pytest.mark.filterwarnings("ignore:overflow")   # scrambled prices compound to huge numbers after the cutoff
 @pytest.mark.parametrize("cutoff", REAL_CUTOFFS)
 def test_real_data_backtest_does_not_look_ahead(real_dir, tmp_path, cutoff):
+    """Q-31 flag: this test reads the record from 29 January 1993, before 1999. Nothing before 1999 is cross-checked
+    against a second dividend source; the owner states that 1996 to 1998 are estimated."""
     scrambled_dir = str(tmp_path / "scrambled")
     assert synthetic.scramble(real_dir, scrambled_dir, cutoff, seed=3) > 0
     check_backtest(real_dir, scrambled_dir, cutoff)

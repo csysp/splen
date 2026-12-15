@@ -488,11 +488,13 @@ def test_real_output_renders_in_both_forms(real_sections):
 
 
 def test_results_that_start_before_1999_carry_the_dividend_flag(real_sections):
-    """Card Q-31, owner ruling of 15 December 2026: dividends before 1999 are not cross-checked and 1996 to
-    1998 are estimated (the owner's statement). Every "before 2005" result starts in 1994, so the flag is
+    """Card Q-31, owner ruling of 15 December 2026: the owner states that the two dividend sources match from
+    1999 on and that 1996 to 1998 are estimated; nothing before 1999 is cross-checked here. Every "before 2005" result starts in 1994, so the flag is
     printed with each of them, on the console and in the results file. The other-asset sections start in 2005."""
-    assert "1996 to 1998 are estimated" in rh.DIVIDEND_FLAG and "not cross-checked" in rh.DIVIDEND_FLAG
+    assert "1996 to 1998 are estimated" in rh.DIVIDEND_FLAG and "matches Twelve Data on every date checked from 1999 on" in rh.DIVIDEND_FLAG
+    assert "Nothing before 1999 is cross-checked here" in rh.DIVIDEND_FLAG and "Nothing before 1999 is cross-checked here" in rh.DIVIDEND_FLAG_SHORT
     assert "owner's statement" in rh.DIVIDEND_FLAG and "not verified here" in rh.DIVIDEND_FLAG
+    assert "Dividends before 1999 are not cross-checked" not in rh.DIVIDEND_FLAG      # not the owner's words (review F4)
     flagged = [s.title for s in real_sections if any("FLAG (card Q-31)" in note for note in s.notes)]
     assert flagged == ["How to read this", "3. Before 2005: results, spec account",
                        "4. Before 2005: results, realistic account", "5. Before 2005: calendar years, spec account",

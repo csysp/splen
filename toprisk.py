@@ -195,9 +195,6 @@ if __name__ == "__main__":
             if len(x):
                 print(f"   score {lo if lo==hi_ else str(lo)+'+'}: {len(x)/len(Y)*100:4.0f}% of near-high days | SPY next 6m {x.f126.mean()*100:+5.1f}% | "
                       f"10%+ drop within 6m: {(x.dd126 <= -0.10).mean()*100:3.0f}% | avg worst dip {x.dd126.mean()*100:5.1f}%")
-        both = pd.DataFrame({"s7": score, "s8": score8}).reindex(Y.index)
-        print(f"   days with 3 or more of 8 but fewer than 3 of 7 (no prompt under the ruling): "
-              f"{int(((both.s8 >= 3) & (both.s7 < 3)).sum())} of {len(Y)}")
         r_on = sig["revenue_raised"].reindex(Y.index)
         for name, x in (("revenue_raised on", Y[r_on.values]), ("revenue_raised off or unknown", Y[~r_on.values])):
             if len(x):

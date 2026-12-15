@@ -70,6 +70,8 @@ def test_default_variant_is_strategy_build_exactly(market, synthetic_frame):
 
 
 def test_default_variant_is_strategy_build_exactly_on_real_data(real_dir):
+    """Q-31 flag: this test reads the record from 29 January 1993, before 1999. Nothing before 1999 is cross-checked
+    against a second dividend source; the owner states that 1996 to 1998 are estimated."""
     inputs = strategy.load_inputs(RULES, real_dir)
     same_frame(ra.run_variant(inputs), strategy.build(RULES, real_dir))
 

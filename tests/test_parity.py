@@ -47,6 +47,8 @@ def test_parity_on_synthetic_data(synthetic_dir, p):
 
 @pytest.mark.parametrize("p", VARIANTS, ids=IDS)
 def test_parity_on_real_data(real_dir, p):
+    """Q-31 flag: this test reads the record from 29 January 1993, before 1999. Nothing before 1999 is cross-checked
+    against a second dividend source; the owner states that 1996 to 1998 are estimated."""
     assert_parity(real_dir, p)
 
 

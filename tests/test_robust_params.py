@@ -680,6 +680,8 @@ def test_signed_zero_is_printed_without_a_minus():
 
 # ------------------------------------------------------------------ real data
 def test_real_baseline_is_strategy_build_and_a_window_move_matches(real_dir):
+    """Q-31 flag: this test reads the record from 29 January 1993, before 1999. Nothing before 1999 is cross-checked
+    against a second dividend source; the owner states that 1996 to 1998 are estimated."""
     real = R.load_context(real_dir)
     frame = strategy.build(strategy.Params(), real_dir)
     assert real.market.frame.equals(frame)

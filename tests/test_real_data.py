@@ -20,6 +20,12 @@ after the 1st.
                                against later changes; the independent check is the oracle test in this file.
 Both older sets still reproduce bit for bit through the non-default switches.
 The amended tests are skipped when data/vintage/NFCI.csv is absent.
+
+Q-31 flag (owner ruling of 15 December 2026): the frames of ref.build and strategy.build start on 29 January
+1993. The owner states that Alpha Vantage's free dividend data matches Twelve Data on every date checked from
+1999 on, and that the dividends for 1996 to 1998 are estimated. Nothing before 1999 is cross-checked here. The
+tests that compare a whole frame carry the flag in their docstring: the golden frames and the oracle test.
+The figure tests are cut to 2005 or later. They still read signals that warm up on earlier prices.
 """
 import os
 
@@ -464,23 +470,31 @@ def assert_equals_golden(got, name):
 @pytest.mark.parametrize("calm, vol_exit", list(SECTION_6))
 def test_golden_frames_reproduce_exactly(frames, calm, vol_exit):
     """The revised-NFCI path is bit-identical to the frames saved from the code before the 13 December refactor
-    (the default until Amendment 1; not in the repo; skipped when absent)."""
+    (the default until Amendment 1; not in the repo; skipped when absent).
+    Q-31 flag: this test reads the record from 29 January 1993, before 1999. Nothing before 1999 is cross-checked
+    against a second dividend source; the owner states that 1996 to 1998 are estimated."""
     assert_equals_golden(frames[(calm, vol_exit)], f"ref_calm{calm}_vx{int(vol_exit)}.pkl")
 
 
 @pytest.mark.parametrize("calm, vol_exit", list(SECTION_6))
 def test_amended_golden_frames_reproduce_exactly(amended_frames, calm, vol_exit):
-    """The default since Amendment 1 against frames saved from the code before it (see the top of this file)."""
+    """The default since Amendment 1 against frames saved from the code before it (see the top of this file).
+    Q-31 flag: this test reads the record from 29 January 1993, before 1999. Nothing before 1999 is cross-checked
+    against a second dividend source; the owner states that 1996 to 1998 are estimated."""
     assert_equals_golden(amended_frames[(calm, vol_exit)], f"ref_pit_calm{calm}_vx{int(vol_exit)}.pkl")
 
 
 @pytest.mark.parametrize("calm, vol_exit", list(SECTION_6))
 def test_amendment_2_golden_frames_reproduce_exactly(amended_2_frames, calm, vol_exit):
-    """The default since Amendment 2 against the frames saved on 14 December 2026 (see the top of this file)."""
+    """The default since Amendment 2 against the frames saved on 14 December 2026 (see the top of this file).
+    Q-31 flag: this test reads the record from 29 January 1993, before 1999. Nothing before 1999 is cross-checked
+    against a second dividend source; the owner states that 1996 to 1998 are estimated."""
     assert_equals_golden(amended_2_frames[(calm, vol_exit)], f"ref_a2_calm{calm}_vx{int(vol_exit)}.pkl")
 
 
 def test_the_three_sets_of_golden_frames_differ(real_dir):
+    """Q-31 flag: this test reads the record from 29 January 1993, before 1999. Nothing before 1999 is cross-checked
+    against a second dividend source; the owner states that 1996 to 1998 are estimated."""
     names = [f"ref{kind}_calm2.0_vx1.pkl" for kind in ("", "_pit", "_a2")]
     if not all(os.path.exists(os.path.join(GOLDEN_DIR, n)) for n in names):
         pytest.skip("golden files not present")
@@ -494,7 +508,9 @@ def test_the_three_sets_of_golden_frames_differ(real_dir):
 @pytest.mark.parametrize("calm, vol_exit, series", [(2.0, True, "WSHOSHO"), (1.3, False, "WSHOSHO"), (2.0, True, "WALCL")])
 def test_strategy_matches_the_spec_oracle_on_real_data(real_dir, calm, vol_exit, series, nfci):
     """Every day since 1993 against the second implementation in tests/spec_oracle.py, which was changed for
-    Amendment 2 on its own (it reads the price closes and the publication days itself)."""
+    Amendment 2 on its own (it reads the price closes and the publication days itself).
+    Q-31 flag: this test reads the record from 29 January 1993, before 1999. Nothing before 1999 is cross-checked
+    against a second dividend source; the owner states that 1996 to 1998 are estimated."""
     if nfci == "point_in_time" and not os.path.exists(S.vintage_path(real_dir)):
         pytest.skip("real vintages not present (data/vintage/NFCI.csv)")
     assert_matches_oracle(real_dir, calm, vol_exit, series, nfci)
@@ -551,3 +567,29 @@ def test_tracker_target_equals_backtest_at_spec_end(real_dir, nfci):
     _, live = tracker_frame(real_dir, p, today=SPEC_END)
     assert (live.loc["2026-06-01":, "target"].values == want.values).all()
     assert live["target"].iloc[-1] == want.iloc[-1] == 1.0
+
+
+def test_tests_on_the_whole_record_carry_the_dividend_flag(full_default):
+    """Card Q-31, owner ruling of 15 December 2026: flag any test or result that starts before 1999. The frame
+    starts in 1993, so the tests that compare all of it say so in their docstring (review finding F4)."""
+    import importlib
+    assert full_default.index[0] < pd.Timestamp("1999-01-01")
+    words = " ".join(__doc__.split())
+    assert "Q-31 flag" in words and "matches Twelve Data on every date checked from 1999 on" in words
+    flagged = {
+        "test_real_data": ["test_golden_frames_reproduce_exactly", "test_amended_golden_frames_reproduce_exactly",
+                           "test_amendment_2_golden_frames_reproduce_exactly",
+                           "test_the_three_sets_of_golden_frames_differ",
+                           "test_strategy_matches_the_spec_oracle_on_real_data"],
+        "test_parity": ["test_parity_on_real_data"],
+        "test_lookahead": ["test_real_data_backtest_does_not_look_ahead"],
+        "test_robust_ablation": ["test_default_variant_is_strategy_build_exactly_on_real_data"],
+        "test_robust_bootstrap": ["test_strategy_column_is_strategy_build_exactly_on_real_data"],
+        "test_robust_params": ["test_real_baseline_is_strategy_build_and_a_window_move_matches"],
+        "test_q02_reentry": ["test_switches_match_the_second_loop_on_real_data",
+                             "test_baseline_with_the_switches_off_is_the_golden_frame"],
+    }
+    for module, names in flagged.items():
+        tests = importlib.import_module(module)
+        for name in names:
+            assert "Q-31 flag" in getattr(tests, name).__doc__, f"{module}.{name}"
