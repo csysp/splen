@@ -114,12 +114,13 @@ This note was added after the verdict. Nothing above it was changed.
 
 ## Re-run on the 14 December baseline
 
-Written 15 December 2026. Nothing above this section was changed.
-
 **Three criteria change standing: C1, C4 and C9 go from pass to between the lines. None fails. The verdict stays REDUCE, and it no longer rests on one criterion.**
+
+Written 15 December 2026. Nothing above this section was changed.
 
 - Baseline now: the rules after Amendment 2 of 14 December 2026. The fed_easing flag reads WSHOSHO. The price rules read price closes. Sahm counts from its publication day. Spec account: 14.82% a year, worst drawdown −22.16% (`python report.py`). It was 15.25% and −22.87%.
 - All five modules were run again with `--markdown`, same methods, seeds and grids. Source of every number below: the five results files as they now stand. The files measured on the old baseline are in git history (commit 04a8b14).
+- The five modules were then run a second time on 15 December 2026, on the code as it stands. Each output matched its results file line for line, apart from the line that states the run time in `05-params.md` and `05-history.md`.
 - The lines of `05-CRITERIA.md` are applied as written. The readings are the ones the verdict above used.
 - The owner's decision on card Q-27 (no blanket cap, 200% stays the rule) is not changed by this section. It was taken on the old numbers.
 
