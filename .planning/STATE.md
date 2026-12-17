@@ -2,8 +2,105 @@
 
 **Updated:** 15 December 2026
 **Branch:** `claude/fervent-wright-ohfkgj`
-**Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (frozen as version 1.0 by the owner on 15 December 2026, plus Amendment 1 of 13 December 2026, Amendment 2 of 14 December 2026, Amendment 3 of 14 December 2026, which is context only, and Amendment 4 of 15 December 2026, which records the owner's rulings of that day)
-**Current phase:** Phases 1 to 4 done. On 14 December 2026 the owner answered seven cards (Q-01, Q-08, Q-09, Q-13, Q-19, Q-27, Q-36); the section below says what was built. Phase 5 was run again on the Amendment 2 default on 15 December 2026 (see "Phase 5 re-run" below). Its verdict is still **reduce**, by two rules on the Amendment 2 baseline; the owner chose no blanket cap (Q-27), on the older numbers. On 15 December 2026 the owner ruled on 22 more cards (the section below). Still open: Q-02 (the backtest is done, the owner decides), Q-04 (broker figures) and the Phase 6 cards. Phase 6 not started. The short list of open cards is `OPEN-CARDS.md`; the full text is in `OPEN-QUESTIONS.md`. The FactSet revenue reader (context only, Q-34) was added on 14 December 2026.
+**Authoritative rules:** `TRADING_ENGINE_MASTER_SPEC.md` (frozen as version 1.0 by the owner on 15 December 2026, plus Amendment 1 of 13 December 2026, Amendment 2 of 14 December 2026, Amendment 3 of 14 December 2026, which is context only, Amendment 4 of 15 December 2026, which records the owner's rulings of that day, and Amendment 5 of 15 December 2026, which adds the two re-entry conditions of card Q-02)
+**Current phase:** Phases 1 to 4 done. On 14 December 2026 the owner answered seven cards (Q-01, Q-08, Q-09, Q-13, Q-19, Q-27, Q-36); the section below says what was built. Phase 5 was run again on the Amendment 2 default on 15 December 2026 (see "Phase 5 re-run" below). Its verdict is still **reduce**, by two rules on the Amendment 2 baseline; the owner chose no blanket cap (Q-27), on the older numbers. On 15 December 2026 the owner ruled on 22 more cards (the section below). Later on 15 December 2026 the owner closed Q-02 with "Adopt A and B" (spec Amendment 5, the first section below); Phase 5 was run again on that default and no criterion changes standing. Still open: Q-04 (broker figures) and the Phase 6 cards. Phase 6 not started. The short list of open cards is `OPEN-CARDS.md`; the full text is in `OPEN-QUESTIONS.md`. The FactSet revenue reader (context only, Q-34) was added on 14 December 2026.
+
+## Phase 6, first part: the ledger and the daily run (15 December 2026)
+
+Built after the Amendment 5 work, on top of commit d615239. Nothing of this is committed by the agent that built it. Requirements: LIVE-02, LIVE-04 (the daily run and its alerts), LIVE-05, CTX-03. Cards: Q-20 and Q-21 done, Q-03 has its entry point.
+
+- **`ledger.py`** is the only code that writes `live/ledger.jsonl`. Records are `run`, `correction`, `fill` and `override`. Each has `seq`, `time_utc`, `prev_hash` and `hash`. `python ledger.py verify` checks the chain, the order, duplicates and gaps against the session calendar, and that the file starts with the copy in the last git commit.
+- **`daily_run.py`** is the one entry point: download (`python fetch_data.py --out data --refresh`), the tracker in the same process (`weekly_watch.main`, no copy of a rule or a check), one ledger record, one JSON object, exit status 0 only for `ok`. Time limits: 75 minutes for the run, 60 for the download, 15 for the tracker. Any failure prints valid JSON with status `error` or `no_signal` and the instruction to hold.
+- **Alerts** are fields of the output. The code sends nothing.
+- **`weekly_watch.py`** got one new output field, `reentry_gate_on`, so the ledger can store the gate. No check and no rule changed.
+- **LIVE-05 audit:** every network request of `fetch_data.py`, `revenue_estimates.py` and `weekly_watch.py` is a curl call with `--max-time`. None was missing. A test now reads the source and fails if one is added without it. `daily_watch.py`, `regime_watch.py` and `revenue.py` (legacy, not used by the daily run) have curl calls without a time limit; they were not changed.
+- **First live run:** 15 December 2026, 19:16 UTC, `python daily_run.py --data-dir <folder>` on a copy of `data/` outside the repository. Status `ok`, close of 14 December, target 100%, hold 100%, order "none", no alert. Download 547 seconds, whole run 13 minutes 49 seconds. The same close run again: `unchanged`, file identical.
+- **`data/` was not refreshed.** The tests pin numbers to its files, which end on 11 December 2026. The design named `python fetch_data.py --refresh` on `data/`; the run used `--out <folder>` on a copy instead. In a new cloud checkout `data/` is empty, so the default `python daily_run.py` fills it.
+- **Q-21:** `python fetch_data.py --tickers --fred --cboe --cftc` filled `data/sent/` and `data/cot/`. `python toprisk.py` and `python paper.py` ran to the end with exit status 0 and no code change. `paper.py`: $99,437 on 11 December 2026.
+- **Tests:** `tests/test_ledger.py` (34) and `tests/test_daily_run.py` (29). Full suite, run after the last code edit: 1245 passed in 660 seconds (`python -m pytest -q`, 15 December 2026).
+- **Open points for the owner or the next builder:** the start value of the live return ($97,588 without dividends from the tracker, $98,329 with dividends); the run reports on the last session before the run date, so the scheduled task must start after midnight UTC; a new cloud session downloads everything again each day; no scheduled task was created or changed.
+- **Not built here:** the Saturday recap, the monthly drift report, `SATURDAY_TASK_PROMPT.md` and `DAILY_TASK_PROMPT.md`.
+
+## Amendment 5: "Adopt A and B" (owner ruling of 15 December 2026, card Q-02)
+
+The owner ruled after seeing `phases/Q-02-REENTRY-DECISIONS.md`. Nothing of this is committed by the agent that built it. The work was compared with commit d615239.
+
+**The rule now**
+
+- A: on a session where a new 20-day low cancels an active re-entry, no new re-entry fires. That session's target is the exposure before the override. The block lasts that one session.
+- B: a re-entry fires only when the exposure worked out for that session before the override (after the volatility exit) is below 100%.
+- Recorded as Amendment 5 in the spec, after Amendment 4. The body of the spec is untouched.
+
+**Headline** (`python report.py`, 15 December 2026, 3 January 2005 to 11 December 2026, 5,521 sessions)
+
+| | Before (`python report.py --before-amendment-5`) | Now (`python report.py`) |
+| --- | --- | --- |
+| Return a year | 14.82% | 14.83% |
+| Worst drawdown | −22.16% | −22.16% |
+| Re-entry fires | 34 | 32 |
+| Re-entry cancels | 20 | 18 |
+| Cancel and fire on the same day | 5 | 0 |
+
+- The target differs on 4 sessions: 23 February, 27 February and 8 July 2009, and 26 June 2020 (50% now, 100% before). None before 2005.
+- Realistic account: 13.23% a year and −22.63%, both unchanged to two decimals (`python q02_reentry.py`, row "A + B").
+- Pessimistic account (one session late): 12.13% a year and −25.63%. It was 12.24% and −25.23% (`tests/test_honest.py` pins both). This is the largest move found.
+- Paper replay from 1 June 2026: unchanged, $99,437 on 11 December 2026.
+- Tracker at the 11 December 2026 close (`python weekly_watch.py data --fred-dir data --no-cboe --today 2026-12-12`): target 100%, order none, re-entry of 30 November active. Unchanged.
+
+**Every copy of the re-entry loop, and what was done**
+
+| Where | What it is | Done |
+| --- | --- | --- |
+| `strategy.reentry_override` | The rule. The backtest, `ref.py`, `report.py`, `honest.py`, `paper.py`, `toprisk.py`, the five robust modules and the tracker all run it through `strategy.py` | A and B are the default. Two new fields in `strategy.Params`: `reentry_on_cancel_day="blocked"` and `reentry_from="cut"`. The rule before is `"allowed"` and `"any"`: `strategy.Params(**strategy.BEFORE_AMENDMENT_5)` |
+| `weekly_watch.py` | No loop of its own; it runs `strategy.run` | No code change. Its output shows the two fields under `rules` |
+| `tests/spec_oracle.py` | The second build of section 4, for the tests | Changed from the amendment text on its own; switches `on_cancel_day` and `fire_from` |
+| `q02_reentry.reentry_override` | The measurement copy with the Q-02 switches | Loop unchanged. Its "baseline" stays the rule before Amendment 5; its "A + B" is now checked against the default. The document header says A and B were adopted |
+| `tests/test_q02_reentry.py` (`second_loop`) | A third copy, in plain lists, for the tests | Unchanged |
+| `robust_ablation.effective_fires`, `carried_free` | A fast model of which placebo fire days fire | Follows A: the day of a cancelling low is not free, the next day is. `target_with_fires` keeps A and switches B off for the placebo days (the placebo picks the days) |
+| `daily_watch.py` | Superseded daily tracker with pre-spec rules; stops unless `--legacy` | Not changed. It does not implement the spec |
+| `v_bottom.py` (`with_override`) | Research script from before the spec (no gate) | Not changed |
+
+**Switches and commands**
+
+- `python report.py --before-amendment-5`, or `--refire-on-cancel-day` and `--fire-from-any-exposure` one at a time. `ref.build(on_cancel_day=..., fire_from=...)` and `ref.BEFORE_AMENDMENT_5`.
+- `--before-amendment-2` alone now changes the three inputs only. In the Amendment 1 and section 6 figures the Amendment 5 switch changes no session's target; `python report.py --before-amendment-2` and `--before-amendment-2 --revised-nfci` print the same figures with and without `--before-amendment-5`.
+- `honest.RULES_BEFORE` (the rules in force when the paper run started) now also sets the re-entry rule before Amendment 5.
+
+**Golden frames** (`data/golden/`, git-ignored)
+
+- New: `ref_a5_calm{2.0,1.3}_vx{1,0}.pkl`, the default, saved on 15 December 2026.
+- Kept: `ref_a2_*` (Amendment 2). `ref.build(..., **ref.BEFORE_AMENDMENT_5)` reproduces them bit for bit. `ref_pit_*` and `ref_calm_*` as before.
+
+**Checks made before trusting it** (scratch script `a5/check.py`)
+
+- The default equals the case "A + B" of `q02_reentry.py` on target, fires, cancels, days left and held position on all 8,526 sessions since 29 January 1993. The switch for the earlier rule equals its "baseline" the same way.
+- `tests/spec_oracle.py` gives the same target, fires and cancels on every session.
+- The tracker's rule run cut at each of the 4 changed sessions gives 50%, as the backtest does. The three sessions of 2009 need the revised-NFCI rule, because no NFCI release as published exists before May 2011.
+- The tracker (`weekly_watch.main`) replayed at each of the last 60 closes, 18 September to 11 December 2026: 0 no-signal runs, 0 targets that differ from the backtest.
+
+**Phase 5 run again on the new default** (15 December 2026, each module once, with `--markdown`)
+
+| File | What moved | A criterion changes standing |
+| --- | --- | --- |
+| `05-params.md` | Baseline row 14.83%, 32 fires. C3 reading A: baseline best by Sharpe with ties 14 of 33 (was 16). Readings C and D: the move "1 recovery flag needed" loses 23.0% and 29.8% of the lead (was 42.5% and 53.8%), so no move loses more than half now. C8: lead 3.56 points (was 3.67), drawdown −25.19% (was −24.86%) | No |
+| `05-ablation.md` | Small moves in most rows. C9: 200% is 0.0362 below the best (was 0.0360). C4 every-offset count 94.64% spec, 94.80% realistic (was 94.60%, 94.76%). C5 any day, drawdown: 85.1% spec, 92.6% realistic (was 85.2%, 92.4%) | No |
+| `05-bootstrap.md` | C1 realistic at blocks 63, 126, 252: 10.51%, 11.27%, 11.56% (was 10.49%, 11.21%, 11.46%). C2 at block 63: 91.22% spec, 90.04% realistic (was 91.11%, 89.94%) | No |
+| `05-history.md` | Only the rows from 2005 on (other assets, C7): 24 lines. Nothing before 2005 moves | No |
+| `05-tail-and-open-items.md` | Sections 1 to 9 (the tail, C10): only the line that names the baseline. Section 9 items: small moves, the same single candidate | No |
+
+- `05-VERDICT.md` has a new dated note at its end with the table. The verdict stays reduce, by the same two rules. `05-CRITERIA.md` was not touched.
+- Run times: params 124 s, bootstrap 436 s, history 5 s, ablation 149 s, tail 421 s. They ran while the test suite was running.
+
+**Tests**: `python -m pytest -q` on 15 December 2026, after the last edit: 1182 passed, 0 failed, in 612 seconds.
+
+**Not run, not verified**
+
+- Each Phase 5 module was run once. No second run to confirm the files.
+- `python honest.py --markdown` was not run. `phases/04-RESULTS.md` predates Amendments 1, 2 and 5 and already says so in README.
+- `toprisk.py` and `paper.py` end to end (no Cboe history, card Q-21).
+- The table "Limits, old and new" in `05-VERDICT.md` was not restated.
+
+**Scratch scripts** (not in the repository): `/tmp/claude-0/s/992114728929/scratchpad/p6/a5/` (`check.py`, `golden.py`, `honest_vals.py`, `pess.py`, the report outputs, the five generator outputs).
 
 ## Owner rulings of 15 December 2026
 
@@ -105,7 +202,7 @@ Relayed by the owner from their planning agent. The owner then said "Build from 
 
 **Left open**
 
-- Q-02: the backtest of the two re-entry decisions is done (15 December 2026, `phases/Q-02-REENTRY-DECISIONS.md`, made by `python q02_reentry.py --markdown`). The owner decides. No default changed. The measurement lives in `q02_reentry.py`, which has its own copy of the re-entry loop; `strategy.py`, `report.py`, `tests/spec_oracle.py` and `tests/helpers.py` are as at 777acdb.
+- Q-02: CLOSED later on 15 December 2026 by the owner's "Adopt A and B" (see the Amendment 5 section above). What follows on this line describes the state before that ruling. The backtest of the two re-entry decisions is done (15 December 2026, `phases/Q-02-REENTRY-DECISIONS.md`, made by `python q02_reentry.py --markdown`). The owner decides. No default changed. The measurement lives in `q02_reentry.py`, which has its own copy of the re-entry loop; `strategy.py`, `report.py`, `tests/spec_oracle.py` and `tests/helpers.py` are as at 777acdb.
 - Q-04: broker margin rate, commissions, currency. Tax on gains inside the corporation is not modelled.
 - Q-28: the wordings are a proposal until the owner confirms them.
 - Q-38: `revenue_raised` has not been through the 2005 to 2026 event study. Its history starts in September 2018.
@@ -414,8 +511,8 @@ The spec's D1 to D15 stand. Decisions recorded here on 13 December before the sp
 | --- | --- | --- |
 | D-01 daily action, weekly recap | Decided | Stands; conflicts with the weekly-only tracker. See Q-03. |
 | D-02 Fed-easing series | Open | Decided 14 December 2026: WSHOSHO everywhere. See Q-01. |
-| D-03 no same-day re-fire | Decided | Parked: spec pseudo-code applies. Backtest done on 15 December 2026; the owner decides. See Q-02. |
-| D-04 re-entry only from a cut position | Decided | Parked: spec pseudo-code applies. Backtest done on 15 December 2026; the owner decides. See Q-02. |
+| D-03 no same-day re-fire | Decided | Adopted on 15 December 2026 (spec Amendment 5, decision A). See Q-02. |
+| D-04 re-entry only from a cut position | Decided | Adopted on 15 December 2026 (spec Amendment 5, decision B). See Q-02. |
 | D-05 margin | Decided | Owner, 15 December 2026: a taxable corporate account with margin, not an RRSP. Broker figures follow later. See Q-04. |
 | D-06 2× not adopted | Decided | Overturned by spec D5: 200% is the rule. |
 
@@ -425,7 +522,6 @@ Planning phase: no building beyond what the owner asks for explicitly.
 
 ## Blockers
 
-- Q-02: the owner's decision on the two re-entry decisions. The backtest was done on 15 December 2026.
 - Q-04: the broker's margin rate, commissions and currency.
 - Q-28: the owner's confirmation of the proposed C2, C3 and C5 wordings, before the first review.
 - Answered and no longer blocking: Q-25 on 13 December 2026; Q-01, Q-08, Q-09, Q-13, Q-19, Q-27, Q-34 and Q-36 on 14 December 2026; Q-05, Q-06, Q-07, Q-24, Q-28 to Q-33, Q-35, Q-37, Q-38, Q-39 and Q-10, Q-11, Q-14, Q-16, Q-18 on 15 December 2026.

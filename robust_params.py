@@ -731,7 +731,8 @@ def sections(ctx, res, seconds=None):
         "Returns are per year.",
         "Baseline = strategy.Params(): spec section 4 rules with the finance flag from the NFCI as published at "
         "the time (Amendment 1) and the three inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules "
-        "read price closes, Sahm counts from its publication day). Nothing here changes a rule or a default. Every row is a variant.",
+        "read price closes, Sahm counts from its publication day) and the re-entry rule of Amendment 5 (no re-entry on the session where a new 20-day low cancels one; a re-entry only from an exposure below 100%). "
+        "Nothing here changes a rule or a default. Every row is a variant.",
         "Spec 4.8 account: traded at the next close, 2 bp, margin at fed funds + 1.5%, cash at fed funds, reset "
         "to the target every day, no tax. Realistic account: the Phase 4 definition (5 bp, margin at fed funds + "
         "2.5% on calendar days, cash at fed funds - 0.15%, 15% dividend withholding, positions left to drift).",

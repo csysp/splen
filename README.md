@@ -1,6 +1,6 @@
 # Trading engine — code
 
-**The authoritative rules are in `TRADING_ENGINE_MASTER_SPEC.md`, including its Amendment 1 of 13 December 2026** (the finance flag reads the NFCI as it was published at the time) **and its Amendment 2 of 14 December 2026** (WSHOSHO for the Fed easing flag, signals on price closes, Sahm values from their publication day). Amendment 3 of 14 December 2026 changes a context reading only: the revenue signal compares with the report 12 weeks back, not 13. Amendment 4 of 15 December 2026 freezes the spec as version 1.0 and records the owner's rulings of that day: the top-risk prompt is judged on the 7 original signals, the tracker carries the last published NFCI value for up to 12 days, and `macro5.py` ignores revenue. From now on every rule change is a numbered amendment. Where this README or the code disagrees with the spec, the spec wins. Open questions and grey areas are in `.planning/OPEN-QUESTIONS.md`.
+**The authoritative rules are in `TRADING_ENGINE_MASTER_SPEC.md`, including its Amendment 1 of 13 December 2026** (the finance flag reads the NFCI as it was published at the time) **and its Amendment 2 of 14 December 2026** (WSHOSHO for the Fed easing flag, signals on price closes, Sahm values from their publication day). Amendment 3 of 14 December 2026 changes a context reading only: the revenue signal compares with the report 12 weeks back, not 13. Amendment 4 of 15 December 2026 freezes the spec as version 1.0 and records the owner's rulings of that day: the top-risk prompt is judged on the 7 original signals, the tracker carries the last published NFCI value for up to 12 days, and `macro5.py` ignores revenue. Amendment 5 of 15 December 2026 adds two conditions to the re-entry (card Q-02, the owner's "Adopt A and B"): no re-entry fires on the session where a new 20-day low cancels one, and a re-entry fires only from an exposure below 100%. From now on every rule change is a numbered amendment. Where this README or the code disagrees with the spec, the spec wins. Open questions and grey areas are in `.planning/OPEN-QUESTIONS.md`.
 
 Python code for the sector-rotation backtest and the SPY stress overlay that replaced it. The full write-up of what was tested and why is in the "Build and test record" tab of the doc "Trading engine — discussion and follow-up".
 
@@ -59,37 +59,45 @@ python -m pytest -q
 
 Tests on real data are skipped when `data/SPY.csv` is absent. Tests on the synthetic dataset need no real file: the dataset carries its own made-up NFCI vintage file, Sahm publication days and jobs report days. Its sessions are the real exchange calendar and its daily FRED series are blank on the real holidays, because the tracker checks both.
 
-The golden-frame tests compare `ref.build` with saved frames in `data/golden/` (git-ignored; set `SPLEN_GOLDEN_DIR` for another folder). There are three sets:
+The golden-frame tests compare `ref.build` with saved frames in `data/golden/` (git-ignored; set `SPLEN_GOLDEN_DIR` for another folder). There are four sets:
 
 - `ref_calm*_vx*.pkl`: revised NFCI and the inputs from before Amendment 2, the default until Amendment 1. `ref.build(..., nfci="revised", **ref.BEFORE_AMENDMENT_2)` must still equal them bit for bit.
 - `ref_pit_calm*_vx*.pkl`: NFCI as published with the inputs from before Amendment 2, the default from 13 to 14 December 2026. `ref.build(..., **ref.BEFORE_AMENDMENT_2)` must still equal them bit for bit. They were saved from the code as it was before the amendment (the old inputs with the point-in-time flag swapped in), so that default was checked against an independent run.
-- `ref_a2_calm*_vx*.pkl`: the default now (Amendment 2). They were saved from `ref.build` on 14 December 2026, after it matched the separate rule build in `tests/spec_oracle.py`.
+- `ref_a2_calm*_vx*.pkl`: the default from 14 to 15 December 2026 (Amendment 2, with the re-entry rule before Amendment 5). They were saved from `ref.build` on 14 December 2026, after it matched the separate rule build in `tests/spec_oracle.py`. `ref.build(..., **ref.BEFORE_AMENDMENT_5)` must still equal them bit for bit.
+- `ref_a5_calm*_vx*.pkl`: the default now (Amendment 5). They were saved from `ref.build` on 15 December 2026, after it matched `tests/spec_oracle.py` and the case "A + B" of `q02_reentry.py` on every session.
+- The two oldest sets are built with `ref.BEFORE_AMENDMENT_5` as well. In those two sets the switch changes no session's target.
 
 To make them again, save the output of `ref.build` for each variant before a change:
 
 ```
 mkdir -p data/golden
-python -c "import ref; [ref.build(True, c, bool(v), nfci='revised', **ref.BEFORE_AMENDMENT_2).to_pickle(f'data/golden/ref_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
-python -c "import ref; [ref.build(True, c, bool(v), **ref.BEFORE_AMENDMENT_2).to_pickle(f'data/golden/ref_pit_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
-python -c "import ref; [ref.build(True, c, bool(v)).to_pickle(f'data/golden/ref_a2_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
+python -c "import ref; [ref.build(True, c, bool(v), nfci='revised', **ref.BEFORE_AMENDMENT_2, **ref.BEFORE_AMENDMENT_5).to_pickle(f'data/golden/ref_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
+python -c "import ref; [ref.build(True, c, bool(v), **ref.BEFORE_AMENDMENT_2, **ref.BEFORE_AMENDMENT_5).to_pickle(f'data/golden/ref_pit_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
+python -c "import ref; [ref.build(True, c, bool(v), **ref.BEFORE_AMENDMENT_5).to_pickle(f'data/golden/ref_a2_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
+python -c "import ref; [ref.build(True, c, bool(v)).to_pickle(f'data/golden/ref_a5_calm{c}_vx{v}.pkl') for c in (2.0, 1.3) for v in (1, 0)]"
 ```
 
 ## Headline numbers
 
 Current rules, 3 January 2005 to 11 December 2026, total returns, data downloaded 13 December 2026, Sahm publication days downloaded 14 December 2026 (`python report.py` with the option named in each column).
 
-| | Amendment 2 (default) | Amendment 1 (`--before-amendment-2`) | Before both (`--before-amendment-2 --revised-nfci`) | SPY |
-| --- | --- | --- | --- | --- |
-| Return per year | 14.82% | 15.25% | 15.83% | 10.30% |
-| Volatility | 17.11% | 17.04% | 16.90% | 18.92% |
-| Sharpe above cash | 0.78 | 0.81 | 0.84 | 0.51 |
-| Worst drawdown | −22.16% | −22.87% | −20.68% | −55.20% |
-| Re-entry fires | 34 | 26 | 26 | |
-| Paper replay, $100,000 from 1 June to 11 December 2026 | $99,437 | $100,662 | $94,999 | $93,704 |
+| | Amendment 5 (default) | Amendment 2 (`--before-amendment-5`) | Amendment 1 (`--before-amendment-5 --before-amendment-2`) | Before all (`--before-amendment-5 --before-amendment-2 --revised-nfci`) | SPY |
+| --- | --- | --- | --- | --- | --- |
+| Return per year | 14.83% | 14.82% | 15.25% | 15.83% | 10.30% |
+| Volatility | 17.11% | 17.11% | 17.04% | 16.90% | 18.92% |
+| Sharpe above cash | 0.78 | 0.78 | 0.81 | 0.84 | 0.51 |
+| Worst drawdown | −22.16% | −22.16% | −22.87% | −20.68% | −55.20% |
+| Re-entry fires | 32 | 34 | 26 | 26 | |
+| Re-entry cancels | 18 | 20 | 13 | 13 | |
+| Cancel and fire on the same day | 0 | 5 | 0 | 0 | |
+| Paper replay, $100,000 from 1 June to 11 December 2026 | $99,437 | $99,437 | $100,662 | $94,999 | $93,704 |
+
+- Amendment 5 (15 December 2026, card Q-02) changes when a re-entry may fire. A: no re-entry on the session where a new 20-day low cancels one. B: a re-entry only from an exposure below 100%. The target differs on 4 sessions (23 and 27 February and 8 July 2009, 26 June 2020). B changes nothing in this history. The measurement behind the ruling is `.planning/phases/Q-02-REENTRY-DECISIONS.md`.
+- The rule before Amendment 5 stays reachable: `python report.py --before-amendment-5`, or one part at a time with `--refire-on-cancel-day` and `--fire-from-any-exposure`. In code: `strategy.Params(**strategy.BEFORE_AMENDMENT_5)`. `--before-amendment-2` alone now changes the three inputs only. In the two older columns the Amendment 5 switch changes no session's target, so they print the same figures with or without it.
 
 - Before 25 May 2011 there are no NFCI vintages, so all columns use revised NFCI there. Those days are not point-in-time.
 - Realistic margin account, same period (`python honest.py`): 13.23% a year, worst drawdown −22.63%.
-- The paper figure is a replay: the inputs in the default column were adopted on 14 December 2026.
+- The paper figure is a replay: the inputs in the default column were adopted on 14 December 2026 and the re-entry rule on 15 December 2026.
 - The clean live track record starts on 14 December 2026 (owner ruling of 15 December 2026, card Q-05). Rows before that day stay labelled replay.
 - Amendment 2 changes three inputs. One at a time on the Amendment 1 column: WSHOSHO for the Fed easing flag gives 15.13% a year and −22.87%; signals on price closes give 14.86% and −22.16%; Sahm from its publication day changes no target (15.25% and −22.87%). The table is in the spec's Amendment 2 block.
 - Each old input has its own switch: `--walcl`, `--total-return-signals`, `--sahm-lag36`. In code: `strategy.Params(fed_easing_series="WALCL", signal_prices="total_return", sahm_dates="lag36")`.
@@ -116,7 +124,7 @@ Verdict: `.planning/phases/05-VERDICT.md`. It applies the lines of `.planning/ph
 
 **Flag (card Q-31): results that start before 1999.** The owner states that Alpha Vantage's free dividend data matches Twelve Data on every date checked from 1999 on, and that the dividends for 1996 to 1998 are estimated. Nothing before 1999 is cross-checked here, and the owner's statement was not verified here. The flag is on `robust_history.py` (1994 to 2004, criterion C6) and on the first six sections of `robust_tail.py` (SPY from 1993, the VFINX fund from 1980, criterion C10). Both print it, and both results files carry it. The tests that compare the whole record from 1993 carry it in their docstring (`tests/test_real_data.py` lists them). No number was changed.
 
-The results files below were measured before Amendment 2 (baseline 15.25% a year). They have not been run again on the new default (14.82%).
+The five results files below were made again on 15 December 2026 on the Amendment 5 default (14.83% a year), each with the command in its row. No criterion changes standing against the Amendment 2 run of the same day. The note "Re-run on the 15 December baseline (Amendment 5)" at the end of `05-VERDICT.md` gives the old and new figure for each criterion. The files of the Amendment 2 run are in git history (commit d615239).
 
 | Command | Results file in `.planning/phases/` | What it tests | Run time |
 | --- | --- | --- | --- |
@@ -146,18 +154,57 @@ The results files below were measured before Amendment 2 (baseline 15.25% a year
 | `putcall.py` | Cboe put/call: retail fear vs institutional hedging |
 | `strategy.py` | **The rules** (spec section 4 and Amendments 1 and 2) in one place: `Params`, the rule functions, `load_inputs`, `build` |
 | `ref.py` | **Final strategy** (`build(final=True)`): exposure series and diagnostics; `python ref.py 2019` traces a year |
-| `report.py` | Headline results for the current rules, with excess-of-cash Sharpe, matched-exposure benchmarks and a drifting-margin check; `--green 1.3 --no-volexit` gives the earlier rules, `--revised-nfci` the NFCI input before Amendment 1, `--before-amendment-2` the three inputs before Amendment 2 |
+| `report.py` | Headline results for the current rules, with excess-of-cash Sharpe, matched-exposure benchmarks and a drifting-margin check; `--green 1.3 --no-volexit` gives the earlier rules, `--revised-nfci` the NFCI input before Amendment 1, `--before-amendment-2` the three inputs before Amendment 2, `--before-amendment-5` the re-entry rule before Amendment 5 |
 | `honest.py`, `vintage.py` | Real-account frictions and the NFCI revisions, each measured against the baseline |
-| `q02_reentry.py` | **Measurement only** (card Q-02, 15 December 2026): the owner's two re-entry decisions of 13 December against the current rules. `python q02_reentry.py --markdown` prints `.planning/phases/Q-02-REENTRY-DECISIONS.md`. It has its own copy of the re-entry loop; `strategy.py` has no switch for the two decisions and no default changed. The owner decides |
+| `q02_reentry.py` | **Measurement only** (card Q-02, 15 December 2026): the owner's two re-entry decisions of 13 December against the rule before them. `python q02_reentry.py --markdown` prints `.planning/phases/Q-02-REENTRY-DECISIONS.md`. It has its own copy of the re-entry loop; `strategy.py` has no switch for the two decisions and no default changed. The owner decides |
 | `fetch_data.py` | Fills `data/`: prices, FRED, NFCI vintages, Sahm publication days, the FactSet estimates, and the Cboe and CFTC extras |
 | `revenue_estimates.py` | **Context only.** Reads the FactSet Earnings Insight sentence into `data/factset/estimates.csv`; `revenue_signal` gives the reading of spec 5.4 and the eighth top-risk signal, which is reported separately from the score (card Q-38); `--backtest` prints the 5.4 table |
 | `factset/`, `revenue.py` | The owner's ad-hoc FactSet scripts (fixed paths from another machine, kept as delivered, not used) and the Alpha Vantage top-20 cross-check (Q-35) |
 | `toprisk.py` | Top-risk score (context only) and the rule tests behind spec section 8. Since 15 December 2026 (card Q-38) the score counts the 7 original signals. `revenue_raised` is reported separately, from the first day it can be computed, and is unvalidated before then. Scores are shown as "x/7 (y/8)". `--no-revenue` leaves it out. An estimates file that cannot be read is a warning. `paper.py` counts the same way |
 | `paper.py` | Paper-run replay from 1 June 2026 (needs Cboe put/call history in `data/sent`) |
 | `weekly_watch.py` | **Live tracker** for the final rules (needs ~320 days of ETF prices in a folder, the NFCI vintage file and the Sahm publication days) |
+| `daily_run.py` | **The daily run** (Phase 6): downloads the data, calls the tracker in the same process, writes the ledger, prints one JSON object with the alerts. See "The daily run and the ledger" below |
+| `ledger.py` | **The live ledger** `live/ledger.jsonl`: the only code that writes it. Also the commands to check it and to enter a fill or a hand override |
+| `weekly_recap.py` | **The Saturday recap** (Phase 6): reads the ledger and prints the week as one JSON object and a message of at most 200 words (spec section 7). It works out no signal |
+| `drift_report.py` | **The monthly drift report** (Phase 6): the live record against the backtest's expected range, parity with the backtest run again, and the three live-run lines. Writes `.planning/live/DRIFT-YYYY-MM.md` |
+| `DAILY_TASK_PROMPT.md`, `SATURDAY_TASK_PROMPT.md` | The instructions for the two scheduled sessions (card Q-22). No scheduled task uses them yet: that is the owner's step |
 | `regime_watch.py`, `daily_watch.py` | Earlier live trackers (regime gauge only; pre-final daily version) |
 | `data/events.json` | FOMC, CPI and jobs-report dates, 2005–2026 |
 | `docs/STALE-DATA-PROTOCOL.md` | The stale-data protocol of the tracker: the table of inputs, limits and thresholds, and the evidence for each |
+| `docs/LIVE-OPERATIONS.md` | How a day goes, what each alert means, what to do on no signal, how to enter a fill or an override, how to check the ledger |
+| `live/ledger.jsonl` | The live ledger: one record per daily run, fill and hand override. Append-only, with a hash chain. Tracked in git |
+
+## The daily run and the ledger
+
+Built on 15 December 2026 (Phase 6; requirements LIVE-02, LIVE-04 to LIVE-07, CTX-03; cards Q-03, Q-20 and Q-22). The full page is `docs/LIVE-OPERATIONS.md`.
+
+```
+python daily_run.py            # download, tracker, ledger, one JSON object. Exit status 0 only for "ok"
+python ledger.py verify        # check the ledger: hash chain, order, duplicates, gaps
+python ledger.py status        # summary and live return
+python ledger.py fill --close DATE --trade-date DATE --exposure-after PCT [--price X]
+python ledger.py override --close DATE --exposure PCT --reason "..."
+python weekly_recap.py         # the Saturday recap of the week, read from the ledger
+python drift_report.py --month 2026-12    # the monthly drift report, into .planning/live/
+```
+
+- The owner acts on the signal every day (card Q-03). `daily_run.py` is the one entry point. It runs `python fetch_data.py --out data --refresh`, then calls `weekly_watch.main` in the same process. That is the function behind `python weekly_watch.py`. No rule and no check is copied. A test holds the two outputs against each other byte for byte.
+- A script that carries its own copy of the tracker's logic would skip the stale-data protocol. Do not use one. Call `daily_run.py`.
+- The run reports on the last session before the run date. Start it after midnight UTC to get the close of the day that just ended.
+- Output: `status`, `close`, `position_to_hold_pct`, `target_exposure_pct`, `order_for_next_close`, `alerts`, `consecutive_no_signal`, `ledger`, `live_performance`, and under `tracker` everything the tracker printed.
+- On `no_signal` and on `error` the output has no target and no order. It carries the instruction: "Hold the current position. Do not trade on old data. Fix the data and run again." The exit status is 1 or 2.
+- Time limits: 75 minutes for the run, 60 for the download, 15 for the tracker. Every network request is a curl call with `--max-time`. Any failure still prints valid JSON.
+- Each run writes one record to `live/ledger.jsonl`: the run time, live or replay, the close, every rule input with its value and date, the flags, the gate, the volatility exit, the target, the position to hold, the order, the status and failed checks, the top-risk score "x/7 (y/8)", the D11 prompt, the revenue reading, the git commit, and the hash of the record before it.
+- The same close run twice writes nothing the second time. Another result for a close on file writes a `correction` record and raises an alert. Nothing is ever overwritten.
+- Fills and hand overrides are entered by hand with `ledger.py`. An override needs a reason. Neither can point at a run that is not on file, and neither can be dated in the future.
+- Alerts are fields of the output: a changed target, an order, no signal, a second close in a row without a signal, a correction, a damaged ledger, a missed session, the D11 prompt, the live drawdown at −20% and at −30%, and trailing SPY by more than 5 points over 252 sessions. The code sends nothing. The scheduled session notifies the owner.
+- The live return starts at the close of 14 December 2026 (card Q-05). It is worked out from the ledger: from recorded fills where there are any, otherwise from the model's position, with the rates of spec 4.8. The output says which. `realistic_account` gives the same sessions under the Phase 4 account: margin at fed funds plus 2.5 points on calendar days, so a weekend costs three days of interest. Neither is the broker's account (card Q-04).
+- The Saturday recap (`weekly_recap.py`) repeats the week's records. It copies every target, order, score and FactSet figure from the ledger and works out no signal, so it cannot disagree with the daily runs. Its message is at most 200 words and has the FactSet line and the score as "x/7 (y/8)".
+- The drift report (`drift_report.py`) compares the live record with the backtest. The expected range comes from the Phase 5 bootstrap (`robust_bootstrap.py`), cut to the number of live sessions. The first report, `.planning/live/DRIFT-2026-12.md`, says plainly that one record is too little to measure; its appendix shows the method on a replay and is labelled as not live.
+- The two task prompts tell a scheduled session what to run and what never to do. **No scheduled task was created or changed.** The owner's Saturday task, in the owner's account, is reported to carry its own copy of the tracker's logic. A copy skips the stale-data protocol. `SATURDAY_TASK_PROMPT.md` makes the task call this repository's code. Switching the task over is the owner's step.
+- A replay (`--today` with a past date) is never a signal and is refused for `live/ledger.jsonl`.
+- First live run, 15 December 2026 at 19:16 UTC: `python daily_run.py --data-dir <folder>` on a copy of `data/` outside the repository. Status `ok`, close of 14 December, target 100%, hold 100%, order "none", no alert. The download took 547 seconds and the whole run 13 minutes 49 seconds. The ledger holds that one record and `python ledger.py verify` says it is whole. `data/` itself was not refreshed: the tests pin numbers to its files, which end on 11 December.
+- Cboe and CFTC history (card Q-21): `python fetch_data.py --tickers --fred --cboe --cftc` filled `data/sent/` and `data/cot/` on 15 December 2026 (1,807 daily Cboe files). `python toprisk.py` and `python paper.py` then ran to the end for the first time, with no code change. On a filled `data/` the command needs `--tickers --fred` with no names; without them it stops and asks for `--refresh`.
 
 ## Running the tracker
 
@@ -169,7 +216,7 @@ python weekly_watch.py data [PREV_DATE] --fred-dir data     # reads everything f
 - Both commands are needed for a signal. A live run reads the fetch times from `manifest.json` in the folder. A price folder filled in another way has no manifest and gives `"status": "no_signal"`. So does `python fetch_data.py --vintage --factset` followed by the tracker: it does not fetch prices or FRED.
 - Another folder works too: `--out <folder>` on the first command and `<folder>` twice on the second. That folder also needs a copy of `data/events.json`, which is part of the repository and is not downloaded. The tracker stops without it.
 - Checked on 15 December 2026 on such a folder: fetched that day with `--out <folder> --refresh --no-factset`, `data/events.json` copied in, then the tracker with `--no-cboe`. It gave `"status": "ok"` and target 100% at the 14 December close. The same two commands on `data/` itself were not run: this session has no Twelve Data key.
-- Spec section 7 (steps 2 and 3) still describes the earlier flow, which now gives no signal. The Saturday task's prompt lives outside the repository (card Q-22). The owner ruled on 15 December 2026 that its instructions are to live in the repository as `SATURDAY_TASK_PROMPT.md`. That file is Phase 6 work and does not exist yet. The spec's Amendment 2 block says so.
+- Spec section 7 (steps 2 and 3) still describes the earlier flow, which now gives no signal. The owner ruled on 15 December 2026 that the Saturday task's instructions live in the repository (card Q-22). They are in `SATURDAY_TASK_PROMPT.md` since that day. The task in the owner's account still has its old prompt until the owner switches it. The spec's body is frozen, so section 7 itself was not edited.
 
 The tracker prints one JSON object. Only `"status": "ok"` is a signal: a live run, the rules in force, every check passed. `"replay"` (a run date in the past) and `"comparison"` (`--revised-nfci`) also print a target, for study, with a field `not_a_signal`. `"no_signal"` prints no target.
 
@@ -229,5 +276,5 @@ Options:
   - Only slow flags on: 100%.
   - Otherwise: 1 flag 100%, 2–3 flags 50%, 4–6 flags 0%.
 - **Volatility exit:** when SPY's 10-day realized volatility is above 2 × its 252-day median, exposure is 0%. An active re-entry still holds 100%, and a new re-entry may fire while the exit is on (owner, 15 December 2026, card Q-06).
-- **Re-entry:** when 2+ flags are on, 2+ recovery flags are on, and either core liquidity is rising or a verbal pivot is on, go to 100% for 40 days. A verbal pivot is DGS2 down at least 0.25 pp over 21 days with SAHMREALTIME below 0.30. Since Amendment 2 a Sahm value counts from the close of the day it was published, and the Fed easing recovery flag reads WSHOSHO. The re-entry is cancelled by a new 20-day SPY low.
+- **Re-entry:** when 2+ flags are on, 2+ recovery flags are on, and either core liquidity is rising or a verbal pivot is on, go to 100% for 40 days. A verbal pivot is DGS2 down at least 0.25 pp over 21 days with SAHMREALTIME below 0.30. Since Amendment 2 a Sahm value counts from the close of the day it was published, and the Fed easing recovery flag reads WSHOSHO. The re-entry is cancelled by a new 20-day SPY low. Since Amendment 5 (15 December 2026): on the session where a new low cancels a re-entry, no new one fires and the target is the exposure before the override; and a re-entry fires only when that exposure is below 100%.
 - **Execution:** the signal is taken at close t and traded at close t+1. Costs are 2 bp per unit traded; cash earns fed funds, and margin costs fed funds + 1.5%.

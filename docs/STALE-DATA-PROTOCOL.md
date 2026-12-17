@@ -41,7 +41,7 @@ The exit status is 1. The output is still valid JSON:
 - A script must read `status`. The exit status alone does not tell `ok` from `replay`.
 - `--revised-nfci` is a rule switch, not a way around a check. It builds the finance flag from today's revised NFCI. The vintage file is then not read and its checks are not made. All other checks are made.
 - Until 15 December 2026 a replay and a `--revised-nfci` run printed `"status": "ok"`. Review findings P-04 and P-05 changed that.
-- The tracker does not count no-signal runs in a row. There is no state file or ledger to count in. Phase 6 builds the ledger (card Q-20).
+- The tracker itself does not count no-signal runs in a row. Since 15 December 2026 `daily_run.py` runs the tracker and writes every run to the ledger `live/ledger.jsonl`. The count is taken from there, and two closes in a row without a signal raise an alert (card Q-20, `docs/LIVE-OPERATIONS.md`).
 
 ## The days everything is held against
 

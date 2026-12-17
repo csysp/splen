@@ -547,23 +547,34 @@ def test_output_has_the_nfci_section_and_the_variant_rows(market):
 
 
 def test_real_data_baseline_row_and_nfci_variant_rows(real_dir):
-    """The baseline row on the real data is 14.82 / -22.16 since Amendment 2. With the three inputs as before
-    it, the row is the 15.25 / -22.87 of Amendment 1. The revised-NFCI row, 15.83 / -20.68 before Amendment 2,
-    is 15.35 / -20.23 on the new inputs."""
+    """The baseline row on the real data is 14.83 / -22.16 since Amendment 5 (14.82 / -22.16 from Amendment 2
+    until then, still pinned here under the switch for the re-entry rule before Amendment 5). With the three
+    inputs as before Amendment 2, the row is the 15.25 / -22.87 of Amendment 1. The revised-NFCI row, 15.83 /
+    -20.68 before Amendment 2, is 15.36 / -20.23 on the current rules (15.35 before Amendment 5)."""
     if not os.path.exists(strategy.vintage_path(real_dir)):
         pytest.skip("data/vintage/NFCI.csv not present")
     m = H.load_market(real_dir)
     if str(m.index[-1].date()) != "2026-12-11":
         pytest.skip("the real data is not the set the reported figures were made on")
     row = H.summary({"baseline": H.baseline_return(m)}, m).iloc[0]
-    assert round(row["return %/yr"], 2) == 14.82
+    assert round(row["return %/yr"], 2) == 14.83
     assert round(row["max drawdown %"], 2) == -22.16
     assert round(row["Sharpe excess"], 2) == 0.78
+    # the rule before Amendment 5, through the named switch: the figures of 14 December
+    before_5 = strategy.build(strategy.Params(**strategy.BEFORE_AMENDMENT_5), real_dir)["target"]
+    assert (before_5 != m.frame["target"]).sum() == 4
+    old = H.summary({"spec": H.case_return(m, H.Account(), before_5),
+                     "realistic": H.case_return(m, H.REALISTIC, before_5),
+                     "pessimistic": H.case_return(m, H.PESSIMISTIC, before_5)}, m,
+                    periods=H.PERIODS[:1]).set_index("case")
+    assert (round(old.loc["spec", "return %/yr"], 2), round(old.loc["spec", "max drawdown %"], 2)) == (14.82, -22.16)
+    assert (round(old.loc["realistic", "return %/yr"], 2), round(old.loc["realistic", "max drawdown %"], 2)) == (13.23, -22.63)
+    assert (round(old.loc["pessimistic", "return %/yr"], 2), round(old.loc["pessimistic", "max drawdown %"], 2)) == (12.24, -25.23)
     a2_frames = H.amendment_2_frames(m)
     a2 = H.summary(H.amendment_2_cases(m, a2_frames), m).set_index(["case", "period"])
     want = {"fed_easing from WALCL (before Amendment 2)": (14.86, -22.16),
-            "signals on dividend-adjusted closes (before Amendment 2)": (15.13, -22.87),
-            H.SAHM_LAG36_LABEL: (14.82, -22.16),
+            "signals on dividend-adjusted closes (before Amendment 2)": (15.17, -22.87),
+            H.SAHM_LAG36_LABEL: (14.83, -22.16),
             "all three as before Amendment 2": (15.25, -22.87)}
     for label, (ret, drawdown) in want.items():
         got = a2.loc[(label, "2005-end")]
@@ -572,8 +583,9 @@ def test_real_data_baseline_row_and_nfci_variant_rows(real_dir):
     assert round(realistic.loc[(H.A2_BASELINE, "2005-end"), "return %/yr"], 2) == 13.23
     assert round(realistic.loc[("all three as before Amendment 2", "2005-end"), "return %/yr"], 2) == 13.66
     changed = H.amendment_2_changed_table(m, a2_frames).set_index("case")
-    assert list(changed["days target differs"]) == [18, 132, 0, 143]
-    assert list(changed["re-entry fires"]) == [28, 30, 34, 26] and (changed["baseline fires"] == 34).all()
+    assert list(changed["days target differs"]) == [14, 134, 0, 143]        # [18, 132, 0, 143] before Amendment 5
+    assert list(changed["re-entry fires"]) == [28, 29, 32, 26] and (changed["baseline fires"] == 32).all()
+    assert list(changed["cancels"]) == [14, 16, 18, 13] and (changed["baseline cancels"] == 18).all()
     assert changed.loc[H.SAHM_LAG36_LABEL, "days re-entry gate differs"] == 0
     lag = H.sahm_lag_days(m)
     assert (int((lag > 0).sum()), int((lag == 0).sum()), int((lag < 0).sum()), int(lag.max())) == (52, 36, 175, 44)
@@ -583,7 +595,7 @@ def test_real_data_baseline_row_and_nfci_variant_rows(real_dir):
     cases, frames = H.nfci_choice_cases(m, flags)
     table = H.summary(cases, m, periods=H.NFCI_PERIODS).set_index(["case", "period"])
     revised = table.loc[(H.NFCI_LABELS["revised"], "2005-end")]
-    assert round(revised["return %/yr"], 2) == 15.35 and round(revised["max drawdown %"], 2) == -20.23
+    assert round(revised["return %/yr"], 2) == 15.36 and round(revised["max drawdown %"], 2) == -20.23
     assert revised["d return"] > 0
     since = "first vintage-end"
     assert table.loc[(H.NFCI_LABELS["frozen"], since), "d return"] == 0     # identical from the first vintage on
@@ -591,7 +603,8 @@ def test_real_data_baseline_row_and_nfci_variant_rows(real_dir):
     assert changed.loc[(H.NFCI_LABELS["revised"], "2005-end"), "days flag differs"] == 418
     combined = H.summary(H.combined_cases(m), m).set_index(["case", "period"])
     assert round(combined.loc[("realistic margin account", "2005-end"), "return %/yr"], 2) == 13.23
-    assert round(combined.loc[("pessimistic", "2005-end"), "max drawdown %"], 2) == -25.23
+    assert round(combined.loc[("pessimistic", "2005-end"), "return %/yr"], 2) == 12.13      # 12.24 before Amendment 5
+    assert round(combined.loc[("pessimistic", "2005-end"), "max drawdown %"], 2) == -25.63  # -25.23 before Amendment 5
     paper = H.paper_record(m).set_index(["part", "case"])
     assert round(paper.loc[("replay", H.CURRENT_LABEL), "value $"]) == 99_437
     assert round(paper.loc[("replay", H.BEFORE_LABEL), "value $"]) == 90_540

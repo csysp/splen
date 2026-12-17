@@ -1,12 +1,14 @@
 """Q-02: the measurement of the owner's two re-entry decisions in q02_reentry.py.
 
-strategy.py has no switch for them: the rules are the spec's pseudo-code (section 4.7). q02_reentry.py has its
-own copy of the override loop with two switches, both "off" unless a variant turns one on:
+A and B were adopted on 15 December 2026 (spec Amendment 5) and are the default of strategy.py since. The
+baseline of the measurement stays the rule before it: the spec's pseudo-code (section 4.7),
+strategy.Params(**strategy.BEFORE_AMENDMENT_5). q02_reentry.py has its own copy of the override loop with two
+switches, both "off" unless a variant turns one on:
   refire_block   "cancel_day" (A), "new_low_day" (another reading of A)
   fire_from_cut  "base" (B), "previous_target" and "held" (other readings of B)
-Three kinds of test: each switch on hand-built days, the copy against strategy.reentry_override (switches off)
-and against a second loop written here from the spec's words (switches on), on synthetic and real data, and
-the tables of q02_reentry.py.
+Three kinds of test: each switch on hand-built days, the copy against strategy.reentry_override (switches off
+= the rule before Amendment 5; "cancel_day" and "base" = the default) and against a second loop written here
+from the spec's words (switches on), on synthetic and real data, and the tables of q02_reentry.py.
 """
 import dataclasses
 import itertools
@@ -24,6 +26,7 @@ import strategy as S
 from conftest import GOLDEN_DIR
 
 P = S.Params()
+BEFORE_5 = S.Params(**S.BEFORE_AMENDMENT_5)      # the baseline of the measurement: the spec's pseudo-code
 ON = [(a, b) for a, b in itertools.product(Q.REFIRE_BLOCK_CHOICES, Q.FIRE_FROM_CUT_CHOICES) if (a, b) != ("off", "off")]
 COINCIDENCE_DAYS = ["2009-02-23", "2009-02-27", "2009-03-02", "2009-07-08", "2020-06-26"]
 
@@ -111,12 +114,16 @@ def cancels(out):
     return list(out.index[out["reentry_cancelled"]])
 
 
-# ------------------------------------------------------------------ the rules are untouched
-def test_the_rules_have_no_q02_switch():
-    """Q-02 is a measurement. strategy.Params, and with it the tracker, has no field for the two decisions."""
+# ------------------------------------------------------------------ the rules carry A and B, nothing else
+def test_the_rules_carry_the_two_adopted_decisions_only():
+    """Amendment 5: strategy.Params has one field for A and one for B, each with the adopted reading and the
+    rule before it. The other readings measured here are not in the rules."""
     fields = {f.name for f in dataclasses.fields(S.Params)}
+    assert {"reentry_on_cancel_day", "reentry_from"} <= fields
     assert not fields & {"refire_block", "fire_from_cut"}
     assert not hasattr(S, "REFIRE_BLOCK_CHOICES") and not hasattr(S, "FIRE_FROM_CUT_CHOICES")
+    assert (P.reentry_on_cancel_day, P.reentry_from) == ("blocked", "cut")
+    assert S.REENTRY_ON_CANCEL_DAY_CHOICES == ["blocked", "allowed"] and S.REENTRY_FROM_CHOICES == ["cut", "any"]
     assert Q.REFIRE_BLOCK_CHOICES[0] == "off" and Q.FIRE_FROM_CUT_CHOICES[0] == "off"
     assert H.RULES == P and report.RULES == P and Q.RULES == P
 
@@ -127,9 +134,15 @@ def test_an_unknown_switch_value_is_an_error(bad):
         override(0.5, fire_days=[5], **bad)
 
 
-def test_switches_off_is_strategy_reentry_override_on_random_days():
-    """With both switches "off" the measurement copy equals the rule module's loop, all four columns."""
+def test_the_copy_is_strategy_reentry_override_on_random_days():
+    """All four columns. Both switches "off": the rule module's loop under the rule before Amendment 5.
+    "cancel_day" and "base": the rule module's default. One switch each: the rule module with one of the two."""
     rng = np.random.default_rng(11)
+    pairs = [(dict(), BEFORE_5),
+             (dict(refire_block="cancel_day", fire_from_cut="base"), P),
+             (dict(refire_block="cancel_day"), S.Params(reentry_from="any")),
+             (dict(fire_from_cut="base"), S.Params(reentry_on_cancel_day="allowed"))]
+    differs = 0
     for _ in range(40):
         size = 300
         idx = pd.bdate_range("2020-01-01", periods=size)
@@ -138,7 +151,12 @@ def test_switches_off_is_strategy_reentry_override_on_random_days():
         count = rng.integers(0, 5, size)
         gate = pd.Series(rng.random(size) < 0.6, idx)
         low = pd.Series(rng.random(size) < 0.10, idx)
-        assert Q.reentry_override(base, n, count, gate, low, P).equals(S.reentry_override(base, n, count, gate, low, P))
+        for switches, rules in pairs:
+            assert Q.reentry_override(base, n, count, gate, low, P, **switches).equals(
+                S.reentry_override(base, n, count, gate, low, rules)), switches
+        differs += not S.reentry_override(base, n, count, gate, low, P).equals(
+            S.reentry_override(base, n, count, gate, low, BEFORE_5))
+    assert differs >= 30                                     # so the comparison above tells the two rules apart
 
 
 @pytest.mark.parametrize("refire_block, fire_from_cut", ON)
@@ -303,11 +321,13 @@ def test_switches_match_the_second_loop_on_synthetic_data(market, refire_block, 
 
 def test_a_bites_on_the_synthetic_data(market, synthetic_frame):
     """So the parity test above compares something: A and the other readings change the synthetic run."""
-    same_day = synthetic_frame["reentry_fired"] & synthetic_frame["reentry_cancelled"]
+    plain = Q.variant_frame(market)                          # the rule before Amendment 5
+    same_day = plain["reentry_fired"] & plain["reentry_cancelled"]
     assert same_day.sum() >= 1
+    assert not (synthetic_frame["reentry_fired"] & synthetic_frame["reentry_cancelled"]).any()     # the default
     for switches in [dict(refire_block="cancel_day"), dict(fire_from_cut="previous_target"), dict(fire_from_cut="held")]:
         frame = Q.variant_frame(market, **switches)
-        assert not frame["target"].equals(synthetic_frame["target"]), switches
+        assert not frame["target"].equals(plain["target"]), switches
     a = Q.variant_frame(market, refire_block="cancel_day")
     assert not (a["reentry_fired"] & a["reentry_cancelled"]).any()
 
@@ -329,7 +349,7 @@ def open_gate_market(synthetic_dir, tmp_path_factory):
 
 
 def test_b_bites_where_the_gate_is_open(open_gate_market):
-    plain = open_gate_market.frame
+    plain = Q.variant_frame(open_gate_market)                # the rule before Amendment 5
     from_floor = plain["reentry_fired"] & (plain["base"] >= P.override_floor)
     assert from_floor.sum() >= 1
     b = Q.variant_frame(open_gate_market, fire_from_cut="base")
@@ -358,8 +378,14 @@ def test_variants_are_the_switches_and_nothing_else():
     assert Q.HELD_SESSIONS == 41
 
 
-def test_the_baseline_frame_is_the_default_run(market, frames, synthetic_frame):
-    assert frames[Q.BASELINE].equals(synthetic_frame) and market.frame.equals(synthetic_frame)
+def test_the_baseline_frame_is_the_rule_before_amendment_5_and_a_plus_b_is_the_default(market, frames, synthetic_frame,
+                                                                                        synthetic_dir):
+    assert market.frame.equals(synthetic_frame)
+    assert frames[Q.AB].equals(synthetic_frame)
+    before = S.build(BEFORE_5, synthetic_dir)
+    assert frames[Q.BASELINE].equals(before) and not before["target"].equals(synthetic_frame["target"])
+    assert frames[Q.A].equals(S.build(S.Params(reentry_from="any"), synthetic_dir))
+    assert frames[Q.B].equals(S.build(S.Params(reentry_on_cancel_day="allowed"), synthetic_dir))
 
 
 def test_counts_table(market, frames):
@@ -375,11 +401,14 @@ def test_counts_table(market, frames):
 
 def test_results_tables(market, frames):
     returns = Q.account_returns(market, frames)
-    assert returns[Q.SPEC_ACCOUNT][Q.BASELINE].equals(H.baseline_return(market))
-    assert returns[Q.REAL_ACCOUNT][Q.BASELINE].equals(H.case_return(market, H.REALISTIC))
+    assert returns[Q.SPEC_ACCOUNT][Q.AB].equals(H.baseline_return(market))             # the default since Amendment 5
+    assert returns[Q.REAL_ACCOUNT][Q.AB].equals(H.case_return(market, H.REALISTIC))
+    before = frames[Q.BASELINE]
+    assert returns[Q.SPEC_ACCOUNT][Q.BASELINE].equals(before["strat_ret"].loc[market.index])
+    assert returns[Q.REAL_ACCOUNT][Q.BASELINE].equals(H.case_return(market, H.REALISTIC, before["target"]))
     t = Q.stats_table(market, returns[Q.SPEC_ACCOUNT], Q.PERIODS[:1])
     base = t[t["case"] == Q.BASELINE].iloc[0]
-    want = report.st(H.baseline_return(market), market.rf)
+    want = report.st(before["strat_ret"].loc[market.index], market.rf)
     assert base["return %/yr"] == pytest.approx(want["CAGR_%"]) and base["max drawdown %"] == pytest.approx(want["MaxDD_%"])
     assert base["Sharpe above cash"] == pytest.approx(want["Sharpe_excess"])
     assert base["d return"] == 0 and base["d drawdown"] == 0
@@ -401,7 +430,8 @@ def test_coincidence_rows(market, frames):
     k = market.frame.index.get_loc(day)
     earned = market.frame.index[k + 2:k + 43]
     assert first["sessions measured"] == len(earned)
-    assert first["baseline %"] == pytest.approx(((1 + market.frame["strat_ret"].loc[earned]).prod() - 1) * 100)
+    assert first["baseline %"] == pytest.approx(((1 + frames[Q.BASELINE]["strat_ret"].loc[earned]).prod() - 1) * 100)
+    assert first["variant %"] == pytest.approx(((1 + frames[Q.A]["strat_ret"].loc[earned]).prod() - 1) * 100)
     assert first["SPY %"] == pytest.approx(((1 + market.frame["spy_ret"].loc[earned]).prod() - 1) * 100)
 
 
@@ -426,16 +456,20 @@ def test_live_table_is_the_last_session(market, frames):
     assert set(t["on"]) == {str(frames[Q.BASELINE].index[-1].date())}
 
 
-def test_sections_render_and_say_no_default_changed(market):
+def test_sections_render_and_say_a_and_b_were_adopted(market):
     parts = Q.sections(market)
     text = H.render_text(parts)
     doc = Q.render_markdown(parts)
     assert doc.startswith(f"# {Q.TITLE}\n\nShort answer: ")
-    assert "No default changed." in doc.split("\n\n")[1] and "The owner decides." in doc.split("\n\n")[1]
-    for words in ["No default changed", "cancel and a fire coincide", "What B means live", "41 sessions"]:
+    first = doc.split("\n\n")[1]
+    assert "Adopted: on 15 December 2026" in first and "\"Adopt A and B\" (spec Amendment 5)" in first
+    assert "The row \"A + B\" in the tables below is now the default rule." in first
+    assert "`python report.py --before-amendment-5`" in first
+    assert "No default changed" not in doc and "The owner decides" not in doc
+    for words in ["Adopted: on", "cancel and a fire coincide", "What B means live", "41 sessions"]:
         assert words in text and words in doc
     assert "—" not in doc
-    assert market.frame.equals(S.run(market.inputs, P))      # measuring leaves the baseline alone
+    assert market.frame.equals(S.run(market.inputs, P))      # measuring leaves the run of the rules alone
     assert "report.py" not in doc.split("\n\n")[2]           # the document names the command that exists
 
 
@@ -464,7 +498,9 @@ def test_switches_match_the_second_loop_on_real_data(real_market, refire_block, 
 
 
 def test_baseline_with_the_switches_off_is_the_golden_frame(real_market):
-    """The baseline of the measurement is bit for bit the frame of the rules, and the saved golden frame.
+    """The baseline of the measurement is bit for bit the saved golden frame of Amendment 2 and the frame of the
+    rules under the switch for the rule before Amendment 5. The case A + B is bit for bit the frame of the
+    default rules and the golden frame of Amendment 5.
     Q-31 flag: this test reads the record from 29 January 1993, before 1999. Nothing before 1999 is cross-checked
     against a second dividend source; the owner states that 1996 to 1998 are estimated."""
     import ref
@@ -473,8 +509,15 @@ def test_baseline_with_the_switches_off_is_the_golden_frame(real_market):
         pytest.skip(f"no golden file {path}")
     golden = pd.read_pickle(path)
     got = Q.variant_frame(real_market)
-    assert got.equals(real_market.frame)
     assert got[ref.COLUMNS].equals(golden)
+    assert got.equals(S.build(BEFORE_5, real_market.data_dir))
+    assert not got["target"].equals(real_market.frame["target"])
+    adopted = Q.variant_frame(real_market, refire_block="cancel_day", fire_from_cut="base")
+    assert adopted.equals(real_market.frame)
+    path = os.path.join(GOLDEN_DIR, "ref_a5_calm2.0_vx1.pkl")
+    if not os.path.exists(path):
+        pytest.skip(f"no golden file {path}")
+    assert adopted[ref.COLUMNS].equals(pd.read_pickle(path))
 
 
 def test_q02_figures_on_real_data(real_market, real_frames):

@@ -797,7 +797,8 @@ def sections(data_dir=strategy.DATA_DIR, extra_dir=EXTRA_DIR):
         "- No rule, threshold or default was changed. Every case that was run is in a table.",
         "- Rules: spec section 4 with the finance flag from the NFCI as published (Amendment 1) and the three "
         "inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from "
-        "its publication day), 200% when no flag is on, volatility exit on.",
+        "its publication day) and the re-entry rule of Amendment 5 (no re-entry on the session where a new 20-day low cancels one; a re-entry only from an exposure below 100%), "
+        "200% when no flag is on, volatility exit on.",
         "- Before 2005 under Amendment 2. Price closes: the SPY and sector files hold a price close on every "
         "session they hold a dividend-adjusted close, so no fallback was needed. Sahm: the publication table "
         f"starts with the value for {sahm_first:%B %Y}. Every earlier month counts from 36 days after the 1st of "

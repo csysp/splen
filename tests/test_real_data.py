@@ -3,8 +3,8 @@
 Figures are from TRADING_ENGINE_MASTER_SPEC.md. Every figure is computed through 2026-12-11, the
 last day of the data the spec was written on, so newer downloads do not move the windows.
 
-Three sets of figures. OLD = ref.BEFORE_AMENDMENT_2: WALCL, signals on dividend-adjusted closes, Sahm 36 days
-after the 1st.
+Four sets of figures. OLD = ref.BEFORE_AMENDMENT_2 and ref.BEFORE_AMENDMENT_5 together: WALCL, signals on
+dividend-adjusted closes, Sahm 36 days after the 1st, and the re-entry rule of section 4.7 as first written.
   section 6 as first written   finance flag from today's revised NFCI history, inputs as before Amendment 2:
                                ref.build(nfci="revised", **OLD). The fixtures `frames` and `current`.
                                Golden frames data/golden/ref_calm*_vx*.pkl.
@@ -13,12 +13,19 @@ after the 1st.
                                data/golden/ref_pit_calm*_vx*.pkl. They were saved from the code BEFORE the
                                amendment (the baseline inputs with the flag of vintage.point_in_time_flag
                                swapped in), so that path is checked against an independent run.
-  Amendment 2 (14 Dec 2026)    the default, ref.build(): WSHOSHO, signals on price closes, Sahm from its
-                               publication day. The fixtures `amended_2_frames` and `amended_2`. Golden frames
+  Amendment 2 (14 Dec 2026)    WSHOSHO, signals on price closes, Sahm from its publication day, and the
+                               re-entry rule as first written: ref.build(**ref.BEFORE_AMENDMENT_5). The default
+                               until Amendment 5. The fixtures `amended_2_frames` and `amended_2`. Golden frames
                                data/golden/ref_a2_calm*_vx*.pkl. They were saved from the code of 14 December
-                               2026 after it matched tests/spec_oracle.py on every day, so they pin the result
-                               against later changes; the independent check is the oracle test in this file.
-Both older sets still reproduce bit for bit through the non-default switches.
+                               2026 after it matched tests/spec_oracle.py on every day.
+  Amendment 5 (15 Dec 2026)    the default, ref.build(): no re-entry on the session where a new 20-day low
+                               cancels one, and a re-entry only from an exposure below 100% (Q-02, A and B).
+                               The fixtures `amended_5_frames` and `amended_5`. Golden frames
+                               data/golden/ref_a5_calm*_vx*.pkl. They were saved from the code of 15 December
+                               2026 after it matched tests/spec_oracle.py and the case "A + B" of q02_reentry.py
+                               on every day, so they pin the result against later changes; the independent
+                               checks are the oracle test in this file and tests/test_q02_reentry.py.
+The three older sets still reproduce bit for bit through the non-default switches.
 The amended tests are skipped when data/vintage/NFCI.csv is absent.
 
 Q-31 flag (owner ruling of 15 December 2026): the frames of ref.build and strategy.build start on 29 January
@@ -38,8 +45,9 @@ import strategy as S
 from conftest import GOLDEN_DIR
 from helpers import assert_matches_oracle, tracker_frame
 
-OLD = ref.BEFORE_AMENDMENT_2
-OLD_PARAMS = dict(fed_easing_series="WALCL", signal_prices="total_return", sahm_dates="lag36")
+OLD = dict(ref.BEFORE_AMENDMENT_2, **ref.BEFORE_AMENDMENT_5)
+OLD_PARAMS = dict(fed_easing_series="WALCL", signal_prices="total_return", sahm_dates="lag36",
+                  reentry_on_cancel_day="allowed", reentry_from="any")
 SPEC_END = "2026-12-11"
 RETURN_TOLERANCE = 0.2      # % a year (spec section 10: investigate anything larger)
 DRAWDOWN_TOLERANCE = 0.5    # points
@@ -74,6 +82,15 @@ AMENDED_2_PAPER_RUN = {  # month end -> portfolio ($100k)
     "2026-06-30": 100_725, "2026-07-31": 98_810, "2026-08-31": 104_598, "2026-09-30": 102_524,
     "2026-10-30": 102_940, "2026-11-30": 104_201, "2026-12-11": 99_437,
 }
+# Amendment 5: the same columns with the two re-entry conditions (measured 15 December 2026 with
+# /tmp/.../p6/a5/golden.py; the figures are in the spec's Amendment 5 block). The paper run does not move.
+AMENDMENT_5 = {
+    (2.0, True): (14.83, 14.68, 0.82, 1.00, -22.16),
+    (2.0, False): (13.99, 15.34, 0.74, 0.99, -28.50),
+    (1.3, True): (12.52, 12.97, 0.85, 1.07, -20.91),
+    (1.3, False): (12.06, 13.80, 0.77, 1.07, -21.46),
+}
+AMENDMENT_5_SESSIONS = ["2009-02-23", "2009-02-27", "2009-07-08", "2020-06-26"]    # the target differs on these
 LAST_SESSIONS = 320         # the tracker's price window
 PAPER_RUN = {  # month end -> portfolio, SPY ($100k)
     "2026-06-30": (97_647, 98_968), "2026-07-31": (96_070, 99_003), "2026-08-31": (101_698, 101_656),
@@ -119,7 +136,20 @@ def amended_frames(real_dir):
 
 @pytest.fixture(scope="module")
 def amended_2_frames(real_dir):
-    """Amendment 2, the default: WSHOSHO, signals on price closes, Sahm from its publication day."""
+    """Amendment 2 as it stood on 14 December: WSHOSHO, signals on price closes, Sahm from its publication day,
+    and the re-entry rule before Amendment 5."""
+    for path in (S.vintage_path(real_dir), S.sahm_dates_path(real_dir)):
+        if not os.path.exists(path):
+            pytest.skip(f"not present: {path}")
+    out = {}
+    for calm, vol_exit in SECTION_6:
+        out[(calm, vol_exit)] = ref.build(True, calm, vol_exit, **ref.BEFORE_AMENDMENT_5)
+    return out
+
+
+@pytest.fixture(scope="module")
+def amended_5_frames(real_dir):
+    """Amendment 5, the default: the inputs of Amendment 2 and the two re-entry conditions."""
     for path in (S.vintage_path(real_dir), S.sahm_dates_path(real_dir)):
         if not os.path.exists(path):
             pytest.skip(f"not present: {path}")
@@ -127,6 +157,14 @@ def amended_2_frames(real_dir):
     for calm, vol_exit in SECTION_6:
         out[(calm, vol_exit)] = ref.build(True, calm, vol_exit)
     return out
+
+
+@pytest.fixture(scope="module")
+def amended_5(amended_5_frames):
+    df = amended_5_frames[(2.0, True)]
+    if df.index[-1] < pd.Timestamp(SPEC_END):
+        pytest.skip(f"data ends {df.index[-1].date()}, before {SPEC_END}")
+    return df
 
 
 @pytest.fixture(scope="module")
@@ -259,6 +297,66 @@ def test_each_change_of_amendment_2_alone(real_dir, amended, change, row, fires,
     assert got == pytest.approx(row, abs=0.005)
     assert df["reentry_fired"].sum() == fires
     assert (df["target"] != base["target"]).sum() == differs
+
+
+# ------------------------------------------------------------------ Amendment 5 (15 December 2026)
+@pytest.mark.parametrize("calm, vol_exit", list(AMENDMENT_5))
+def test_amendment_5_row(amended_5_frames, amended_5, calm, vol_exit):
+    """The restated table of Amendment 5, to the two decimals it is quoted with."""
+    check_row(amended_5_frames[(calm, vol_exit)]["strat_ret"], AMENDMENT_5[(calm, vol_exit)], f"{calm} exit {vol_exit}",
+              return_tolerance=0.005, drawdown_tolerance=0.005, sharpe_tolerance=0.005, mid_tolerance=0.005)
+
+
+def test_amendment_5_headline_figures(amended_5, amended_2):
+    """Return, volatility, Sharpe above cash, worst drawdown and re-entry events of the default, and what moved
+    against the rule before the amendment: 34 fires, 20 cancels and 5 same-day pairs become 32, 18 and 0."""
+    df = amended_5.loc["2005-01-01":SPEC_END]
+    r = df["strat_ret"]
+    cash = S.asof(S.fred_raw("DFF"), df.index) / 100 / 252
+    assert cagr(r) == pytest.approx(14.83, abs=0.005)
+    assert r.std() * 252 ** 0.5 * 100 == pytest.approx(17.11, abs=0.005)
+    assert (r - cash).mean() / r.std() * 252 ** 0.5 == pytest.approx(0.78, abs=0.005)
+    assert max_drawdown(r) == pytest.approx(-22.16, abs=0.005)
+    assert df["reentry_fired"].sum() == 32 and df["reentry_cancelled"].sum() == 18
+    assert (df["reentry_fired"] & df["reentry_cancelled"]).sum() == 0       # decision A
+    full = S.build(S.Params()).loc["2005-01-01":SPEC_END]
+    assert (full.loc[full["reentry_fired"], "base"] < 1.0).all()            # decision B
+    assert (df["held"].diff().abs() > 1e-9).sum() / (len(df) / 252) == pytest.approx(26.0, abs=0.05)
+    assert cagr(amended_5.loc["2011-05-25":SPEC_END, "strat_ret"]) == pytest.approx(14.75, abs=0.005)
+    old = amended_2.loc["2005-01-01":SPEC_END]
+    assert old["reentry_fired"].sum() == 34 and old["reentry_cancelled"].sum() == 20
+    assert (old["reentry_fired"] & old["reentry_cancelled"]).sum() == 5
+    differs = df["target"] != old["target"]
+    assert [str(d.date()) for d in df.index[differs]] == AMENDMENT_5_SESSIONS
+    assert (df.loc[differs, "target"] == 0.5).all() and (old.loc[differs, "target"] == 1.0).all()
+    assert df.loc[differs, "reentry_cancelled"].all() and not df.loc[differs, "reentry_fired"].any()
+    assert (amended_5["target"] != amended_2["target"]).sum() == 4          # and none before 2005
+    untouched = [c for c in df.columns if c not in ("target", "held", "override_days_left", "reentry_fired",
+                                                    "reentry_cancelled", "strat_ret")]
+    assert df[untouched].equals(old[untouched])
+
+
+def test_each_decision_of_amendment_5_alone(real_dir, amended_2, amended_5):
+    """A alone gives the default's frame in this history; B alone gives the frame before the amendment (no
+    re-entry ever fired from 100% or more)."""
+    a_only = S.build(S.Params(reentry_from="any"), real_dir)[ref.COLUMNS]
+    b_only = S.build(S.Params(reentry_on_cancel_day="allowed"), real_dir)[ref.COLUMNS]
+    assert a_only.equals(amended_5) and b_only.equals(amended_2)
+    assert S.build(S.Params(**S.BEFORE_AMENDMENT_5), real_dir)[ref.COLUMNS].equals(amended_2)
+
+
+def test_amendment_5_paper_run_and_state(amended_5, amended_2):
+    """The paper run from 1 June 2026 and the state at the 11 December 2026 close do not move: $99,437, target
+    100%, re-entry fired 30 November and active."""
+    live = amended_5.loc["2026-06-01":SPEC_END]
+    portfolio = 100_000 * (1 + live["strat_ret"]).cumprod()
+    for day, want in AMENDED_2_PAPER_RUN.items():
+        assert portfolio.loc[day] == pytest.approx(want, abs=1), day
+    assert live.equals(amended_2.loc["2026-06-01":SPEC_END])
+    row = amended_5.loc[SPEC_END]
+    assert [c for c in S.FLAGS if row[c]] == ["finance", "vol", "trend", "rotation"]
+    assert row["target"] == 1.0 and row["held"] == 1.0 and row["override_days_left"] == 32
+    assert str(amended_5.index[amended_5["reentry_fired"]][-1].date()) == "2026-11-30"
 
 
 def test_amendment_2_paper_run_and_state(real_dir, amended_2, full_default):
@@ -486,10 +584,19 @@ def test_amended_golden_frames_reproduce_exactly(amended_frames, calm, vol_exit)
 
 @pytest.mark.parametrize("calm, vol_exit", list(SECTION_6))
 def test_amendment_2_golden_frames_reproduce_exactly(amended_2_frames, calm, vol_exit):
-    """The default since Amendment 2 against the frames saved on 14 December 2026 (see the top of this file).
+    """The default from Amendment 2 until Amendment 5, now behind the switch for the re-entry rule before
+    Amendment 5, against the frames saved on 14 December 2026 (see the top of this file).
     Q-31 flag: this test reads the record from 29 January 1993, before 1999. Nothing before 1999 is cross-checked
     against a second dividend source; the owner states that 1996 to 1998 are estimated."""
     assert_equals_golden(amended_2_frames[(calm, vol_exit)], f"ref_a2_calm{calm}_vx{int(vol_exit)}.pkl")
+
+
+@pytest.mark.parametrize("calm, vol_exit", list(SECTION_6))
+def test_amendment_5_golden_frames_reproduce_exactly(amended_5_frames, calm, vol_exit):
+    """The default since Amendment 5 against the frames saved on 15 December 2026 (see the top of this file).
+    Q-31 flag: this test reads the record from 29 January 1993, before 1999. Nothing before 1999 is cross-checked
+    against a second dividend source; the owner states that 1996 to 1998 are estimated."""
+    assert_equals_golden(amended_5_frames[(calm, vol_exit)], f"ref_a5_calm{calm}_vx{int(vol_exit)}.pkl")
 
 
 def test_the_three_sets_of_golden_frames_differ(real_dir):
@@ -502,6 +609,12 @@ def test_the_three_sets_of_golden_frames_differ(real_dir):
     assert not old["finance"].equals(new["finance"]) and not old["target"].equals(new["target"])
     assert newest["finance"].equals(new["finance"]) and not newest["target"].equals(new["target"])
     assert not newest["trend"].equals(new["trend"]) and newest["spy_ret"].equals(new["spy_ret"])
+    path = os.path.join(GOLDEN_DIR, "ref_a5_calm2.0_vx1.pkl")
+    if not os.path.exists(path):
+        pytest.skip("golden files of Amendment 5 not present")
+    a5 = pd.read_pickle(path)                               # the fourth set: only the re-entry columns move
+    assert (a5["target"] != newest["target"]).sum() == 4 and a5[S.FLAGS].equals(newest[S.FLAGS])
+    assert a5["reentry_fired"].sum() == newest["reentry_fired"].sum() - 2
 
 
 @pytest.mark.parametrize("nfci", S.NFCI_SOURCES)
@@ -516,17 +629,22 @@ def test_strategy_matches_the_spec_oracle_on_real_data(real_dir, calm, vol_exit,
     assert_matches_oracle(real_dir, calm, vol_exit, series, nfci)
 
 
-@pytest.mark.parametrize("series, signals, sahm, nfci", [
-    ("WALCL", "total_return", "lag36", "revised"),            # section 6 as first written
-    ("WALCL", "total_return", "lag36", "point_in_time"),      # Amendment 1 as it stood
-    ("WSHOSHO", "total_return", "published", "point_in_time"),
-    ("WSHOSHO", "price", "lag36", "point_in_time"),
-], ids=["section-6", "amendment-1", "total-return-signals", "sahm-lag36"])
-def test_the_older_inputs_match_the_spec_oracle_on_real_data(real_dir, series, signals, sahm, nfci):
+@pytest.mark.parametrize("series, signals, sahm, nfci, on_cancel_day, fire_from", [
+    ("WALCL", "total_return", "lag36", "revised", "allowed", "any"),            # section 6 as first written
+    ("WALCL", "total_return", "lag36", "point_in_time", "allowed", "any"),      # Amendment 1 as it stood
+    ("WSHOSHO", "total_return", "published", "point_in_time", "blocked", "cut"),
+    ("WSHOSHO", "price", "lag36", "point_in_time", "blocked", "cut"),
+    ("WSHOSHO", "price", "published", "point_in_time", "allowed", "any"),       # Amendment 2 as it stood
+    ("WSHOSHO", "price", "published", "point_in_time", "allowed", "cut"),       # decision B alone
+    ("WSHOSHO", "price", "published", "point_in_time", "blocked", "any"),       # decision A alone
+], ids=["section-6", "amendment-1", "total-return-signals", "sahm-lag36", "amendment-2", "only-B", "only-A"])
+def test_the_older_inputs_match_the_spec_oracle_on_real_data(real_dir, series, signals, sahm, nfci, on_cancel_day,
+                                                             fire_from):
     """The non-default switches against the oracle's own switches."""
     if not os.path.exists(S.vintage_path(real_dir)):
         pytest.skip("real vintages not present (data/vintage/NFCI.csv)")
-    assert_matches_oracle(real_dir, 2.0, True, series, nfci, signals=signals, sahm=sahm)
+    assert_matches_oracle(real_dir, 2.0, True, series, nfci, signals=signals, sahm=sahm,
+                          on_cancel_day=on_cancel_day, fire_from=fire_from)
 
 
 def test_wshosho_variant_differs_as_recorded(real_dir, current):
@@ -579,6 +697,7 @@ def test_tests_on_the_whole_record_carry_the_dividend_flag(full_default):
     flagged = {
         "test_real_data": ["test_golden_frames_reproduce_exactly", "test_amended_golden_frames_reproduce_exactly",
                            "test_amendment_2_golden_frames_reproduce_exactly",
+                           "test_amendment_5_golden_frames_reproduce_exactly",
                            "test_the_three_sets_of_golden_frames_differ",
                            "test_strategy_matches_the_spec_oracle_on_real_data"],
         "test_parity": ["test_parity_on_real_data"],

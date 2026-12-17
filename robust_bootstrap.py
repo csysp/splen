@@ -689,7 +689,8 @@ def sections(market, joints, results, resamples, seed):
         "that date (execution lag). This is 2 sessions of the period.",
         "Baseline: spec section 4 rules with the finance flag from the NFCI as published (Amendment 1) and the "
         "three inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts "
-        "from its publication day), 200% when no flag is on, volatility exit on. The rules were run once on the real history. No rule was "
+        "from its publication day) and the re-entry rule of Amendment 5 (no re-entry on the session where a new 20-day low cancels one; a re-entry only from an exposure below 100%), "
+        "200% when no flag is on, volatility exit on. The rules were run once on the real history. No rule was "
         "changed and no parameter was tuned.",
         "Spec account: spec section 4.8 (2 bp cost, margin at fed funds + 1.5%, reset to the target every "
         "day, no tax). SPY carries no tax. The mixes lend and borrow at fed funds, as in report.py.",

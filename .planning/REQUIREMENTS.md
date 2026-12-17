@@ -18,7 +18,7 @@ IDs are referenced from `ROADMAP.md`. Finding IDs in brackets refer to `.plannin
 - **CORE-01** A `strategy` module implements spec section 4 exactly, with a single parameter object. `ref.py`, the tracker, `toprisk.py` and `paper.py` all import it; no rule is written twice (it is written three times today). [C-02]
 - **CORE-02** The trading rules no longer depend on the regime engine or the G3 liquidity series. The regime gauge stays available as a context indicator (spec 5.3).
 - **CORE-03** The master spec is the rule spec, version 1.0. Each answered card in `OPEN-QUESTIONS.md` is written back into it. README matches it.
-- **CORE-07** Re-entry conditions follow the answer to Q-02 (spec pseudo-code by default; the owner's two decisions of 13 December are parked).
+- **CORE-07** Re-entry conditions follow the answer to Q-02. Answered on 15 December 2026: the owner's two decisions of 13 December are the rule (spec Amendment 5). The spec's pseudo-code stays reachable by a named switch.
 - **CORE-09** Fed-easing series follows the answer to Q-01, the same in backtest and tracker; section 6 is restated if it changes.
 - **CORE-04** Parity test: backtest and tracker produce identical targets on identical inputs, on every date.
 - **CORE-05** One price basis for signals in backtest and live (total return or raw), stated in the spec. [C-02]
@@ -62,18 +62,18 @@ IDs are referenced from `ROADMAP.md`. Finding IDs in brackets refer to `.plannin
 
 - **CTX-01** Top-risk score, institutional hedging, regime gauge, decline statistics and futures positioning are computed in one place, separate from the trading rules, with a test that they never change the target (spec section 10).
 - **CTX-02** The tracker's top-risk "narrow" signal uses the total-return ratio, as the spec says (Q-15).
-- **CTX-03** Any hand-set exposure prompted by a top-risk score of 3 or more is recorded as an override in the ledger.
+- **CTX-03** Any hand-set exposure prompted by a top-risk score of 3 or more is recorded as an override in the ledger. **Built 15 Dec 2026:** `python ledger.py override --close DATE --exposure PCT --reason "..."` adds an `override` record that points at the run, and notes whether that run carried the D11 prompt. A reason is required. The D11 alert of the daily run names the command. The recap and the drift report list every override. No override has been entered yet. Open with the owner (Q-07): whether the choice of 130% after a D11 prompt counts as an override; the docs treat it as one.
 - **CTX-04** The FactSet revenue estimate (spec 5.4, D16) is read by code into a weekly history file and gives the eighth top-risk signal, `revenue_raised`. It is context only: a test shows the target is the same with the signal on, off and unknown. A missing or old file is a warning and the signal is then unknown, never false. Built 14 December 2026 (`revenue_estimates.py`; cards Q-34, Q-35).
 
 ### Live operations (LIVE)
 
 - **LIVE-01** Validation gate: the tracker refuses to print a signal if any series is older than its allowed age, missing, or shorter than its window. It fails closed. [C-03]
-- **LIVE-02** Append-only ledger: each run stores date, input values, flags, target, order and (entered by hand) the actual fill. The doc's weekly log stays the owner's view; the ledger is the audit record. [C-03]
-- **LIVE-07** The Saturday task's prompt is kept in the repo (Q-22).
+- **LIVE-02** Append-only ledger: each run stores date, input values, flags, target, order and (entered by hand) the actual fill. The doc's weekly log stays the owner's view; the ledger is the audit record. [C-03] **Built 15 Dec 2026:** `ledger.py` and `live/ledger.jsonl`, with a hash chain and `python ledger.py verify`. The live return is worked out from it (`ledger.performance`), from fills where there are any and otherwise from the model. First live record: the close of 14 December 2026. No fill has been entered yet.
+- **LIVE-07** The Saturday task's prompt is kept in the repo (Q-22). **Built 15 Dec 2026:** `SATURDAY_TASK_PROMPT.md`, and `DAILY_TASK_PROMPT.md` for the daily session. Both were dry-run in a scratch copy of the repository (`docs/LIVE-OPERATIONS.md`). **Waits for the owner:** the task in the owner's account still has its old prompt.
 - **LIVE-03** Output states plainly: position to hold after today's close, and the order for the next close.
-- **LIVE-04** Run after every close plus the Saturday recap of spec section 7, per the answer to Q-03, with an alert on a change of target or a validation failure.
-- **LIVE-05** Network calls have timeouts; output is always valid JSON.
-- **LIVE-06** Monthly drift report: live results against the backtest's expected range and against the ROB-08 criteria.
+- **LIVE-04** Run after every close plus the Saturday recap of spec section 7, per the answer to Q-03, with an alert on a change of target or a validation failure. **Code built 15 Dec 2026:** `daily_run.py` (alerts are fields of its output) and `weekly_recap.py` (reads the ledger, works out no signal). **Not operating yet:** nothing runs on a schedule. Creating the daily task and switching the Saturday task wait for the owner.
+- **LIVE-05** Network calls have timeouts; output is always valid JSON. **Built 15 Dec 2026:** every curl call of the fetch and of the tracker has `--max-time`, and a test fails if one has none. The daily run has a limit for the whole run, for the download and for the tracker. Any failure ends in valid JSON with the instruction to hold. The recap and the drift report print valid JSON on a damaged ledger too.
+- **LIVE-06** Monthly drift report: live results against the backtest's expected range and against the ROB-08 criteria. **Built 15 Dec 2026:** `drift_report.py`. The expected range is the Phase 5 bootstrap cut to the number of live sessions. The first report is `.planning/live/DRIFT-2026-12.md`: one live record, so it says there is too little to measure, and shows the method on a replay labelled as not live.
 
 ## v2 (deferred)
 
@@ -94,4 +94,4 @@ IDs are referenced from `ROADMAP.md`. Finding IDs in brackets refer to `.plannin
 | 3 | REPRO-01 to REPRO-05 |
 | 4 | HON-01 to HON-08 |
 | 5 | ROB-01 to ROB-11 |
-| 6 | LIVE-02, LIVE-04 to LIVE-07 |
+| 6 | LIVE-02, LIVE-04 to LIVE-07, and the ledger record of CTX-03 |

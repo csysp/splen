@@ -103,7 +103,8 @@ be evaluated counts as off; the two denominators stay 7 and 8 and "score_text" n
 
 For the vintage file "unreadable" includes a value that is not a number, two rows for one release and
 observation date, a release whose observation dates are not 7 days apart, and a last line that is cut off.
-The tracker keeps no count of no-signal runs in a row: there is no ledger yet (phase 6 builds it).
+The tracker itself keeps no count of no-signal runs in a row. daily_run.py runs this tracker and writes each
+run to the ledger (ledger.py, live/ledger.jsonl); the count is taken from there.
 
 Execution: signal at close t, trade at close t+1.
 """
@@ -1600,6 +1601,7 @@ def run(folder, since, fred_dir, use_cboe, today, p, close_is_final, vintage_dir
         "verbal_pivot": {"y2_change_21d_pp": num(y2_change.iloc[-1], 2), "sahm": num(inp.sahm.iloc[-1], 2),
                          "on": bool(pivot.iloc[-1])},
         "reentry_override_active": bool(df["override_days_left"].iloc[-1] > 0),
+        "reentry_gate_on": bool(df["gate"].iloc[-1]),
         "volatility_exit_on": bool(df["vol_exit"].iloc[-1]),
         "realized_vol_10d_pct": num(rv10.iloc[-1] * 100, 1),
         "realized_vol_exit_level_pct": num(rv_level.iloc[-1] * 100, 1),

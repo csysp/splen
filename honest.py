@@ -59,8 +59,9 @@ PAPER_CAPITAL = 100_000.0                      # (Amendment 1) were all adopted 
 # the three inputs as they were before Amendment 2 (14 December 2026)
 BEFORE_AMENDMENT_2 = dict(fed_easing_series="WALCL", signal_prices="total_return", sahm_dates="lag36")
 RULES_BEFORE = dataclasses.replace(RULES, calm_exposure=1.3, vol_exit_on=False, nfci_source="revised",
-                                   **BEFORE_AMENDMENT_2)
-BEFORE_LABEL = "rules in force at the time (130%, no volatility exit, revised NFCI, inputs before Amendment 2)"
+                                   **BEFORE_AMENDMENT_2, **strategy.BEFORE_AMENDMENT_5)
+BEFORE_LABEL = ("rules in force at the time (130%, no volatility exit, revised NFCI, inputs before Amendment 2, "
+                "re-entry rule before Amendment 5)")
 CURRENT_LABEL = "current rules (200%, volatility exit, NFCI as published), spec 4.8 account"
 
 NOT_MODELLED = ("Not modelled: capital-gains tax, CAD/USD exchange-rate moves, and a 2x daily ETF "

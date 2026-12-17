@@ -489,13 +489,17 @@ def next_low_after(low):
 def effective_fires(days, next_low, size, free=0):
     """Which of the candidate fire days would fire under the spec 4.7 state machine: a day inside an active
     override does not fire. An override set on day k covers k to k + 40 unless a new 20-day low comes
-    first; the day of the low (or day k + 41) is free again."""
+    first; day k + 41 is free again. Since Amendment 5 (decision A) the day of a low that cancels an
+    override cannot fire, so the first free day is then the day after the low. Under the rule before the
+    amendment (reentry_on_cancel_day "allowed") the day of the low itself is free."""
     out = []
+    after_cancel = 1 if RULES.reentry_on_cancel_day == "blocked" else 0
     for k in sorted(days):
         if k < free:
             continue
         out.append(k)
-        free = min(k + RULES.override_days + 1, next_low[k], size)
+        end = k + RULES.override_days + 1
+        free = min(end if next_low[k] >= end else next_low[k] + after_cancel, size)
     return out
 
 
@@ -505,9 +509,10 @@ def carried_free(real, frame):
     if left <= 0:
         return real.start
     low = real.low.values
+    after_cancel = 1 if RULES.reentry_on_cancel_day == "blocked" else 0     # Amendment 5, decision A
     for k in range(real.start, min(real.start + left, len(low))):
         if low[k]:
-            return k
+            return k + after_cancel
     return min(real.start + left, len(low))
 
 
@@ -528,7 +533,12 @@ def random_fire_days(rng, eligible, count, next_low, size, free):
 def target_with_fires(real, fire_days):
     """The target when the override fires on the given measured days instead of where the rule fires it.
     Same base exposure, same 40-day length, same 20-day-low cancel (strategy.reentry_override runs it).
-    Before the measured days the real fires are kept."""
+    Before the measured days the real fires are kept.
+
+    Amendment 5: decision A stays in force here (a day whose low cancels an override does not fire).
+    Decision B is switched off for the draw, because the placebo picks the days: the family "any measured
+    day" (C5 as worded) puts fires on days at 100% or more, and the family "cut days only" meets B by
+    construction. The real fires all come from below 100%, so the real fire days still give the real target."""
     frame = real.market.frame
     wanted = frame["reentry_fired"].values.copy()
     wanted[real.start:] = False
@@ -536,7 +546,8 @@ def target_with_fires(real, fire_days):
     n = pd.Series(np.where(wanted, RULES.override_min_stress, 0), real.index)
     count = np.full(len(real.index), RULES.override_min_recovery)
     always = pd.Series(True, real.index)
-    return strategy.reentry_override(frame["base"], n, count, always, real.low, RULES)
+    placebo_rules = dataclasses.replace(RULES, reentry_from=strategy.BEFORE_AMENDMENT_5["reentry_from"])
+    return strategy.reentry_override(frame["base"], n, count, always, real.low, placebo_rules)
 
 
 def reentry_setup(real, any_day=False):
@@ -919,7 +930,8 @@ def sections(market, measures, draws_table, seed=SEED, exact=None):
         f"Period of every number unless a column says otherwise: {period}, {len(idx)} sessions.",
         "Baseline: spec section 4 rules with the finance flag from the NFCI as published (Amendment 1) and the "
         "three inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts "
-        "from its publication day), 200% when no flag is on, volatility exit on.",
+        "from its publication day) and the re-entry rule of Amendment 5 (no re-entry on the session where a new 20-day low cancels one; a re-entry only from an exposure below 100%), "
+        "200% when no flag is on, volatility exit on.",
         "Spec account: spec section 4.8 (2 bp cost, margin at fed funds + 1.5%, reset to the target every day, "
         "no tax). Realistic account: the Phase 4 definition (5 bp cost, margin at fed funds + 2.5% on calendar "
         "days, cash at fed funds - 0.15%, 15% dividend withholding, positions drift between trades).",

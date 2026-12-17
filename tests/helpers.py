@@ -125,12 +125,14 @@ EXACT = ["credit", "finance", "vol", "trend", "rotation", "liquidity", "n", "nfa
          "rec_fed_easing"]
 
 
-def assert_matches_oracle(folder, calm, vol_exit, series, nfci="point_in_time", signals="price", sahm="published"):
+def assert_matches_oracle(folder, calm, vol_exit, series, nfci="point_in_time", signals="price", sahm="published",
+                          on_cancel_day="blocked", fire_from="cut"):
     p = S.Params(calm_exposure=calm, vol_exit_on=vol_exit, fed_easing_series=series, nfci_source=nfci,
-                 signal_prices=signals, sahm_dates=sahm)
+                 signal_prices=signals, sahm_dates=sahm, reentry_on_cancel_day=on_cancel_day, reentry_from=fire_from)
     got = S.build(p, folder)
     want = spec_oracle.run(folder, calm, vol_exit, series, nfci=nfci, sahm=sahm,
-                           signal_column={"price": "Close", "total_return": "Adj Close"}[signals])
+                           signal_column={"price": "Close", "total_return": "Adj Close"}[signals],
+                           on_cancel_day=on_cancel_day, fire_from=fire_from)
     assert got.index.equals(want.index)
     for col in EXACT:
         different = got.index[got[col].values != want[col].values]

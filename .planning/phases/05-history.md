@@ -1,4 +1,4 @@
-Baseline: the rules after Amendment 2 of 14 December 2026 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from its publication day). Run on 15 December 2026. The results on the baseline before Amendment 2 are in git history: `git show 04a8b14:.planning/phases/05-history.md`. Made again on 15 December 2026 with `python robust_history.py --markdown` to add the dividend flag of card Q-31 (dividends before 1999). No number changed. The two outputs differ only in the 7 flag lines.
+Baseline: the rules after Amendment 5 of 15 December 2026. They are the inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from its publication day) and the two re-entry conditions of Amendment 5 (no re-entry on the session where a new 20-day low cancels one; a re-entry only from an exposure below 100%). Run on 15 December 2026 with `python robust_history.py --markdown`. The results on the baseline of Amendment 2 are in git history: `git show d615239:.planning/phases/05-history.md`. The results from before Amendment 2 are in `git show 04a8b14:.planning/phases/05-history.md`. The file carries the dividend flag of card Q-31 (dividends before 1999).
 
 # Phase 5: earlier history and other assets (ROB-05, ROB-07)
 
@@ -7,7 +7,7 @@ Baseline: the rules after Amendment 2 of 14 December 2026 (fed_easing reads WSHO
 Made by `python robust_history.py --markdown`. Measured values are set next to the pass and fail lines of `05-CRITERIA.md`. This file gives no overall verdict.
 
 - No rule, threshold or default was changed. Every case that was run is in a table.
-- Rules: spec section 4 with the finance flag from the NFCI as published (Amendment 1) and the three inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from its publication day), 200% when no flag is on, volatility exit on.
+- Rules: spec section 4 with the finance flag from the NFCI as published (Amendment 1) and the three inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts from its publication day) and the re-entry rule of Amendment 5 (no re-entry on the session where a new 20-day low cancels one; a re-entry only from an exposure below 100%), 200% when no flag is on, volatility exit on.
 - Before 2005 under Amendment 2. Price closes: the SPY and sector files hold a price close on every session they hold a dividend-adjusted close, so no fallback was needed. Sahm: the publication table starts with the value for December 2004. Every earlier month counts from 36 days after the 1st of the month, the documented fallback. So the yield leg of the gate before 2005 uses the fixed lag, not a publication day.
 - Spec account: spec section 4.8 (2 bp cost, margin at fed funds + 1.5%, reset to the target every day, no tax). Realistic account: the Phase 4 definition (5 bp cost, margin at fed funds + 2.5% on calendar days, cash at fed funds - 0.15%, 15% dividend withholding, positions drift between trades). In realistic rows buy and hold pays the same 15% withholding.
 - Sharpe above cash: mean daily return above fed funds, over the volatility of the daily return, per year.
@@ -211,8 +211,8 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 | asset | version | account | period | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| SPY | us | spec | 2005 to end | 2005-01-03 | 2026-12-11 | 14.82 | 17.11 | 0.78 | -22.16 | 2023-01-19 |
-| SPY | own | spec | 2005 to end | 2005-01-03 | 2026-12-11 | 14.82 | 17.11 | 0.78 | -22.16 | 2023-01-19 |
+| SPY | us | spec | 2005 to end | 2005-01-03 | 2026-12-11 | 14.83 | 17.11 | 0.78 | -22.16 | 2023-01-19 |
+| SPY | own | spec | 2005 to end | 2005-01-03 | 2026-12-11 | 14.83 | 17.11 | 0.78 | -22.16 | 2023-01-19 |
 | SPY | us | realistic | 2005 to end | 2005-01-03 | 2026-12-11 | 13.23 | 16.67 | 0.72 | -22.63 | 2023-01-19 |
 | SPY | own | realistic | 2005 to end | 2005-01-03 | 2026-12-11 | 13.23 | 16.67 | 0.72 | -22.63 | 2023-01-19 |
 
@@ -222,15 +222,15 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 | asset | version | period | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on | hold return %/yr | hold vol % | hold Sharpe | hold drawdown % | d return | d Sharpe | drawdown cut % | average exposure % | re-entry fires |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| RSP | us | 2005 to end | 2005-01-03 | 2026-12-11 | 15.62 | 18.86 | 0.76 | -23.15 | 2009-07-08 | 9.70 | 20.08 | 0.47 | -59.93 | +5.92 | +0.30 | 61.37 | 110.12 | 34 |
-| RSP | own | 2005 to end | 2005-01-03 | 2026-12-11 | 16.38 | 19.22 | 0.79 | -23.74 | 2010-08-26 | 9.70 | 20.08 | 0.47 | -59.93 | +6.67 | +0.32 | 60.39 | 110.10 | 31 |
-| QQQ | us | 2005 to end | 2005-01-03 | 2026-12-11 | 18.47 | 21.51 | 0.81 | -30.98 | 2023-01-19 | 14.11 | 21.76 | 0.63 | -53.55 | +4.36 | +0.18 | 42.15 | 110.12 | 34 |
-| QQQ | own | 2005 to end | 2005-01-03 | 2026-12-11 | 17.31 | 21.54 | 0.76 | -34.31 | 2025-04-21 | 14.11 | 21.76 | 0.63 | -53.55 | +3.20 | +0.13 | 35.93 | 109.39 | 32 |
-| EFA | us | 2005 to end | 2005-01-03 | 2026-12-11 | 10.06 | 20.38 | 0.48 | -37.85 | 2012-06-01 | 5.74 | 20.94 | 0.28 | -61.08 | +4.33 | +0.20 | 38.04 | 110.12 | 34 |
-| EFA | own | 2005 to end | 2005-01-03 | 2026-12-11 | 11.23 | 19.80 | 0.54 | -33.01 | 2012-06-01 | 5.74 | 20.94 | 0.28 | -61.08 | +5.49 | +0.26 | 45.95 | 106.49 | 34 |
-| EWC | us | own signals exist to end | 2009-01-20 | 2026-12-11 | 9.67 | 22.29 | 0.46 | -49.82 | 2016-01-04 | 9.16 | 20.13 | 0.46 | -42.66 | +0.51 | -0.00 | -16.78 | 116.64 | 32 |
-| EWC | own | own signals exist to end | 2009-01-20 | 2026-12-11 | 11.12 | 22.18 | 0.52 | -42.58 | 2015-11-13 | 9.16 | 20.13 | 0.46 | -42.66 | +1.97 | +0.06 | 0.19 | 112.01 | 33 |
-| EWC | us | first bar to end | 2008-01-07 | 2026-12-11 | 9.26 | 21.70 | 0.45 | -49.82 | 2016-01-04 | 5.22 | 22.65 | 0.27 | -60.60 | +4.04 | +0.18 | 17.79 | 110.78 | 32 |
+| RSP | us | 2005 to end | 2005-01-03 | 2026-12-11 | 15.65 | 18.85 | 0.77 | -23.15 | 2009-07-08 | 9.70 | 20.08 | 0.47 | -59.93 | +5.95 | +0.30 | 61.37 | 110.08 | 32 |
+| RSP | own | 2005 to end | 2005-01-03 | 2026-12-11 | 16.43 | 19.22 | 0.79 | -23.74 | 2010-08-26 | 9.70 | 20.08 | 0.47 | -59.93 | +6.73 | +0.32 | 60.39 | 110.08 | 30 |
+| QQQ | us | 2005 to end | 2005-01-03 | 2026-12-11 | 18.42 | 21.51 | 0.81 | -30.98 | 2023-01-19 | 14.11 | 21.76 | 0.63 | -53.55 | +4.32 | +0.18 | 42.15 | 110.08 | 32 |
+| QQQ | own | 2005 to end | 2005-01-03 | 2026-12-11 | 17.35 | 21.53 | 0.76 | -34.31 | 2025-04-21 | 14.11 | 21.76 | 0.63 | -53.55 | +3.24 | +0.13 | 35.93 | 109.36 | 30 |
+| EFA | us | 2005 to end | 2005-01-03 | 2026-12-11 | 10.17 | 20.37 | 0.49 | -37.85 | 2012-06-01 | 5.74 | 20.94 | 0.28 | -61.08 | +4.44 | +0.20 | 38.04 | 110.08 | 32 |
+| EFA | own | 2005 to end | 2005-01-03 | 2026-12-11 | 11.19 | 19.78 | 0.54 | -33.01 | 2012-06-01 | 5.74 | 20.94 | 0.28 | -61.08 | +5.45 | +0.26 | 45.95 | 106.48 | 33 |
+| EWC | us | own signals exist to end | 2009-01-20 | 2026-12-11 | 9.65 | 22.29 | 0.46 | -49.82 | 2016-01-04 | 9.16 | 20.13 | 0.46 | -42.66 | +0.49 | -0.00 | -16.78 | 116.60 | 30 |
+| EWC | own | own signals exist to end | 2009-01-20 | 2026-12-11 | 10.95 | 22.12 | 0.51 | -42.58 | 2015-11-13 | 9.16 | 20.13 | 0.46 | -42.66 | +1.79 | +0.05 | 0.19 | 111.94 | 32 |
+| EWC | us | first bar to end | 2008-01-07 | 2026-12-11 | 9.24 | 21.69 | 0.45 | -49.82 | 2016-01-04 | 5.22 | 22.65 | 0.27 | -60.60 | +4.02 | +0.17 | 17.79 | 110.74 | 30 |
 
 ## 9. Other assets: results, realistic account
 
@@ -238,15 +238,15 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 | asset | version | period | from | to | return %/yr | vol % | Sharpe above cash | max drawdown % | low on | hold return %/yr | hold vol % | hold Sharpe | hold drawdown % | d return | d Sharpe | drawdown cut % | average exposure % | re-entry fires |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| RSP | us | 2005 to end | 2005-01-03 | 2026-12-11 | 13.88 | 18.20 | 0.70 | -24.10 | 2023-10-27 | 9.45 | 20.09 | 0.46 | -60.07 | +4.43 | +0.25 | 59.89 | 110.12 | 34 |
-| RSP | own | 2005 to end | 2005-01-03 | 2026-12-11 | 14.69 | 18.52 | 0.73 | -23.28 | 2009-03-03 | 9.45 | 20.09 | 0.46 | -60.07 | +5.24 | +0.27 | 61.24 | 110.10 | 31 |
-| QQQ | us | 2005 to end | 2005-01-03 | 2026-12-11 | 17.06 | 21.10 | 0.76 | -31.43 | 2023-01-19 | 14.02 | 21.76 | 0.63 | -53.55 | +3.04 | +0.14 | 41.31 | 110.12 | 34 |
-| QQQ | own | 2005 to end | 2005-01-03 | 2026-12-11 | 15.94 | 21.10 | 0.72 | -35.47 | 2025-04-21 | 14.02 | 21.76 | 0.63 | -53.55 | +1.92 | +0.09 | 33.76 | 109.39 | 32 |
-| EFA | us | 2005 to end | 2005-01-03 | 2026-12-11 | 8.75 | 19.79 | 0.43 | -36.18 | 2012-06-01 | 5.30 | 20.94 | 0.26 | -61.40 | +3.46 | +0.17 | 41.08 | 110.12 | 34 |
-| EFA | own | 2005 to end | 2005-01-03 | 2026-12-11 | 9.95 | 19.28 | 0.49 | -33.30 | 2012-06-01 | 5.30 | 20.94 | 0.26 | -61.40 | +4.65 | +0.23 | 45.77 | 106.49 | 34 |
-| EWC | us | own signals exist to end | 2009-01-20 | 2026-12-11 | 7.98 | 21.58 | 0.40 | -52.27 | 2016-01-04 | 8.83 | 20.13 | 0.45 | -42.66 | -0.85 | -0.05 | -22.53 | 116.64 | 32 |
-| EWC | own | own signals exist to end | 2009-01-20 | 2026-12-11 | 9.54 | 21.11 | 0.47 | -45.71 | 2017-06-21 | 8.83 | 20.13 | 0.45 | -42.66 | +0.71 | +0.02 | -7.16 | 112.01 | 33 |
-| EWC | us | first bar to end | 2008-01-07 | 2026-12-11 | 7.67 | 21.01 | 0.39 | -52.27 | 2016-01-04 | 4.91 | 22.65 | 0.26 | -60.73 | +2.76 | +0.13 | 13.94 | 110.78 | 32 |
+| RSP | us | 2005 to end | 2005-01-03 | 2026-12-11 | 13.91 | 18.20 | 0.70 | -24.10 | 2023-10-27 | 9.45 | 20.09 | 0.46 | -60.07 | +4.45 | +0.25 | 59.89 | 110.08 | 32 |
+| RSP | own | 2005 to end | 2005-01-03 | 2026-12-11 | 14.74 | 18.52 | 0.73 | -22.48 | 2009-03-03 | 9.45 | 20.09 | 0.46 | -60.07 | +5.29 | +0.28 | 62.57 | 110.08 | 30 |
+| QQQ | us | 2005 to end | 2005-01-03 | 2026-12-11 | 17.00 | 21.10 | 0.76 | -31.43 | 2023-01-19 | 14.02 | 21.76 | 0.63 | -53.55 | +2.99 | +0.14 | 41.31 | 110.08 | 32 |
+| QQQ | own | 2005 to end | 2005-01-03 | 2026-12-11 | 15.97 | 21.09 | 0.72 | -35.47 | 2025-04-21 | 14.02 | 21.76 | 0.63 | -53.55 | +1.95 | +0.09 | 33.76 | 109.36 | 30 |
+| EFA | us | 2005 to end | 2005-01-03 | 2026-12-11 | 8.86 | 19.79 | 0.43 | -36.18 | 2012-06-01 | 5.30 | 20.94 | 0.26 | -61.40 | +3.56 | +0.17 | 41.08 | 110.08 | 32 |
+| EFA | own | 2005 to end | 2005-01-03 | 2026-12-11 | 9.91 | 19.26 | 0.49 | -33.30 | 2012-06-01 | 5.30 | 20.94 | 0.26 | -61.40 | +4.61 | +0.23 | 45.77 | 106.48 | 33 |
+| EWC | us | own signals exist to end | 2009-01-20 | 2026-12-11 | 7.96 | 21.58 | 0.40 | -52.27 | 2016-01-04 | 8.83 | 20.13 | 0.45 | -42.66 | -0.88 | -0.05 | -22.53 | 116.60 | 30 |
+| EWC | own | own signals exist to end | 2009-01-20 | 2026-12-11 | 9.37 | 21.05 | 0.46 | -45.71 | 2017-06-21 | 8.83 | 20.13 | 0.45 | -42.66 | +0.53 | +0.01 | -7.16 | 111.94 | 32 |
+| EWC | us | first bar to end | 2008-01-07 | 2026-12-11 | 7.64 | 21.00 | 0.39 | -52.27 | 2016-01-04 | 4.91 | 22.65 | 0.26 | -60.73 | +2.73 | +0.13 | 13.94 | 110.74 | 30 |
 
 ## 10. Criterion C7
 
@@ -257,15 +257,15 @@ Made by `python robust_history.py --markdown`. Measured values are set next to t
 
 | asset | version | account | drawdown cut % | cut is a third or more | Sharpe above cash | hold Sharpe | Sharpe at least hold | asset meets both |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| RSP | us | spec | 61.37 | yes | 0.76 | 0.47 | yes | yes |
+| RSP | us | spec | 61.37 | yes | 0.77 | 0.47 | yes | yes |
 | RSP | own | spec | 60.39 | yes | 0.79 | 0.47 | yes | yes |
 | RSP | us | realistic | 59.89 | yes | 0.70 | 0.46 | yes | yes |
-| RSP | own | realistic | 61.24 | yes | 0.73 | 0.46 | yes | yes |
+| RSP | own | realistic | 62.57 | yes | 0.73 | 0.46 | yes | yes |
 | QQQ | us | spec | 42.15 | yes | 0.81 | 0.63 | yes | yes |
 | QQQ | own | spec | 35.93 | yes | 0.76 | 0.63 | yes | yes |
 | QQQ | us | realistic | 41.31 | yes | 0.76 | 0.63 | yes | yes |
 | QQQ | own | realistic | 33.76 | yes | 0.72 | 0.63 | yes | yes |
-| EFA | us | spec | 38.04 | yes | 0.48 | 0.28 | yes | yes |
+| EFA | us | spec | 38.04 | yes | 0.49 | 0.28 | yes | yes |
 | EFA | own | spec | 45.95 | yes | 0.54 | 0.28 | yes | yes |
 | EFA | us | realistic | 41.08 | yes | 0.43 | 0.26 | yes | yes |
 | EFA | own | realistic | 45.77 | yes | 0.49 | 0.26 | yes | yes |

@@ -7,12 +7,19 @@
     python report.py --walcl                  #   fed_easing from total Fed assets (WALCL), not WSHOSHO
     python report.py --total-return-signals   #   signals on dividend-adjusted closes, not price closes
     python report.py --sahm-lag36             #   Sahm known 36 days after the 1st, not from its publication day
+    python report.py --before-amendment-5     # the re-entry rule before Amendment 5, both parts; or one at a time:
+    python report.py --refire-on-cancel-day   #   a re-entry may fire on the session a new 20-day low cancels one
+    python report.py --fire-from-any-exposure #   a re-entry may fire when the exposure is already 100% or more
 
 Since Amendment 1 (13 December 2026) the finance flag reads the NFCI as published at the time from
 2011-05-25 on (data/vintage/NFCI.csv), and today's revised history before that date.
 Since Amendment 2 (14 December 2026) fed_easing reads WSHOSHO, the signals (trend, 20-day low, realized
 volatility, rotation, breadth) use price closes, and each Sahm value counts from its publication day.
 Returns, equity and the SPY benchmark are total-return, as before.
+Since Amendment 5 (15 December 2026) no re-entry fires on the session where a new 20-day low cancels one, and
+a re-entry fires only when the exposure before the override is below 100%. The figures of Amendment 2 as it
+stood come back with --before-amendment-5. --before-amendment-2 alone changes the three inputs only, so the
+figures from before Amendment 2 need both options.
 
 Sharpe is shown raw (as in the build record) and excess of cash (fed funds). The matched benchmarks
 are constant SPY/cash mixes at the strategy's average exposure and at its volatility.
@@ -87,14 +94,24 @@ def main():
     ap.add_argument("--sahm-lag36", action="store_true",
                     help="Sahm known 36 days after the 1st of its month (the rule before Amendment 2)")
     ap.add_argument("--before-amendment-2", action="store_true", help="the three options above together")
+    ap.add_argument("--refire-on-cancel-day", action="store_true",
+                    help="a re-entry may fire on the session a new 20-day low cancels one (before Amendment 5)")
+    ap.add_argument("--fire-from-any-exposure", action="store_true",
+                    help="a re-entry may fire when the exposure is already 100%% or more (before Amendment 5)")
+    ap.add_argument("--before-amendment-5", action="store_true", help="the two options above together")
     a = ap.parse_args()
     nfci = "revised" if a.revised_nfci else strategy.Params().nfci_source
     old = a.before_amendment_2
     fed_series = "WALCL" if a.walcl or old else RULES.fed_easing_series
     signals = "total_return" if a.total_return_signals or old else RULES.signal_prices
     sahm = "lag36" if a.sahm_lag36 or old else RULES.sahm_dates
+    before_5 = strategy.BEFORE_AMENDMENT_5
+    on_cancel_day = (before_5["reentry_on_cancel_day"] if a.refire_on_cancel_day or a.before_amendment_5
+                     else RULES.reentry_on_cancel_day)
+    fire_from = (before_5["reentry_from"] if a.fire_from_any_exposure or a.before_amendment_5
+                 else RULES.reentry_from)
     df = ref.build(final=True, calm=a.green, volexit=not a.no_volexit, nfci=nfci, fed_series=fed_series,
-                   signals=signals, sahm=sahm).loc["2005-01-01":]
+                   signals=signals, sahm=sahm, on_cancel_day=on_cancel_day, fire_from=fire_from).loc["2005-01-01":]
     idx = df.index
     dff = strategy.asof(strategy.fred_raw("DFF"), idx) / 100; rf = dff / DAYS
     spy = df["spy_ret"]
@@ -114,6 +131,11 @@ def main():
           + ("Sahm known 36 days after the 1st" if sahm == "lag36" else sahm_coverage_text())
           + ("" if (fed_series, signals, sahm) == (RULES.fed_easing_series, RULES.signal_prices, RULES.sahm_dates)
              else "  [NOT the current rules: an input from before Amendment 2]"))
+    print("re-entry: " + ("no fire on the session a new 20-day low cancels one" if on_cancel_day == "blocked"
+                          else "a fire is allowed on the session a new 20-day low cancels one")
+          + ("; fires only from an exposure below 100%" if fire_from == "cut" else "; fires from any exposure")
+          + ("" if (on_cancel_day, fire_from) == (RULES.reentry_on_cancel_day, RULES.reentry_from)
+             else "  [NOT the current rules: the re-entry rule from before Amendment 5]"))
     rows = {(nm, lab): st(r.loc[sl], rf) for nm, sl in PERIODS for lab, r in series.items()}
     print(pd.DataFrame(rows).T.round(2).to_string())
     yrs = len(df) / DAYS

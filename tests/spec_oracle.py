@@ -16,6 +16,12 @@ Amendment 2 (14 December 2026), from its text:
   Q-13 a Sahm value counts from the close of the day it was published: the day in vintage/SAHMREALTIME_dates.csv,
        or for a month before that file's first month the jobs-report day of events.json that falls in the next
        calendar month; a month in neither counts from 36 days after the 1st. sahm="lag36" is the rule before.
+Amendment 5 (15 December 2026), from its text (Q-02):
+  A  on a session where a new 20-day low cancels an active re-entry, no new re-entry fires; that session's target
+     is the exposure before the override; the next session is tested as usual. on_cancel_day="allowed" is the
+     rule before: the session that cancels is tested for a fire.
+  B  a re-entry fires only when the exposure worked out for that session before the override, after the
+     volatility exit, is below 100%. fire_from="any" is the rule before.
 """
 import datetime
 import json
@@ -141,9 +147,13 @@ def base_exposure(n, nfast, calm):
 
 
 def run(folder, calm=2.0, vol_exit=True, fed_series="WSHOSHO", price_column="Adj Close", nfci="point_in_time",
-        signal_column="Close", sahm="published"):
+        signal_column="Close", sahm="published", on_cancel_day="blocked", fire_from="cut"):
     """price_column: the closes the returns are taken from. signal_column: the closes the signals are worked
-    out on (Amendment 2: "Close"; before it "Adj Close")."""
+    out on (Amendment 2: "Close"; before it "Adj Close").
+    on_cancel_day, fire_from: the two re-entry conditions of Amendment 5; "allowed" and "any" are the pseudo-code
+    of section 4.7 as first written."""
+    if on_cancel_day not in ("blocked", "allowed") or fire_from not in ("cut", "any"):
+        raise ValueError((on_cancel_day, fire_from))
     spy_total = closes(folder, "SPY", price_column)
     days = spy_total.index
     size = len(days)
@@ -248,7 +258,7 @@ def run(folder, calm=2.0, vol_exit=True, fed_series="WSHOSHO", price_column="Adj
         yield_down = k >= 21 and dgs2.iloc[k] - dgs2.iloc[k - 21] <= -0.25
         gate = bool(c13 > 0 or (yield_down and sahm.iloc[k] < 0.30))
 
-        # 4.7, in the order of the spec's pseudo-code
+        # 4.7, in the order of the spec's pseudo-code, with the two conditions of Amendment 5
         target = base
         fired = False
         cancelled = False
@@ -261,7 +271,12 @@ def run(folder, calm=2.0, vol_exit=True, fed_series="WSHOSHO", price_column="Adj
                 left -= 1
                 target = max(base, 1.00)
                 held_by_override = True
-        if not held_by_override:
+        may_fire = not held_by_override
+        if cancelled and on_cancel_day == "blocked":
+            may_fire = False                      # Amendment 5, A
+        if fire_from == "cut" and base >= 1.00:
+            may_fire = False                      # Amendment 5, B
+        if may_fire:
             if n >= 2 and recovery >= 2 and gate:
                 left = 40
                 target = max(base, 1.00)

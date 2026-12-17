@@ -1,6 +1,6 @@
 # Q-02: the two re-entry decisions of 13 December, measured
 
-Short answer: in this history decision A moves the return by +0.01 points a year and the worst drawdown by +0.00 points, and decision B changes nothing, because no re-entry ever fired from 100% or more. No default changed. The rules are still the spec's pseudo-code (section 4.7). This note only measures the two decisions of 13 December. The owner decides.
+Short answer: in this history decision A moves the return by +0.01 points a year and the worst drawdown by +0.00 points, and decision B changes nothing, because no re-entry ever fired from 100% or more. Adopted: on 15 December 2026, after seeing these numbers, the owner ruled "Adopt A and B" (spec Amendment 5). The row "A + B" in the tables below is now the default rule. The baseline in this note is the rule before the amendment, the spec's pseudo-code (section 4.7): `python report.py --before-amendment-5`. The tables are as they were measured.
 
 Measured on 15 December 2026 with `python q02_reentry.py --markdown`. `python q02_reentry.py` prints the same tables as text.
 
@@ -14,7 +14,7 @@ A and B together: +0.01 points a year, worst drawdown +0.00 points, 32 re-entrie
 
 ## The readings that were measured
 
-Spec section 4.7 runs day by day. If a re-entry is active and the close is a new 20-day low, it is cancelled and the same day is then tested for a new fire. A fire needs 2 or more stress flags, 2 or more recovery flags and the gate. Nothing else. The code does the same (strategy.reentry_override).
+Spec section 4.7 runs day by day. If a re-entry is active and the close is a new 20-day low, it is cancelled and the same day is then tested for a new fire. A fire needs 2 or more stress flags, 2 or more recovery flags and the gate. Nothing else. This is the baseline. The code does the same with the rule before Amendment 5 (strategy.reentry_override with strategy.BEFORE_AMENDMENT_5).
 
 Reading built for A (refire_block="cancel_day" in q02_reentry.py): on a session where a new 20-day low cancelled an active re-entry, no new one fires. The target that day is the base exposure. The block lasts that one session only. The next session is tested as usual, even if it is another new low.
 

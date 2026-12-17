@@ -97,6 +97,23 @@ def test_output_matches_the_frame(good, frame):
     assert good["rules"]["calm_exposure"] == 2.0 and good["rules"]["vol_exit_on"] is True
 
 
+def test_the_tracker_runs_the_reentry_rule_of_amendment_5(synthetic_dir, good, frame):
+    """Amendment 5 (card Q-02): the output names the re-entry rule in force, the tracker's own frame follows it,
+    and the rule before it is reachable through the same Params fields."""
+    assert good["rules"]["reentry_on_cancel_day"] == "blocked" and good["rules"]["reentry_from"] == "cut"
+    assert good["rules"] == dataclasses.asdict(S.Params())
+    assert frame["reentry_fired"].any() and frame["reentry_cancelled"].any()
+    assert not (frame["reentry_fired"] & frame["reentry_cancelled"]).any()           # A
+    assert (frame.loc[frame["reentry_fired"], "base"] < 1.0).all()                   # B
+    before = dataclasses.replace(ww.PARAMS, **S.BEFORE_AMENDMENT_5)
+    status, out = run_tracker(synthetic_dir, p=before)
+    assert status == 0, out
+    assert out["rules"]["reentry_on_cancel_day"] == "allowed" and out["rules"]["reentry_from"] == "any"
+    old = tracker_frame(synthetic_dir, before)[1]
+    assert (old["reentry_fired"] & old["reentry_cancelled"]).any()
+    assert not old["target"].equals(frame["target"])
+
+
 def test_since_last_row_is_the_compounded_return_after_that_date(good, frame):
     """Section 7 step 4: new portfolio = previous x (1 + strategy_pct / 100)."""
     after = frame.loc[frame.index > pd.Timestamp(synthetic.PREV_DATE)]

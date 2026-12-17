@@ -34,6 +34,19 @@ Amendment 2 (14 December 2026, OPEN-QUESTIONS Q-01, Q-09, Q-13): three inputs ch
 With "published" a missing publication-date file is an error, and so is a month inside the table's range that
 has a value but no publication day (sahm_months_without_day): there is no silent fall-back to the fixed lag.
 
+Amendment 5 (15 December 2026, OPEN-QUESTIONS Q-02): two conditions on when a re-entry may fire (section 4.7).
+No threshold or window changed.
+  Params.reentry_on_cancel_day = "blocked"  the default (decision A): on a session where a new 20-day low cancels
+                                         an active re-entry, no new re-entry fires. That session's target is the
+                                         exposure before the override. The block lasts that one session.
+                                         "allowed" is the rule before the amendment: the session that cancels is
+                                         tested for a new fire like any other.
+  Params.reentry_from = "cut"            the default (decision B): a re-entry fires only when the exposure worked
+                                         out for that session before the override (after the volatility exit) is
+                                         below the floor of 100%. "any" is the rule before the amendment: a fire
+                                         needs the stress flags, the recovery flags and the gate, nothing else.
+BEFORE_AMENDMENT_5 holds the two earlier values: Params(**BEFORE_AMENDMENT_5) is the spec's pseudo-code.
+
     import strategy
     df = strategy.build()                      # current rules on the files in data/
     df = strategy.run(inputs, strategy.Params(calm_exposure=1.3))
@@ -77,6 +90,11 @@ SAHM_DATES_FILE = "SAHMREALTIME_dates.csv"
 SAHM_DATES_COLUMNS = ["publication_date", "observation_date"]
 EVENTS_FILE = "events.json"        # its "jobs" list: the jobs-report days, used for months before ALFRED's first
 SAHM_SOURCES = ["ALFRED", "jobs report"]
+
+# Amendment 5 (Q-02): the first value of each list is the rule in force, the second the rule before it
+REENTRY_ON_CANCEL_DAY_CHOICES = ["blocked", "allowed"]
+REENTRY_FROM_CHOICES = ["cut", "any"]
+BEFORE_AMENDMENT_5 = dict(reentry_on_cancel_day="allowed", reentry_from="any")
 
 # Calendar days from the observation date until the value is public.
 FRED_LAG_DAYS = {"BAA10Y": 1, "NFCI": 5, "VIXCLS": 1, "DFF": 1, "DGS2": 1, "SAHMREALTIME": 36,
@@ -138,6 +156,8 @@ class Params:
     override_days: int = 40
     override_low_window: int = 20
     override_floor: float = 1.00
+    reentry_on_cancel_day: str = "blocked"  # Amendment 5 (Q-02 A): no fire on the session a new low cancels one; "allowed" = before
+    reentry_from: str = "cut"               # Amendment 5 (Q-02 B): fire only from an exposure below the floor; "any" = before
     # 4.8 execution and P&L
     execution_lag: int = 2
     margin_spread: float = 0.015
@@ -288,7 +308,18 @@ def new_low(spy, p):
 def reentry_override(base, n, recovery_count, gate, low, p):
     """Day-by-day override. Returns a DataFrame: target, override_days_left, reentry_fired, reentry_cancelled.
 
-    override_days_left is 41 on the day a re-entry fires and counts down to 1 on its last day."""
+    override_days_left is 41 on the day a re-entry fires and counts down to 1 on its last day.
+
+    Amendment 5: with p.reentry_on_cancel_day "blocked" a session that cancels a re-entry cannot fire a new one,
+    and with p.reentry_from "cut" a fire needs the base exposure of that session to be below the floor.
+    With "allowed" and "any" this is the pseudo-code of spec section 4.7 as first written."""
+    if p.reentry_on_cancel_day not in REENTRY_ON_CANCEL_DAY_CHOICES:
+        raise ValueError(f"reentry_on_cancel_day must be one of {REENTRY_ON_CANCEL_DAY_CHOICES}, "
+                         f"not {p.reentry_on_cancel_day!r}")
+    if p.reentry_from not in REENTRY_FROM_CHOICES:
+        raise ValueError(f"reentry_from must be one of {REENTRY_FROM_CHOICES}, not {p.reentry_from!r}")
+    no_fire_on_cancel = p.reentry_on_cancel_day == "blocked"
+    only_from_cut = p.reentry_from == "cut"
     size = len(base)
     target = base.values.copy()
     days_left = np.zeros(size, int)
@@ -304,12 +335,16 @@ def reentry_override(base, n, recovery_count, gate, low, p):
             if low_v[k]:
                 left = 0
                 cancelled[k] = True
+                if no_fire_on_cancel:
+                    continue                 # decision A: the target stays the base exposure of this session
             else:
                 left -= 1
                 target[k] = max(target[k], p.override_floor)
                 days_left[k] = left + 1
                 continue
         if n_v[k] >= p.override_min_stress and count_v[k] >= p.override_min_recovery and gate_v[k]:
+            if only_from_cut and not target[k] < p.override_floor:
+                continue                     # decision B: target[k] is still the base exposure here
             left = p.override_days
             target[k] = max(target[k], p.override_floor)
             days_left[k] = p.override_days + 1

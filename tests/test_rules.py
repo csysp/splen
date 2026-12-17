@@ -67,6 +67,7 @@ def test_params_are_the_spec_numbers():
         gate_yield_drop=-0.25, gate_yield_window=21, gate_sahm_max=0.30, gate_yield_leg_on=True,
         sahm_dates="published", signal_prices="price",     # Amendment 2, Q-13 and Q-09
         override_min_stress=2, override_min_recovery=2, override_days=40, override_low_window=20, override_floor=1.00,
+        reentry_on_cancel_day="blocked", reentry_from="cut",    # Amendment 5 (15 December 2026), Q-02 A and B
         execution_lag=2, margin_spread=0.015, cost=0.0002)
     assert dataclasses.asdict(S.Params()) == expected
 
@@ -408,7 +409,10 @@ def test_yield_window_is_21_days():
 
 
 # ------------------------------------------------------------------ 4.7 re-entry override
-def override(base, fire_days=(), low_days=(), n=None, recovery=None, gate=None, size=120):
+BEFORE_5 = S.Params(reentry_on_cancel_day="allowed", reentry_from="any")    # the pseudo-code of section 4.7
+
+
+def override(base, fire_days=(), low_days=(), n=None, recovery=None, gate=None, size=120, p=P):
     """Run the override on hand-made days. fire_days are days where all three fire conditions hold."""
     idx = days(size)
     base = pd.Series(base, idx) if np.ndim(base) else pd.Series(float(base), idx)
@@ -419,7 +423,7 @@ def override(base, fire_days=(), low_days=(), n=None, recovery=None, gate=None, 
     gate = pd.Series(cond, idx) if gate is None else pd.Series(gate, idx)
     low = np.zeros(size, bool)
     low[list(low_days)] = True
-    return S.reentry_override(base, n, recovery, gate, pd.Series(low, idx), P).reset_index(drop=True)
+    return S.reentry_override(base, n, recovery, gate, pd.Series(low, idx), p).reset_index(drop=True)
 
 
 def test_override_holds_100_for_the_fire_day_and_40_more():
@@ -477,13 +481,36 @@ def test_new_low_without_an_override_does_nothing():
     assert (out["target"].iloc[30:71] == 1.0).all()
 
 
-def test_cancel_and_fire_on_the_same_day():
-    """Q-02 default: the spec's pseudo-code. A day that cancels may fire again if the conditions hold."""
+def test_no_fire_on_the_day_a_new_low_cancels():
+    """Amendment 5, decision A: the session that cancels does not fire, and takes the exposure before the
+    override. The block lasts that one session."""
     out = override(0.5, fire_days=[5, 20], low_days=[20])
+    assert bool(out["reentry_cancelled"].iloc[20]) and not bool(out["reentry_fired"].iloc[20])
+    assert list(out.index[out["reentry_fired"]]) == [5]
+    assert out["override_days_left"].iloc[20] == 0
+    assert (out["target"].iloc[5:20] == 1.0).all()
+    assert (out["target"].iloc[20:] == 0.5).all()
+    assert override(0.0, fire_days=[5, 20], low_days=[20])["target"].iloc[20] == 0.0
+    # the next session is tested as usual, even when it is another new low
+    out = override(0.5, fire_days=[5, 20, 21], low_days=[20, 21])
+    assert list(out.index[out["reentry_fired"]]) == [5, 21] and list(out.index[out["reentry_cancelled"]]) == [20]
+    assert out["target"].iloc[20] == 0.5 and (out["target"].iloc[21:62] == 1.0).all() and out["target"].iloc[62] == 0.5
+    # a new low that cancels nothing does not block a fire
+    out = override(0.5, fire_days=[30], low_days=[30])
+    assert list(out.index[out["reentry_fired"]]) == [30] and not out["reentry_cancelled"].any()
+
+
+def test_cancel_and_fire_on_the_same_day_before_amendment_5():
+    """The spec's pseudo-code, still reachable: a day that cancels may fire again if the conditions hold."""
+    out = override(0.5, fire_days=[5, 20], low_days=[20], p=BEFORE_5)
     assert bool(out["reentry_cancelled"].iloc[20]) and bool(out["reentry_fired"].iloc[20])
     assert out["override_days_left"].iloc[20] == 41
     assert (out["target"].iloc[5:61] == 1.0).all()       # the new one runs 41 days from day 20
     assert out["target"].iloc[61] == 0.5
+    only_a = override(0.5, fire_days=[5, 20], low_days=[20], p=S.Params(reentry_from="any"))
+    assert list(only_a.index[only_a["reentry_fired"]]) == [5]
+    only_b = override(0.5, fire_days=[5, 20], low_days=[20], p=S.Params(reentry_on_cancel_day="allowed"))
+    assert only_b.equals(out)
 
 
 def test_conditions_during_an_override_do_not_extend_it():
@@ -499,13 +526,47 @@ def test_a_new_override_can_fire_the_day_after_one_ends():
     assert out["target"].iloc[87] == 0.5
 
 
-def test_fire_does_not_need_a_cut_position():
-    """Q-02 default: a fire needs two flags, not an exposure below 100% (two slow flags leave base at 100%)."""
-    out = override(1.0, fire_days=[5])
+@pytest.mark.parametrize("exposure, fires", [(0.0, True), (0.5, True), (0.99, True), (1.0, False), (2.0, False)])
+def test_fire_needs_a_cut_position(exposure, fires):
+    """Amendment 5, decision B: a fire needs the exposure before the override to be below 100%."""
+    out = override(exposure, fire_days=[5])
+    assert bool(out["reentry_fired"].iloc[5]) == fires and out["reentry_fired"].sum() == int(fires)
+    assert out["target"].iloc[5] == max(exposure, 1.0)
+    assert (out["override_days_left"] > 0).sum() == (41 if fires else 0)
+
+
+def test_no_fire_from_100_leaves_later_cuts_in_force():
+    """Amendment 5, decision B: two slow flags leave the base at 100%; no fire, so a later cut or volatility
+    exit acts. The exposure is the one of the fire session itself, not of the sessions before."""
+    base = np.full(120, 1.0)
+    base[10:15] = 0.0
+    out = override(base, fire_days=[5])
+    assert not out["reentry_fired"].any() and (out["target"].values == base).all()
+    base = np.full(120, 1.0)
+    base[5:] = 0.5                                       # 100% before, 50% on the day: fires
+    assert list(np.flatnonzero(override(base, fire_days=[5])["reentry_fired"])) == [5]
+    base = np.full(120, 0.5)
+    base[5] = 1.0                                        # 50% before, 100% on the day: no fire
+    assert not override(base, fire_days=[5])["reentry_fired"].any()
+
+
+def test_fire_does_not_need_a_cut_position_before_amendment_5():
+    """The spec's pseudo-code, still reachable: a fire needs two flags, not an exposure below 100%."""
+    out = override(1.0, fire_days=[5], p=BEFORE_5)
     assert bool(out["reentry_fired"].iloc[5])
     base = np.full(120, 1.0)
     base[10:15] = 0.0                                    # a later cut or volatility exit is blocked
-    assert (override(base, fire_days=[5])["target"].iloc[10:15] == 1.0).all()
+    assert (override(base, fire_days=[5], p=BEFORE_5)["target"].iloc[10:15] == 1.0).all()
+    assert (override(base, fire_days=[5], p=S.Params(reentry_on_cancel_day="allowed"))["target"].iloc[10:15] == 0.0).all()
+
+
+def test_the_rule_before_amendment_5_is_a_named_switch():
+    assert S.BEFORE_AMENDMENT_5 == dict(reentry_on_cancel_day="allowed", reentry_from="any")
+    assert S.REENTRY_ON_CANCEL_DAY_CHOICES == ["blocked", "allowed"] and S.REENTRY_FROM_CHOICES == ["cut", "any"]
+    assert S.Params(**S.BEFORE_AMENDMENT_5) == BEFORE_5 != P
+    for bad in [dict(reentry_on_cancel_day="off"), dict(reentry_from="held"), dict(reentry_from=True)]:
+        with pytest.raises(ValueError):
+            override(0.5, fire_days=[5], p=S.Params(**bad))
 
 
 def test_new_low_definition():

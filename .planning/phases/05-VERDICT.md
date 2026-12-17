@@ -214,3 +214,49 @@ This note was added on 15 December 2026. Nothing above it was changed.
 - **Q-29.** Default accepted: C10 passes as worded, and the October 1987 replay is reported beside it.
 - **Q-30.** The candidate "increases wait 5 closes" is dropped. No further work.
 - **Q-31.** No paid dividend source. The owner states that Alpha Vantage's free dividend data matches Twelve Data on every date checked from 1999 on, and that the dividends for 1996 to 1998 are estimated. Nothing before 1999 is cross-checked here, and the owner's statement was not verified here. Two results above start before 1999 and carry that flag: criterion C6 (1994 to 2004) and the C10 tail tests (SPY from 1993, the VFINX fund from 1980, October 1987). Their results files `05-history.md` and `05-tail-and-open-items.md` were made again on 15 December 2026 with the flag printed. No number changed.
+
+## Re-run on the 15 December baseline (Amendment 5)
+
+**No criterion changes standing. The verdict stays REDUCE, by the same two rules.**
+
+Written 15 December 2026. Nothing above this section was changed.
+
+- Baseline now: the rules after Amendment 5 of 15 December 2026 (card Q-02, "Adopt A and B"). No re-entry fires on the session where a new 20-day low cancels one. A re-entry fires only from an exposure below 100%. Spec account: 14.83% a year, worst drawdown −22.16% (`python report.py`). It was 14.82% and −22.16%. The target differs on 4 sessions (23 and 27 February and 8 July 2009, 26 June 2020).
+- All five modules were run again with `--markdown` on 15 December 2026, same methods, seeds and grids. Source of every "new" number below: the five results files as they now stand. The files measured on the Amendment 2 baseline are in git history (commit d615239). "Old" below is the "new" column of the section above.
+- Each module was run once. A second run to confirm the files was not made.
+- The lines of `05-CRITERIA.md` are applied as written. The readings are the ones the verdict above used.
+- One method note. The random re-entry placebo of C5 keeps rule A (a day whose low cancels a placebo re-entry does not fire). It does not apply rule B to the placebo days, because the placebo picks the days: the "any day" family, which is C5 as worded, puts fires on days at 100% or more. The number of fires to match is now 32, not 34.
+
+### Criteria table, old and new
+
+Period 3 January 2005 to 11 December 2026 unless a row says otherwise. "Changed" means the standing changed, not the number.
+
+| # | Old result (Amendment 2) | New result (Amendment 5) | Standing | Changed |
+| --- | --- | --- | --- | --- |
+| C1 | 4.78% to 6.08% spec. Realistic: 9.06% and 9.50% at blocks 10 and 21; 10.49%, 11.21%, 11.46% at blocks 63, 126, 252 | 4.75% to 6.07% spec. Realistic: 9.07% and 9.50% at blocks 10 and 21; 10.51%, 11.27%, 11.56% at blocks 63, 126, 252 | Pass on the spec account. Between the lines on the realistic account at blocks 63 and longer | No |
+| C2 | Block 10: 83.4% spec, 82.5% realistic; 21: 87.1%, 85.9%; 63: 91.1%, 89.9% (on the line); 126: 92.7%, 91.6%; 252: 94.2%, 93.3% | Block 10: 83.56%, 82.71%; 21: 87.29%, 86.15%; 63: 91.22%, 90.04% (on the line); 126: 92.74%, 91.63%; 252: 94.21%, 93.29% | Not a pass (no block length named) | No |
+| C3 | 60 of 60 moves kept. Largest lead lost 19.0% spec, 24.4% realistic. Best by Sharpe: 13 strictly, 16 of 33 with ties (16 of the 30 that move, 53%). By drawdown: 6 strictly, 24 of 33 with ties (21 realistic) | 60 of 60 kept. Largest lead lost 19.0%, 24.4%. Best by Sharpe: 11 strictly, 14 of 33 with ties (14 of the 30 that move, 47%). By drawdown: 6 strictly, 24 of 33 with ties (21 realistic) | Not a pass (fail clause not measurable as written). Fewer readings are over half: now only the ones that judge "best" by drawdown with ties | No |
+| C4 | Worst family 96.2% on 1,000 draws; the same family on every offset 94.60% spec, 94.76% realistic; pooled 98.77% | Worst family 96.3% on 1,000 draws; the same family on every offset 94.64% spec, 94.80% realistic; pooled 98.79% spec, 98.78% realistic | Pass on the random draws. Between the lines on the every-offset count, by 0.36 points (line 95%) | No |
+| C5 | Any day: Sharpe 99.7% spec, 99.8% realistic; return 100.0%; drawdown 85.2% spec, 92.4% realistic | Any day: Sharpe 99.7% spec, 99.8% realistic; return 100.0%; drawdown 85.1% spec, 92.6% realistic | Not a pass (no metric named; drawdown between the lines on the spec account) | No |
+| C6 | +2.91 points a year over SPY, drawdown −25.81% against −47.52% | The same. No session before 2005 changes under Amendment 5 | Pass | No |
+| C7 | Cut 61.4%, 42.2%, 38.0%; Sharpe 0.76, 0.81, 0.48 against 0.47, 0.63, 0.28 | Cut 61.4%, 42.2%, 38.0%; Sharpe 0.77, 0.81, 0.49 against 0.47, 0.63, 0.28 | Pass, 3 of 3 | No |
+| C8 | 13.68% against 10.01%, lead +3.67; drawdown −24.86% | 13.57% against 10.01%, lead +3.56; drawdown −25.19% | Pass | No |
+| C9 | 0.7520 / 0.7477 / 0.7160 at 100% / 130% / 200%; 200% is 0.0360 below the best (100%); drawdown 1.31 points deeper | 0.7524 / 0.7480 / 0.7162; 200% is 0.0362 below the best (100%); drawdown 1.31 points deeper | Between the lines: outside the 0.03 pass line by 0.0062, inside the 0.05 fail line | No |
+| C10 | One day: equity 37.1% of the position. Five days: 28.1% realistic, 27.1% spec. Forced sales 0 of 7 | The same. Sections 1 to 9 of `05-tail-and-open-items.md` differ only in the line that names the baseline | Pass as worded | No |
+
+- The decision rule reads as in the section above: reduce, by "C1 or C4 is between the lines" and by "three or more of C2, C3, C5, C6, C7, C8 are not passes".
+- Removal candidates: none of 16, on either account. Closest is still the credit_turn recovery flag (+0.31 points return, +1.44 points drawdown, spec account).
+- Section 9 items: 36 variants, one candidate, the same one ("increases wait 5 closes": +0.078 Sharpe and +0.40 drawdown points on the spec account, +0.101 and +2.27 on the realistic account). The owner dropped it on 15 December 2026 (card Q-30).
+
+### What moved most
+
+- **One session late costs more.** A cuts to 50% for one session on the four days. Traded one session late, that cut lands a day late. C8: the lead over SPY is 3.56 points a year, down from 3.67, and the drawdown is −25.19%, from −24.86%. Both stay inside the pass lines (2 points, −30%). The pessimistic account of `honest.py` (one session late, 10 bp, margin at fed funds + 3.5%) returns 12.13% a year with a worst drawdown of −25.63%. Under the rule before Amendment 5 it was 12.24% and −25.23% (`tests/test_honest.py` pins both).
+- **The step "2 recovery flags needed, lowered to 1" is much milder.** In `05-params.md`, readings C and D of C3, that one move lost 42.5% of the lead on the spec account and 53.8% on the realistic account. It now loses 23.0% and 29.8%. No single move loses more than half the lead in any reading now. Before, readings C and D did on the realistic account. This does not change C3's standing: the verdict read C3 on reading A, and the fail clause is still not measurable as written.
+- **Pairs (not part of C3):** corners kept 1,736 of 1,740 on the spec account as before, 1,737 on the realistic account (was 1,736).
+- **Cap table** (`05-ablation.md` section 3, realistic account): 200% 13.23% a year, Sharpe 0.72, −22.63%; 130% 11.69%, 0.75, −21.41%; 100% 10.93%, 0.75, −21.32%. Only the 130% return moves, by 0.01.
+
+### Not run, not checked
+
+- The table "Limits, old and new" of the section above was not restated. Its sources are sections 2, 5 and 8 of `05-bootstrap.md`, which were run again and are on file.
+- The re-run was not recomputed by an independent checker, and not run a second time.
+- The owner's decision on card Q-27 (no blanket cap) and the rulings of 15 December 2026 above are not changed by this section.

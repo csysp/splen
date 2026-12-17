@@ -1,8 +1,12 @@
-"""Q-02: the owner's two re-entry decisions of 13 December 2026, measured against the current rules.
+"""Q-02: the owner's two re-entry decisions of 13 December 2026, measured against the rule before them.
 
-Measurement only. Nothing here changes a default or a rule: strategy.py is not touched and has no switch for
-these decisions. This module has its own copy of the day-by-day loop of spec section 4.7 (reentry_override
-below). With both switches "off" the copy equals strategy.reentry_override (tests/test_q02_reentry.py).
+Adopted: on 15 December 2026, after seeing these numbers, the owner ruled "Adopt A and B" (spec Amendment 5).
+The case "A + B" below is now the default rule, strategy.Params(). The "baseline" of this module stays the
+rule before the amendment, the spec's pseudo-code: strategy.Params(**strategy.BEFORE_AMENDMENT_5).
+
+Measurement only. This module has its own copy of the day-by-day loop of spec section 4.7 (reentry_override
+below). With both switches "off" the copy equals strategy.reentry_override under the rule before Amendment 5,
+and with refire_block="cancel_day" and fire_from_cut="base" it equals the default (tests/test_q02_reentry.py).
 
   A  no re-entry fires on a session where a new 20-day low cancelled an active one
      (refire_block="cancel_day"; the block ends with that session)
@@ -27,6 +31,7 @@ import report
 import strategy
 
 RULES = strategy.Params()
+ADOPTED = "15 December 2026"                 # the owner's ruling "Adopt A and B", spec Amendment 5
 # The switches of the measurement copy of the override. The first value is the spec's pseudo-code, the second
 # is the reading built for the decision, the others are other readings kept for the comparison table.
 #   refire_block   "cancel_day"       no fire on the session where a new 20-day low cancelled an active re-entry;
@@ -119,10 +124,11 @@ def reentry_override(base, n, recovery_count, gate, low, p, refire_block="off", 
 
 
 def variant_frame(market, refire_block="off", fire_from_cut="off"):
-    """The baseline frame of strategy.run with the override run again under the switches.
+    """The frame of strategy.run with the override run again under the switches.
 
     Everything before the override (flags, base exposure, recovery flags, gate, new 20-day low) is taken
-    from the baseline run. The target, the held position and the section 4.8 return are worked out again
+    from the run of the rules in force; none of it depends on the override. With both switches "off" the
+    result is the run of the rule before Amendment 5. The target, the held position and the section 4.8 return are worked out again
     with strategy's own functions."""
     p = RULES
     inp = market.inputs
@@ -297,8 +303,10 @@ def answer(market, frames, returns):
         f"a year and the worst drawdown by {whole(spec, A, 'd drawdown'):+.2f} points, and decision B "
         + ("changes nothing, because no re-entry ever fired from 100% or more. " if never else
            f"blocks {int(fires['B blocks'].sum())} re-entries. ")
-        + "No default changed. The rules are still the spec's pseudo-code (section 4.7). This note only "
-          "measures the two decisions of 13 December. The owner decides.",
+        + f"Adopted: on {ADOPTED}, after seeing these numbers, the owner ruled \"Adopt A and B\" (spec "
+          f"Amendment 5). The row \"{AB}\" in the tables below is now the default rule. The baseline in this "
+          "note is the rule before the amendment, the spec's pseudo-code (section 4.7): "
+          "`python report.py --before-amendment-5`. The tables are as they were measured.",
         f"Measured on {MEASURED} with `python q02_reentry.py --markdown`. `python q02_reentry.py` prints the "
         f"same tables as text.",
         f"Baseline on {len(market.index)} sessions, {market.index[0].date()} to {market.index[-1].date()}: "
@@ -330,7 +338,8 @@ def answer(market, frames, returns):
 READINGS = [
     "Spec section 4.7 runs day by day. If a re-entry is active and the close is a new 20-day low, it is "
     "cancelled and the same day is then tested for a new fire. A fire needs 2 or more stress flags, 2 or more "
-    "recovery flags and the gate. Nothing else. The code does the same (strategy.reentry_override).",
+    "recovery flags and the gate. Nothing else. This is the baseline. The code does the same with the rule "
+    "before Amendment 5 (strategy.reentry_override with strategy.BEFORE_AMENDMENT_5).",
     "Reading built for A (refire_block=\"cancel_day\" in q02_reentry.py): on a session where a new 20-day low cancelled an active "
     "re-entry, no new one fires. The target that day is the base exposure. The block lasts that one session "
     "only. The next session is tested as usual, even if it is another new low.",
@@ -414,7 +423,7 @@ def render_markdown(parts):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Q-02: the two re-entry decisions, measured. No default changes.")
+    ap = argparse.ArgumentParser(description="Q-02: the two re-entry decisions, measured against the rule before Amendment 5.")
     ap.add_argument("--markdown", action="store_true", help="print the markdown document")
     ap.add_argument("--data-dir", default=strategy.DATA_DIR)
     a = ap.parse_args()

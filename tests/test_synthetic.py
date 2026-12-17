@@ -103,6 +103,23 @@ def test_strategy_matches_the_spec_oracle_with_inputs_from_before_amendment_2(sy
     assert_matches_oracle(synthetic_dir, 2.0, True, series, signals=signals, sahm=sahm)
 
 
+@pytest.mark.parametrize("on_cancel_day, fire_from", [("allowed", "any"), ("allowed", "cut"), ("blocked", "any")])
+def test_strategy_matches_the_spec_oracle_with_the_reentry_rule_from_before_amendment_5(synthetic_dir, on_cancel_day,
+                                                                                        fire_from):
+    """Amendment 5: the two re-entry conditions, each switched back, against the oracle's own switches."""
+    assert_matches_oracle(synthetic_dir, 2.0, True, "WSHOSHO", on_cancel_day=on_cancel_day, fire_from=fire_from)
+
+
+def test_the_cancel_day_block_matters_on_this_data(synthetic_dir, synthetic_frame):
+    """Amendment 5, decision A changes the run here, so a mix-up would be seen. The default never cancels and
+    fires on one day and never fires from 100% or more."""
+    before = S.build(S.Params(**S.BEFORE_AMENDMENT_5), synthetic_dir)
+    assert (before["reentry_fired"] & before["reentry_cancelled"]).sum() >= 1
+    assert not before["target"].equals(synthetic_frame["target"])
+    assert not (synthetic_frame["reentry_fired"] & synthetic_frame["reentry_cancelled"]).any()
+    assert (synthetic_frame.loc[synthetic_frame["reentry_fired"], "base"] < 1.0).all()
+
+
 def test_price_basis_and_sahm_days_matter_on_this_data(synthetic_dir, synthetic_frame):
     """Q-09 and Q-13: each of the two inputs changes the result here, so a mix-up would be seen."""
     adjusted = S.build(S.Params(signal_prices="total_return"), synthetic_dir)

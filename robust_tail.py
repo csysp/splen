@@ -1886,7 +1886,8 @@ def sections(ctx, results, draws=DRAWS, seed=SEED):
         "`05-CRITERIA.md`. This file gives no overall verdict.",
         "Baseline: spec section 4 rules with the finance flag from the NFCI as published (Amendment 1) and the "
         "three inputs of Amendment 2 (fed_easing reads WSHOSHO, the price rules read price closes, Sahm counts "
-        "from its publication day), 200% when no flag is on, volatility exit on.",
+        "from its publication day) and the re-entry rule of Amendment 5 (no re-entry on the session where a new 20-day low cancels one; a re-entry only from an exposure below 100%), "
+        "200% when no flag is on, volatility exit on.",
         "The section 9 cues that are not rules of section 4 are as they were: the near-high cue and the RSP / SPY "
         "cue read dividend-adjusted closes.",
         f"Backtest period unless a table says otherwise: {market.index[0].date()} to {market.index[-1].date()}, "

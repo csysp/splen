@@ -176,6 +176,83 @@ Each item gives the ruling first. A sentence that starts with "Built, not ruled"
 - **Revenue look-back, wording (Q-34).** The owner's wording: the report dated 84 days earlier, or the nearest earlier report within 14 days if that one is missing. Amendment 3 has the same window (84 to 98 days). Two details of Amendment 3 are not in the wording: the days are counted between the Fridays of the two weeks, and a report that leaves out the year is passed over like a missing one. Read without them, 7 of the 277 known readings on file would be unknown (2 without the first detail, 5 without the second) and no reading known both ways would change `revenue_raised` (counted on 15 December 2026). Not ruled: the code was left as Amendment 3 says.
 - **`macro5.py` (Q-32).** The five-level gauge no longer applies revenue caps. Its `rev` argument is ignored, as D16 requires. The file is still context only and is not used by the tracker.
 
+## Amendment 5 (15 December 2026): two conditions on when a re-entry may fire
+
+Decided by the owner on 15 December 2026: "Adopt A and B" (card Q-02 in `.planning/OPEN-QUESTIONS.md`). The owner ruled after seeing the measurement in `.planning/phases/Q-02-REENTRY-DECISIONS.md`. The text below the amendment blocks is unchanged. Where section 4.7 disagrees with this block, this block wins. Amendments 1 to 4 stay in force. No threshold or window changes. Amendment 4 says that a correction of one of its "Built, not ruled" items goes in Amendment 5. This block took that number, so such a correction goes in the next amendment after this one.
+
+**The two rules**
+
+- **A. No re-entry on the day one is cancelled.** A new 20-day low cancels an active re-entry, as before. On that session no new re-entry fires, even if every fire condition holds. The target for that session is the exposure before the override (sections 4.3 and 4.4). The block lasts that one session. The next session is tested as usual, even if it is another new low. A new low on a day with no active re-entry blocks nothing.
+- **B. A re-entry fires only from a cut position.** A re-entry fires only when the exposure worked out for that session before the override is below 100%. That exposure is the result of sections 4.3 and 4.4, so it is taken after the volatility exit. With an exposure of 100% or more there is no fire, and so no 41 sessions in which a later cut or the volatility exit is blocked.
+- The Q-06 ruling of Amendment 4 stands: a re-entry may fire while the volatility exit is on. The exposure before the override is then 0%, which is below 100%.
+- Everything else in section 4.7 is unchanged: the fire conditions (2 or more stress flags, 2 or more recovery flags, the gate), the 40 days after the fire day, the floor of 100% and the cancel on a new 20-day low.
+
+**Section 4.7 with both rules** (read this where the body's pseudo-code differs)
+
+```
+left = 0
+for each day k:
+    target[k] = base[k]
+    if left > 0:
+        if SPY_close[k] <= min(SPY_close, 20 days incl. k):   # new 20-day low
+            left = 0  → cancelled; no fire on day k (A); go to the next day
+        else:
+            left -= 1; target[k] = max(base[k], 1.00); go to the next day
+    if n[k] >= 2 and count(recovery flags[k]) >= 2 and gate[k] and base[k] < 1.00:   # base below 100% (B)
+        left = 40; target[k] = 1.00                            # fired
+```
+
+**Measured effect** (3 January 2005 to 11 December 2026, 5,521 sessions; current rules; measured on 15 December 2026)
+
+| | Before this amendment | With A and B |
+|---|---|---|
+| Return a year | 14.82% | **14.83%** |
+| Volatility | 17.11% | 17.11% |
+| Sharpe above cash | 0.78 | 0.78 |
+| Max drawdown | −22.16% | **−22.16%** |
+| Re-entry fires | 34 | 32 |
+| Re-entry cancels | 20 | 18 |
+| Cancel and fire on the same day | 5 | 0 |
+| Realistic margin account: return a year | 13.23% | 13.23% |
+| Realistic margin account: max drawdown | −22.63% | −22.63% |
+
+- The target differs on 4 sessions: 23 February, 27 February and 8 July 2009, and 26 June 2020. On each the old rule gave 100% and the new rule gives 50%. No session before 2005 differs.
+- The fifth same-day pair of Amendment 2 (2 March 2009) is no longer a pair. Under A the re-entry of 27 February does not fire, so nothing is active on 2 March and the fire that day is a plain fire.
+- A does all of it. B changes nothing in this history: no re-entry ever fired from an exposure of 100% or more. B is a guard for live trading.
+- Years that move: 2009 is 48.3% (was 47.1%) and 2020 is 44.7% (was 45.6%). No other year moves at one decimal.
+- Exposure changes: 26.0 a year (was 25.7).
+- Commands: `python report.py` prints the right-hand column, `python report.py --before-amendment-5` the left-hand one. `python q02_reentry.py` prints both and the realistic account (its "baseline" is the left-hand column and its "A + B" the right-hand one).
+
+**Section 6 restated** (same period and data as the Amendment 2 table; `python report.py` and its `--green 1.3` and `--no-volexit` options)
+
+| Version | Return/yr: Amendment 2 | Return/yr: Amendment 5 | 2015 to 2025: Amendment 2 | 2015 to 2025: Amendment 5 | Sharpe 2005-17 / 2018-26: Amendment 2 | Sharpe 2005-17 / 2018-26: Amendment 5 | Max drawdown: Amendment 2 | Max drawdown: Amendment 5 |
+|---|---|---|---|---|---|---|---|---|
+| **Current: 200% + volatility exit** | 14.82% | **14.83%** | 14.75% | **14.68%** | 0.82 / 1.00 | **0.82 / 1.00** | −22.16% | **−22.16%** |
+| 200%, no volatility exit | 13.98% | 13.99% | 15.40% | 15.34% | 0.74 / 0.99 | 0.74 / 0.99 | −28.50% | −28.50% |
+| 130% + volatility exit | 12.51% | 12.52% | 13.04% | 12.97% | 0.84 / 1.07 | 0.85 / 1.07 | −20.91% | −20.91% |
+| 130%, no volatility exit | 12.05% | 12.06% | 13.86% | 13.80% | 0.76 / 1.08 | 0.77 / 1.07 | −21.46% | −21.46% |
+
+- From 25 May 2011 only: 14.75% a year (was 14.80%) and −22.16%.
+- The table is pinned by `tests/test_real_data.py`.
+
+**Paper run and state**
+
+- The paper run from 1 June 2026 does not move: $99,437 on 11 December 2026. None of the 4 sessions is in 2026.
+- State at close 2026-12-11 is unchanged: target 100%, no order, re-entry fired 30 November 2026 and active with 32 sessions left.
+
+**How the earlier rule stays reachable**
+
+- `strategy.Params()` is the rule in force. It has two new fields: `reentry_on_cancel_day="blocked"` (A) and `reentry_from="cut"` (B).
+- The rule before this amendment is `strategy.Params(**strategy.BEFORE_AMENDMENT_5)`, which sets them to `"allowed"` and `"any"`. On the command line: `python report.py --before-amendment-5`, or one part at a time with `--refire-on-cancel-day` and `--fire-from-any-exposure`.
+- The Amendment 2 figures (14.82%, 34 fires) reproduce with `--before-amendment-5`. The Amendment 1 figures need `--before-amendment-2 --before-amendment-5`, and section 6 as first written needs `--revised-nfci` as well. In those two older sets the two rules change no session's target (checked on 15 December 2026 with `ref.build`).
+- The tracker (`weekly_watch.py`) runs the same rule. Its output lists both fields under `rules`.
+
+**What was checked** (15 December 2026)
+
+- The default gives the same target, fires and cancels on every session since 29 January 1993 as the case "A + B" of `q02_reentry.py`, which has its own copy of the loop, and as `tests/spec_oracle.py`, which was changed from this text on its own.
+- The tracker's rule run, cut at each of the 4 sessions, gives the backtest's target (50%). For the three sessions of 2009 this needs the NFCI rule from before Amendment 1, because no release as published exists before May 2011. The tracker replayed at each of the last 60 closes (18 September to 11 December 2026) gives the backtest's target on every one.
+- Section 10: the figures to reproduce are now 14.83% a year, −22.16% and $99,437.
+
 ---
 
 ## 1. Summary of decisions
