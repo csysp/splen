@@ -19,7 +19,8 @@ What it does not do: it does not download anything, it does not write the ledger
 python daily_run.py first and the recap again (SATURDAY_TASK_PROMPT.md).
 
 Exit status: 0 when the recap was made from a ledger that verifies. 2 when the ledger is damaged or cannot be
-read; the output is then still valid JSON and carries the alert "ledger_verify_failed".
+read; the output is then still valid JSON and carries the alert "ledger_verify_failed". 2 also for any other
+failure; the output is then valid JSON with the alert "recap_failed".
 """
 import argparse
 import datetime
@@ -71,10 +72,10 @@ def revenue_line(revenue):
             f"EPS {'not known' if eps is None else f'{eps:.1f}%'}")
 
 
-def shown(items, limit=LISTED):
+def shown(items, limit=LISTED, sep="; "):
     """'a; b; c and 2 more'."""
     items = list(items)
-    return "; ".join(items[:limit]) + (f" and {len(items) - limit} more" if len(items) > limit else "")
+    return sep.join(items[:limit]) + (f" and {len(items) - limit} more" if len(items) > limit else "")
 
 
 def short(text, words=REASON_WORDS):
@@ -98,6 +99,8 @@ def build(records, today, week_of=None, mode=L.LIVE, start=None):
     last_closed = str(WW.last_session(today, False).date())
     days = week_days(last_closed if week_of is None else week_of)
     calendar = set(L.sessions(days[0], days[-1]))
+    # the record as it stood at the end of the week: a recap of a past week does not read later closes
+    records = [r for r in records if (r.get("close") or "") <= days[-1]]
     runs = L.effective_runs(records, mode)
     by_close = L.runs_by_close(records, mode)
     if start is None:
@@ -169,7 +172,8 @@ def build(records, today, week_of=None, mode=L.LIVE, start=None):
     if daily is not None:
         table = daily["table"]
         part = table[[d in days for d in table.index]]
-        closed = [d for d in days if d in calendar and d <= last_closed]
+        # the start close itself is not a session of the live return: its return belongs to the replay before it
+        closed = [d for d in days if d in calendar and start < d <= last_closed]
         week_return = {"sessions_in_the_return": len(part), "sessions_closed_this_week": len(closed),
                        "sessions_not_in_the_return": [d for d in closed if d not in part.index],
                        "strategy_pct": compound(part["spec"]) if len(part) else None,
@@ -181,6 +185,8 @@ def build(records, today, week_of=None, mode=L.LIVE, start=None):
 
     latest_close = max((c for c, r in good if c <= days[-1]), default=None)
     latest = None
+    check = None if latest_close is None or mode != L.LIVE else L.position_check(records, latest_close, mode)
+    unconfirmed = check is not None and not check["confirmed"]
     if latest_close is not None:
         record = runs[latest_close]
         signal, context, tracker = record["signal"], record.get("context") or {}, record.get("tracker") or {}
@@ -195,7 +201,7 @@ def build(records, today, week_of=None, mode=L.LIVE, start=None):
                   "revenue": context.get("revenue"), "revenue_raised": context.get("revenue_raised"),
                   "revenue_line": revenue_line(context.get("revenue")),
                   "spy_close": tracker.get("spy_close"), "vix": tracker.get("vix"),
-                  "warnings": record.get("warnings") or []}
+                  "warnings": record.get("warnings") or [], "position_check": check}
 
     last_of_week = max((d for d in days if d in calendar and d <= last_closed), default=None)
     newest = runs.get(last_of_week) if last_of_week else None
@@ -219,7 +225,16 @@ def build(records, today, week_of=None, mode=L.LIVE, start=None):
     if changes:
         add("target_changed", "Target changes this week: " + "; ".join(
             f"{c['close']}: {c['from_pct']}% to {c['to_pct']}%" for c in changes))
-    if latest is not None and latest["order_for_next_close"] != "none":
+    if unconfirmed:
+        why = (f"no good record for {', '.join(check['not_told'])}, so the ledger never told the owner to take it"
+               if check["not_told"] else "it is not the position the ledger has on file")
+        add("position_unconfirmed", f"The model's position after the close of {latest['close']} is "
+                                    f"{check['model_pct']}%, but {why}. By the ledger the owner holds "
+                                    f"{check['expected_pct']}% ({check['expected_source']}).")
+        add("order", f"Order for the next close after {latest['close']}: move from what you really hold to "
+                     f"{latest['target_exposure_pct']}%. The model's own order \"{latest['order_for_next_close']}\" "
+                     f"starts from {check['model_pct']}%, not from the position the ledger says you hold.")
+    elif latest is not None and latest["order_for_next_close"] != "none":
         add("order", f"Order for the next close after {latest['close']}: {latest['order_for_next_close']}.")
     if corrections:
         add("correction", f"{len(corrections)} correction records this week, for the closes "
@@ -231,7 +246,7 @@ def build(records, today, week_of=None, mode=L.LIVE, start=None):
             " The owner decides; nothing is automatic.")
     if performance is not None and performance.get("drawdown_pct") is not None:
         dd = performance["drawdown_pct"]
-        if dd <= L.DRAWDOWN_PAUSE_PCT:
+        if dd < L.DRAWDOWN_PAUSE_PCT:
             add("drawdown_pause", f"The live drawdown is {dd:.1f}%. The criteria say: pause and review past -30%.")
         elif dd <= L.DRAWDOWN_WARNING_PCT:
             add("drawdown_warning", f"The live drawdown is {dd:.1f}%. The pause line is -30%.")
@@ -294,6 +309,11 @@ def message(out):
         parts.append("REPLAY, NOT LIVE.")
     if latest is None:
         parts.append(f"No signal is on file for this week. {WW.NO_SIGNAL_INSTRUCTION}")
+    elif latest.get("position_check") and not latest["position_check"]["confirmed"]:
+        parts.append(f"At the close of {day_text(latest['close'])}: target {latest['target_exposure_pct']}%. At the "
+                     f"next close, move from what you really hold to {latest['target_exposure_pct']}%; the model's "
+                     f"position of {latest['position_check']['model_pct']}% is not the one the ledger told you. "
+                     f"Flags on: {flags_text(latest)}.")
     else:
         parts.append(f"At the close of {day_text(latest['close'])}: hold {latest['position_to_hold_pct']}%, target "
                      f"{latest['target_exposure_pct']}%, order for the next close: "
@@ -304,8 +324,9 @@ def message(out):
     if out["no_signal_days"]:
         parts.append(f"No signal on {shown(day_text(d) for d in out['no_signal_days'])}: held, no trade.")
     if out["sessions_without_a_record"]:
-        parts.append(f"No record for {shown(day_text(d) for d in out['sessions_without_a_record'])}: a day was "
-                     f"missed.")
+        gaps = out["sessions_without_a_record"]
+        parts.append(f"No record for {shown((day_text(d) for d in gaps), sep=', ')}: "
+                     f"{'a day was' if len(gaps) == 1 else 'days were'} missed.")
     if out["overrides"]:
         parts.append("Hand overrides: " + shown(
             (f"{day_text(o['date'])} {o['exposure_pct']}% (\"{short(o['reason'])}\")" for o in out["overrides"]),
@@ -333,7 +354,8 @@ def message(out):
         raised = latest["revenue_raised"]
         parts.append(f"{latest['revenue_line']}; revenue_raised "
                      f"{'not known' if raised is None else 'yes' if raised else 'no'}, reported apart from the score.")
-    quiet = {"target_changed", "order", "override", "correction", "no_signal", "d11_prompt", "ledger_gap"}
+    quiet = {"target_changed", "order", "override", "correction", "no_signal", "d11_prompt", "ledger_gap",
+             "position_unconfirmed"}
     for alert in out["alerts"]:
         if alert["kind"] not in quiet:
             parts.append(alert["text"])
@@ -359,9 +381,15 @@ def run(ledger_path=L.DEFAULT_PATH, today=None, week_of=None, mode=L.LIVE, start
         out = build(L.read(ledger_path), today, week_of, mode, start)
     except L.LedgerError as e:
         text = f"The recap could not be made: {e}. Run: python ledger.py verify. {WW.NO_SIGNAL_INSTRUCTION}"
-        return 2, {"recap": "weekly", "run_mode": mode, "run_date": str(asked or today.date()), "status": "error",
+        return 2, {"recap": "weekly", "run_mode": mode, "run_date": str(asked or datetime.date.today()), "status": "error",
                    "ledger": {"path": ledger_path, "verify": str(e)},
                    "alerts": [{"kind": "ledger_verify_failed", "text": text}], "message": text,
+                   "message_words": len(text.split())}
+    except Exception as e:                                  # any other failure still ends in valid JSON (LIVE-05)
+        text = (f"The recap could not be made ({type(e).__name__}: {e}). This is not a signal. "
+                f"{WW.NO_SIGNAL_INSTRUCTION}")
+        return 2, {"recap": "weekly", "run_mode": mode, "run_date": str(asked or datetime.date.today()), "status": "error",
+                   "alerts": [{"kind": "recap_failed", "text": text}], "message": text,
                    "message_words": len(text.split())}
     out["status"] = "ok"
     out["ledger"] = {"path": os.path.relpath(ledger_path, HERE) if ledger_path.startswith(HERE) else ledger_path,

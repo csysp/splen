@@ -364,7 +364,7 @@ def test_every_network_call_of_the_fetch_and_the_tracker_has_a_time_limit():
     source = open(os.path.join(REPO, "daily_run.py")).read() + open(os.path.join(REPO, "ledger.py")).read()
     for call in re.findall(r"subprocess\.run\(.*?\)\n", source, re.S):
         assert "timeout=" in call, call
-    assert "communicate(timeout=seconds)" in source
+    assert "proc.wait(timeout=seconds)" in source
 
 
 # ------------------------------------------------------------------ alerts
@@ -417,14 +417,21 @@ def test_alert_on_a_changed_target_and_on_an_order():
     assert [a["kind"] for a in found] == ["target_changed", "order"]
     assert found[0]["text"] == "The target changed from 100% at the close of 2026-12-14 to 200% at the close of 2026-12-15."
     assert found[1]["text"] == "Order for the next close: buy from 100% to 200%."
-    # the order follows one close after the target: an order without a change of target is still an alert
-    found = alerts_for(good_record("2026-12-16", target=200, hold=100, order="buy from 100% to 200%"),
-                       [monday, dict(good_record("2026-12-15", target=200), seq=1)])
-    assert [a["kind"] for a in found] == ["order"]
+    # the close after a change: the position reaches the target, no order and no alert
+    found = alerts_for(good_record("2026-12-16", target=200, hold=200),
+                       [monday, dict(good_record("2026-12-15", target=200, hold=100, order="buy from 100% to 200%"),
+                                     seq=1)])
+    assert found == []
     # the comparison skips a close without a signal
     no_signal = {"type": "run", "run_mode": "live", "close": "2026-12-15", "status": "no_signal", "seq": 1, "signal": None}
     found = alerts_for(good_record("2026-12-16", target=50, hold=50), [monday, no_signal])
-    assert [a["kind"] for a in found] == ["target_changed"] and "from 100% at the close of 2026-12-14" in found[0]["text"]
+    assert "from 100% at the close of 2026-12-14" in found[0]["text"]
+    # the owner was told to hold on the 15th, so the model's 50% after the 16th is not a position they were told
+    # to take (N1): the order gives the target only
+    assert [a["kind"] for a in found] == ["target_changed", "position_unconfirmed", "order"]
+    assert "never told you to take it" in found[1]["text"] and "you hold 100%" in found[1]["text"]
+    assert "2026-12-15" in found[1]["text"]
+    assert found[2]["text"].startswith("Order for the next close: move from what you really hold to 50%.")
     assert alerts_for(good_record("2026-12-14")) == []      # the first record has nothing to compare with
 
 
@@ -444,8 +451,11 @@ def test_alerts_on_the_live_run_lines():
     assert alerts_for(record, performance=perf(-19.99)) == []
     assert [a["kind"] for a in alerts_for(record, performance=perf(-20.0))] == ["drawdown_warning"]
     assert [a["kind"] for a in alerts_for(record, performance=perf(-29.99))] == ["drawdown_warning"]
-    found = alerts_for(record, performance=perf(-30.0))
+    # 05-CRITERIA.md: pause if the live drawdown "passes" -30%, so -30.0% itself is still a warning
+    assert [a["kind"] for a in alerts_for(record, performance=perf(-30.0))] == ["drawdown_warning"]
+    found = alerts_for(record, performance=perf(-30.01))
     assert [a["kind"] for a in found] == ["drawdown_pause"] and "pause and review" in found[0]["text"]
+    assert "spec 4.8 account" in found[0]["text"]
     assert alerts_for(record, performance=perf(0.0, lead=-5.0)) == []
     found = alerts_for(record, performance=perf(0.0, lead=-5.01))
     assert [a["kind"] for a in found] == ["trailing_spy"] and "5.0 points behind" in found[0]["text"]
@@ -459,7 +469,7 @@ def test_every_alert_kind_is_documented():
     found = set(re.findall(r'add\("([a-z0-9_]+)"', source)) | set(re.findall(r'"kind": "([a-z0-9_]+)"', source))
     assert found == {"target_changed", "order", "no_signal", "no_signal_repeated", "correction",
                      "ledger_verify_failed", "ledger_gap", "d11_prompt", "drawdown_warning", "drawdown_pause",
-                     "trailing_spy", "data_warning"}
+                     "trailing_spy", "data_warning", "failed_rerun", "position_unconfirmed", "fill_differs"}
     for kind in found:
         assert f"`{kind}`" in doc, kind
         assert kind in DR.__doc__, kind
@@ -503,3 +513,124 @@ def test_exit_status_is_zero_only_for_ok():
     assert DR.EXIT == {"ok": 0, "no_signal": 1, "error": 2, "replay": 3, "comparison": 3}
     assert DR.INSTRUCTION == ww.NO_SIGNAL_INSTRUCTION
     assert DR.INSTRUCTION.startswith(HOLD)
+
+
+# ------------------------------------------------------------------ review fixes of 17 December 2026
+def test_a_failed_rerun_of_a_good_close_leaves_the_signal_in_place_and_is_loud(folder, ledger_path, monkeypatch):
+    """F2. A re-run of a close with a signal on file ends in an error: kept apart, the signal stays, alert."""
+    status, first = live(folder, ledger_path)
+    assert status == 0
+
+    def boom(*a, **k):
+        raise RuntimeError("the tracker is broken")
+    monkeypatch.setattr(ww, "main", boom)
+    status, out = live(folder, ledger_path, now="2026-12-13T10:00:00Z")
+    assert_holds(status, out, "error")
+    assert out["ledger"]["action"] == "failed_rerun" and "failed_rerun" in kinds(out)
+    assert "ALREADY HAS A SIGNAL ON FILE" in [a for a in out["alerts"] if a["kind"] == "failed_rerun"][0]["text"]
+    records = L.read(ledger_path)
+    assert [r["type"] for r in records] == ["run", "failed_rerun"]
+    assert L.effective_runs(records)[CLOSE]["status"] == "ok" and L.last_good(records)["seq"] == 0
+    assert L.consecutive_no_signal(records) == 0 and L.verify(ledger_path) == []
+
+
+def test_a_rerun_whose_context_changed_is_recorded_and_alerted_from_the_new_run(folder, ledger_path, monkeypatch):
+    """F3. Same signal, the D11 prompt now on: a correction (not "unchanged"), and the alert comes from it."""
+    status, first = live(folder, ledger_path)
+    prompt = {"score": 3, "message": "Judgment prompt (spec D11): the top-risk score is 3."}
+    changed = dict(first["tracker"], d11_judgment_prompt=prompt)
+    monkeypatch.setattr(DR, "run_tracker", lambda *a, **k: (0, json.dumps(changed, indent=1)))
+    status, out = live(folder, ledger_path, now="2026-12-13T09:50:00Z")
+    assert status == 0 and out["ledger"]["action"] == "correction"
+    assert "d11_prompt" in kinds(out) and "correction" in kinds(out)
+    text = [a for a in out["alerts"] if a["kind"] == "correction"][0]["text"]
+    assert "d11_prompt" in text and "THE EARLIER RECORD WAS A SIGNAL" not in text
+
+
+def test_a_time_limit_cannot_be_caught_by_the_tracker(folder, ledger_path, monkeypatch):
+    """F7. The tracker's own "except Exception" must not turn a time limit into a no_signal."""
+    def careful(*a, **k):
+        try:
+            time.sleep(60)
+        except Exception as e:                              # what the tracker's handlers do
+            print(json.dumps({"status": "no_signal", "problems": [f"could not be read ({e})"]}))
+            raise SystemExit(1)
+    monkeypatch.setattr(ww, "main", careful)
+    status, out = live(folder, ledger_path, tracker_timeout=1)
+    assert_holds(status, out, "error")
+    assert out["failed_checks"][0] == "the time limit of the tracker passed"
+
+
+def test_a_replay_cannot_reach_the_live_ledger_by_a_link(folder, tmp_path, monkeypatch):
+    """F5. The refusal compares the real paths."""
+    real = tmp_path / "live" / "ledger.jsonl"
+    real.parent.mkdir()
+    monkeypatch.setattr(L, "DEFAULT_PATH", str(real))
+    link = tmp_path / "link.jsonl"
+    os.symlink(real, link)
+    status, out = live(folder, str(link), today=synthetic.TODAY)
+    assert status == 2 and out["status"] == "error" and "not written to the live ledger" in out["failed_checks"][0]
+    assert not real.exists() or real.read_text() == ""
+
+
+def test_the_download_output_is_kept_when_its_time_limit_passes(folder, ledger_path, monkeypatch):
+    """F8. What the download printed before it was stopped names the request that hung."""
+    write_fetch_manifest(folder, "2026-12-11T10:00:00Z")
+    monkeypatch.setattr(DR, "fetch_command", lambda folder, use_factset=True: [
+        sys.executable, "-c", "import time; print('SPY: page 1'); print('SPY: page 2'); time.sleep(60)"])
+    status, out = live(folder, ledger_path, skip_fetch=False, fetch_timeout=2)
+    assert out["fetch"]["timed_out"] and out["fetch"]["last_lines"] == ["SPY: page 1", "SPY: page 2"]
+    assert any("passed its time limit" in p and "SPY: page 2" in p for p in out["failed_checks"])
+
+
+def test_the_code_version_identifies_uncommitted_code(tmp_path, monkeypatch):
+    """F6. A run from a working tree with changes stores the hash of the diff and of each changed .py file."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = lambda *a: subprocess.run(["git", "-C", str(repo)] + list(a), check=True, capture_output=True)
+    git("init", "-q")
+    (repo / "rules.py").write_text("X = 1\n")
+    git("add", "rules.py")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "c")
+    monkeypatch.setattr(DR, "HERE", str(repo))
+    clean = DR.code_version()
+    assert clean["uncommitted_changes"] == 0 and clean["diff_sha256"] is None and clean["changed_py_sha256"] == {}
+    (repo / "rules.py").write_text("X = 2\n")
+    (repo / "extra.py").write_text("Y = 1\n")
+    dirty = DR.code_version()
+    import hashlib
+    assert dirty["uncommitted_changes"] == 1 and dirty["untracked_files"] == 1 and dirty["diff_sha256"]
+    assert dirty["changed_py_sha256"] == {"rules.py": hashlib.sha256(b"X = 2\n").hexdigest(),
+                                          "extra.py": hashlib.sha256(b"Y = 1\n").hexdigest()}
+
+
+def test_an_old_gap_is_not_an_alert_again(folder, ledger_path):
+    """N3. The missed 14th is an alert on the run after it, and only there; it stays in ledger.gaps."""
+    write_fetch_manifest(folder, "2026-12-11T10:00:00Z")
+    live(folder, ledger_path)                                # the close of Friday 11th
+    status, out = live(folder, ledger_path, now="2026-12-16T09:30:00Z")         # the 15th; the 14th was missed
+    assert out["ledger"]["new_gaps"] == ["2026-12-14"] and "ledger_gap" in kinds(out)
+    status, out = live(folder, ledger_path, now="2026-12-17T09:30:00Z")         # the 16th
+    assert out["close"] == "2026-12-16" and out["ledger"]["new_gaps"] == [] and "ledger_gap" not in kinds(out)
+    assert out["ledger"]["gaps"] == ["1 sessions between 2026-12-11 and 2026-12-16 have no live record: 2026-12-14"]
+
+
+def test_the_message_gives_the_target_only_when_the_position_was_never_told():
+    """N1. The plain message the prompt forwards word for word."""
+    out = {"status": "ok", "close": "2026-12-16", "target_exposure_pct": 50, "position_to_hold_pct": 0,
+           "order_for_next_close": "buy from 0% to 50%", "alerts": [],
+           "position_check": {"confirmed": False, "model_pct": 0}}
+    text = DR.plain_message(out)
+    assert "buy from 0%" not in text and "move from what you really hold to 50%" in text
+    out["position_check"] = {"confirmed": True, "model_pct": 0}
+    assert "Order for the next close: buy from 0% to 50%." in DR.plain_message(out)
+
+
+def test_a_fill_that_differs_from_the_model_is_an_alert():
+    """N8. The fill of the 15th left 100%; the model's position after the 15th is 50%."""
+    monday = good_record("2026-12-14", target=50, hold=100, order="sell from 100% to 50%")
+    fill = {"type": "fill", "seq": 1, "run_seq": 0, "close": "2026-12-14", "trade_date": "2026-12-15",
+            "exposure_after_pct": 100}
+    tuesday = good_record("2026-12-15", target=50, hold=50)
+    found = alerts_for(tuesday, [monday, fill])
+    assert "fill_differs" in [a["kind"] for a in found] and "position_unconfirmed" in [a["kind"] for a in found]

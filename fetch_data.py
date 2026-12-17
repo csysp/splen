@@ -212,7 +212,12 @@ def td_call(symbol, adjust, end_date):
         try:
             j = json.loads(r.stdout)
         except ValueError:
-            j = {"code": 0, "message": "no JSON in the reply"}
+            if r.returncode == 28:                         # curl: the --max-time limit passed
+                j = {"code": 0, "message": f"the request timed out (curl exit 28, --max-time {TIMEOUT} s)"}
+            elif r.returncode != 0:
+                j = {"code": 0, "message": f"curl exit {r.returncode}: {(r.stderr or '').strip()[:80]}"}
+            else:
+                j = {"code": 0, "message": "no JSON in the reply"}
         code = j.get("code")
         message = str(j.get("message"))[:120]
         if j.get("status") == "ok":

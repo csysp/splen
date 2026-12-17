@@ -1,5 +1,9 @@
 """Does global liquidity separate real V-bottoms from false bottoms? Layered on overlay B.
 
+Amendment 5 note (17 December 2026): the re-entry loop in this file is the rule before Amendment 5. It can fire
+on the session a new 20-day low cancels one, and from an exposure of 100% or more. This file is a research
+record and was not run again on the new rule. The rule in force is in strategy.py and weekly_watch.py.
+
 Two measures (fixed before the first run), weekly, each on data known at the time:
   US net liquidity : Fed balance sheet - Treasury General Account - overnight reverse repo   (USD)
   G3 central banks : Fed + ECB (converted at EURUSD) + Bank of Japan (converted at USDJPY)   (USD)

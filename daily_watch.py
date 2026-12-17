@@ -1,5 +1,9 @@
 """SUPERSEDED by weekly_watch.py and strategy.py. Do not use this file for the signal: it implements pre-spec rules.
 
+Amendment 5 note (17 December 2026): the re-entry loop in this file is the rule before Amendment 5. It can fire
+on the session a new 20-day low cancels one, and from an exposure of 100% or more. This file is a research
+record and was not run again on the new rule. The rule in force is in strategy.py and weekly_watch.py.
+
 It differs from TRADING_ENGINE_MASTER_SPEC.md: 130% on zero flags instead of 200%, slow flags can cut
 on their own, no volatility exit, and an older re-entry gate and liquidity window. It is kept only as a
 record of the earlier daily tracker. Running it stops with this note unless --legacy is given.

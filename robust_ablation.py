@@ -536,7 +536,7 @@ def target_with_fires(real, fire_days):
     Before the measured days the real fires are kept.
 
     Amendment 5: decision A stays in force here (a day whose low cancels an override does not fire).
-    Decision B is switched off for the draw, because the placebo picks the days: the family "any measured
+    Decision B is switched off for the draw (owner ruling of 17 December 2026, "Keep B off there"), because the placebo picks the days: the family "any measured
     day" (C5 as worded) puts fires on days at 100% or more, and the family "cut days only" meets B by
     construction. The real fires all come from below 100%, so the real fire days still give the real target."""
     frame = real.market.frame

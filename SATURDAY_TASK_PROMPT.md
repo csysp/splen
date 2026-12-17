@@ -52,7 +52,7 @@ If this fails, run `python -m pip install -q .` once and try again.
 python ledger.py verify
 ```
 
-`"ok": true` means the file is whole. If it says `"ok": false`, put every line of `problems` in the notification. A problem that reads "sessions ... have no live record" means a day was missed; carry on. Any other problem: stop and go to "If something breaks".
+`"ok": true` means the file is whole and no day was missed. If it says `"ok": false`, look at `damage` and `gaps`. A line in `gaps` ("sessions ... have no live record") means a day was missed; it stays for good; put it in the notification and carry on. A line in `damage`: stop and go to "If something breaks".
 
 ### 4. Make the recap
 
@@ -63,7 +63,7 @@ cat /tmp/recap.txt
 python -c "import json; o = json.load(open('/tmp/recap.json')); print(json.dumps({k: o.get(k) for k in ['status', 'week', 'days', 'target_changes', 'no_signal_days', 'sessions_without_a_record', 'overrides', 'corrections', 'fills', 'week_return', 'weekly_log_row', 'daily_run_needed', 'daily_run_needed_reason', 'alerts', 'message_words']}, indent=1))"
 ```
 
-- Exit status 0: the recap was made. Exit status 2: the ledger is damaged; go to "If something breaks".
+- Exit status 0: the recap was made. Exit status 2: the ledger is damaged or the recap failed (the alert says which); go to "If something breaks".
 - `/tmp/recap.txt` holds the message for the owner. It is at most 200 words (spec section 7, step 6).
 - The recap reads the ledger only. It downloads nothing and works out no signal.
 
@@ -87,6 +87,8 @@ git commit -m "Ledger: daily run for the close of CLOSE"
 git push origin claude/fervent-wright-ohfkgj
 ```
 
+If the push is refused because the branch moved, follow step 6 of `DAILY_TASK_PROMPT.md`: one `git pull --rebase origin claude/fervent-wright-ohfkgj`, `python ledger.py verify`, then the push again. Stop and tell the owner on a conflict in `live/ledger.jsonl`, on `damage`, or if the second push is refused. Never force a push.
+
 Then run the commands of step 4 again. The daily run can take up to 75 minutes. If it ends with `no_signal` or `error`, the recap says so. Do not try to repair it. The rules of `DAILY_TASK_PROMPT.md` apply to this step.
 
 ### 6. Only on the first Saturday of a month: the drift report
@@ -105,6 +107,7 @@ git push origin claude/fervent-wright-ohfkgj
 - The first command fills `data/`. The report runs the backtest again on it. Skip the first command if step 5 already ran the daily run in this session.
 - If the download fails, still run the second command. The report then says that the backtest could not be run again.
 - Put the lines under "In short" of `.planning/live/DRIFT-YYYY-MM.md` in the notification.
+- If the push is refused because the branch moved, do as in step 5: one `git pull --rebase`, then the push again. Never force a push.
 
 ### 7. The Weekly log row, if you can reach the owner's doc
 

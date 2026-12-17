@@ -161,7 +161,9 @@ def test_a_week_that_is_not_over_and_a_week_before_the_record(path):
     L.record_run(path, run_body("2026-12-14", target=100, hold=100), after("2026-12-14"))
     status, out = recap(path, today="2026-12-15")
     assert [d["status"] for d in out["days"]] == ["ok"] + ["not closed yet"] * 4
-    assert out["week_return"]["strategy_pct"] is None and out["week_return"]["sessions_not_in_the_return"] == ["2026-12-14"]
+    # the start close is the base of the live return, not a session of it: nothing is missing from the return
+    assert out["week_return"]["strategy_pct"] is None and out["week_return"]["sessions_not_in_the_return"] == []
+    assert out["week_return"]["sessions_closed_this_week"] == 0
     assert "1 session closed, 4 still to come" in out["message"] and "no session of return yet" in out["message"]
     assert out["alerts"] == [] and out["daily_run_needed"] is False
     status, out = recap(path, today="2026-12-15", week_of="2026-12-09")
@@ -235,3 +237,44 @@ def test_command_line_prints_one_json_object_and_the_message(christmas_week):
     bad = subprocess.run([sys.executable, os.path.join(REPO, "weekly_recap.py"), "--ledger", christmas_week,
                           "--today", "not a date", "--no-git"], capture_output=True, text=True, timeout=120)
     assert bad.returncode == 2 and json.loads(bad.stdout)["status"] == "error"
+
+
+def test_two_missed_days_after_the_start_close_are_shown_plainly(path):
+    """The real ledger on 17 December 2026: the close of 14 December only. 15 and 16 December were not run."""
+    L.record_run(path, run_body("2026-12-14", target=100, hold=100), after("2026-12-14"))
+    status, out = recap(path, today="2026-12-17")
+    assert status == 0 and out["sessions_without_a_record"] == ["2026-12-15", "2026-12-16"]
+    assert out["week_return"]["sessions_not_in_the_return"] == ["2026-12-15", "2026-12-16"]
+    assert "No record for 15 Dec, 16 Dec: days were missed." in out["message"]
+    assert [a["kind"] for a in out["alerts"]] == ["ledger_gap", "daily_run_needed"]
+    assert out["daily_run_needed_reason"] == "the close of 2026-12-16 has no record"
+
+
+def test_any_failure_still_gives_valid_json_and_exit_status_2(christmas_week, monkeypatch):
+    def broken(*args, **kwargs):
+        raise KeyError("signal")
+    monkeypatch.setattr(WR, "build", broken)
+    status, out = recap(christmas_week)
+    assert status == 2 and out["status"] == "error" and [a["kind"] for a in out["alerts"]] == ["recap_failed"]
+    assert "This is not a signal." in out["message"] and "Hold the current position" in out["message"]
+
+
+def test_a_recap_of_a_past_week_reads_no_later_record(christmas_week):
+    """N4. The week of 14 to 18 December, made after the week of Christmas is on file: the return since the
+    start, the no-signal count and the latest signal stop at Friday 18 December."""
+    status, out = recap(christmas_week, today="2026-12-19")
+    assert status == 0 and out["since_start"]["last_close"] == "2026-12-18" and out["since_start"]["sessions"] == 4
+    status, later = recap(christmas_week, today="2026-12-28", week_of="2026-12-16")
+    assert later["since_start"] == out["since_start"] and later["latest"]["close"] == "2026-12-18"
+    assert later["consecutive_no_signal"] == 0
+
+
+def test_the_recap_gives_the_target_only_when_the_position_was_never_told(path):
+    """N1. The 15th is missed; its target was 0%. The recap of the 16th does not repeat "buy from 0%"."""
+    L.record_run(path, run_body("2026-12-14", target=100, hold=100, market=[]), after("2026-12-14"))
+    L.record_run(path, run_body("2026-12-16", target=50, hold=0, order="buy from 0% to 50%"), after("2026-12-16"))
+    status, out = recap(path, today="2026-12-17")
+    assert "buy from 0%" not in out["message"].replace('"buy from 0% to 50%"', "")
+    assert "move from what you really hold to 50%" in out["message"]
+    kinds = [a["kind"] for a in out["alerts"]]
+    assert "position_unconfirmed" in kinds and "order" in kinds

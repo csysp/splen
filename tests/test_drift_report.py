@@ -216,6 +216,7 @@ def test_one_live_record_is_reported_as_too_little_to_measure(path, market, synt
     assert "Not worked out: there is no session of return yet" in page
     assert "Tracking error: not worked out." in page and "## How the expected range is made" in page
     assert "robust_bootstrap.py" in page and "NOT LIVE" not in page
+    assert f["record"]["sessions_without_a_record"] == [] and f["record"]["gaps_checked_to"] == "2026-12-14"
     assert "—" not in page                             # no em dash
 
 
@@ -275,3 +276,46 @@ def test_command_line_prints_the_figures_and_writes_the_page(busy_month, synthet
     assert "- 2026-12-16: error. SPY: last close is old" in page
     assert 'Reason: "no signal today, I stay at 100%"' in page and "account value $60,000" in page
     assert "yes, by 3 re-entries" in page
+
+
+def test_sessions_missed_after_the_last_record_are_shown_up_to_the_report_day(path, market, synthetic_dir, tmp_path):
+    """The real case of 17 December 2026: one record (14 December); 15 and 16 December were not run."""
+    L.record_run(path, body("2026-12-14", paper=97_588), after("2026-12-14"))
+    out = str(tmp_path / "DRIFT.md")
+    status, f = DR.run(MONTH, path, synthetic_dir, out_path=out, resamples=200, today="2026-12-17", check_git=False)
+    page = open(out).read()
+    assert f["record"]["sessions_without_a_record"] == ["2026-12-15", "2026-12-16"]
+    assert f["record"]["gaps_checked_to"] == "2026-12-16"
+    assert "- **Sessions without a record: 2** (2026-12-15, 2026-12-16)." in page
+    assert "from the first close on record to 16 December 2026: 2 (2026-12-15, 2026-12-16)" in page
+    # N6: on 17 December the close of the 16th could still be recorded (by a live run that day); the 15th is lost
+    assert f["record"]["still_recordable_on_the_report_day"] == ["2026-12-16"]
+    assert "stays in the record, except 2026-12-16: a live run on the report day (UTC) still reports on that close" in page
+    # a report made after the month is over looks no further than the month's last session
+    _, later = DR.run(MONTH, path, synthetic_dir, out_path=out, resamples=200, today="2027-01-05", check_git=False)
+    assert later["record"]["gaps_checked_to"] == "2026-12-31" and len(later["record"]["sessions_without_a_record"]) == 12
+    assert later["record"]["still_recordable_on_the_report_day"] == []
+    # a replay ledger is not held to the report day
+    assert DR.figures(L.read(path), MONTH, market, "live")["record"]["sessions_without_a_record"] == []
+
+
+def test_any_other_failure_still_prints_valid_json(path, tmp_path, capsys, monkeypatch):
+    L.record_run(path, body("2026-12-14"), after("2026-12-14"))
+    monkeypatch.setattr(DR, "figures", lambda *a, **k: 1 / 0)
+    status = DR.main(["--month", MONTH, "--ledger", path, "--out", str(tmp_path / "D.md"), "--no-git"])
+    printed = json.loads(capsys.readouterr().out)
+    assert status == 2 and printed["ok"] is False and "ZeroDivisionError" in printed["error"]
+
+
+def test_the_backtest_target_of_a_session_without_a_record_is_shown_and_labelled(market, path, synthetic_dir, tmp_path):
+    days = [str(d.date()) for d in market.frame.index[-4:]]
+    L.record_run(path, replay_body(market, days[0], True), after(days[0]))
+    L.record_run(path, replay_body(market, days[3], False), after(days[3]))          # days 1 and 2 were missed
+    f = figures(path, market)
+    truth = [round(float(market.frame["target"].loc[pd.Timestamp(d)]) * 100) for d in days[1:3]]
+    assert f["parity"]["backtest_on_sessions_without_a_record"] == [
+        {"date": days[1], "backtest_target_pct": truth[0]}, {"date": days[2], "backtest_target_pct": truth[1]}]
+    page = DR.render(DR.figures(L.read(path), MONTH, market, "replay", resamples=200), "2026-12-15",
+                     "python drift_report.py", {"commit": "abcdef0123"}, "data")
+    assert f"| {days[1]} | {truth[0]} |" in page and "They are not live records and were not sent to anyone." in page
+    assert f"{truth[0]}% ({days[1]})" in page

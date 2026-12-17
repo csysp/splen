@@ -984,3 +984,18 @@ def test_which_runs_include_factset(fake):
     assert included(tickers=["SPY"], fred=["DFF"], factset=True) is True
     assert fake.run("--factset", "--no-factset").returncode == 2
     assert fake.run("--tickers", "--fred").returncode == 0 and fake.snapshot().keys() == {"manifest.json"}
+
+
+def test_a_twelve_data_request_that_times_out_is_reported_as_a_time_out(monkeypatch, capsys):
+    """F8. curl exit 28 is the --max-time limit, not "no JSON in the reply"."""
+    import subprocess
+    import fetch_data as F
+    monkeypatch.setattr(F, "td_key", lambda: "placeholder")
+    monkeypatch.setattr(F, "td_wait", lambda: None)
+    monkeypatch.setattr(F.time, "sleep", lambda s: None)
+    monkeypatch.setattr(F.subprocess, "run", lambda cmd, **k: subprocess.CompletedProcess(
+        cmd, 28, stdout="", stderr="curl: (28) Operation timed out"))
+    with pytest.raises(F.FetchError, match="no data after 6 attempts"):
+        F.td_call("SPY", "none", None)
+    printed = capsys.readouterr().out
+    assert "the request timed out (curl exit 28" in printed and "no JSON" not in printed

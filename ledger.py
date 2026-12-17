@@ -13,6 +13,8 @@ never changed and never removed. Four kinds of record ("type"):
               stays; the correction points at it ("corrects") and says what changed
   fill        what was really traded, entered by hand. It points at a run record
   override    a hand-set exposure, entered by hand with a reason. It points at a run record
+  failed_rerun a later run without a signal (no_signal or error) for a close whose record has a signal. It
+              does not take the place of that record: the signal on file stands. It points at it ("leaves_in_place")
 
 Every record carries:
   schema      1
@@ -26,8 +28,18 @@ Lines cut off the end of the file leave a whole chain behind. Three checks find 
 holds (it must be the start of the file on disk), and the cut-off last line itself when the cut is not at a
 line end.
 
-Running the same close twice is safe. A run with the same result as the record on file adds nothing. A run
-with a different result adds a "correction" and daily_run.py raises an alert. Nothing is overwritten.
+Running the same close twice is safe. A run with the same result as the record on file adds nothing. "The same
+result" is the same status, signal and failed checks, and the same context the owner is told about: the D11
+prompt, the top-risk score text and the NFCI carry warning. A run with a different result adds a "correction"
+and daily_run.py raises an alert. A run without a signal for a close whose record has a signal adds a
+"failed_rerun" that leaves the signal in place. Nothing is overwritten. The decision is taken under the lock of
+the file, so two runs at the same moment cannot both add a first record.
+
+What verify cannot do: a line written with a correct hash and chain by someone who bypasses this module looks
+like a real line. Verify re-checks the content of every record (dates, values, the time window of a live run),
+and the git checks hold the lines that were committed and pushed. A careful forgery of a new last line, or a
+whole chain rebuilt before it was committed, is not found by the file alone; the pushed git history is the
+record of what was there when.
 
 Live return (performance): worked out from the ledger alone. Each good run stores the SPY total return and
 fed funds of every session since the good run before it. The position is the one recorded fills give, where
@@ -38,6 +50,7 @@ which basis each figure has. "realistic_account" gives the same sessions under t
 tracker's paper run at that close ("paper_run_since_2026_06_01.portfolio_usd" of that day's run).
 """
 import argparse
+import contextlib
 import datetime
 import hashlib
 import json
@@ -50,8 +63,9 @@ DEFAULT_PATH = os.path.join(HERE, "live", "ledger.jsonl")
 SCHEMA = 1
 GENESIS = "0" * 64
 RUN, CORRECTION, FILL, OVERRIDE = "run", "correction", "fill", "override"
-TYPES = [RUN, CORRECTION, FILL, OVERRIDE]
-RUN_TYPES = [RUN, CORRECTION]
+FAILED_RERUN = "failed_rerun"             # a re-run without a signal for a close whose record has one: kept apart
+TYPES = [RUN, CORRECTION, FILL, OVERRIDE, FAILED_RERUN]
+RUN_TYPES = [RUN, CORRECTION]             # the records that can be the result of a close
 LIVE, REPLAY = "live", "replay"
 OK, NO_SIGNAL, ERROR = "ok", "no_signal", "error"
 STATUSES = [OK, NO_SIGNAL, ERROR, "replay", "comparison"]
@@ -61,7 +75,7 @@ MARKET_CLOSE = ("16:00", "America/New_York")
 MAX_EXPOSURE_PCT = 300                    # a fill or an override above this is taken for a typing error
 TRAILING_SESSIONS = 252                   # "12 months" of the live-run lines (.planning/phases/05-CRITERIA.md)
 DRAWDOWN_WARNING_PCT = -20.0              # an early warning, set here
-DRAWDOWN_PAUSE_PCT = -30.0                # criteria: pause and review if the live drawdown passes -30%
+DRAWDOWN_PAUSE_PCT = -30.0                # criteria: pause and review if the live drawdown passes -30% (below it)
 TRAIL_SPY_POINTS = 5.0                    # criteria: revisit if the account trails SPY by more than 5 points
 
 
@@ -84,6 +98,17 @@ def fingerprint(status, signal, failed_checks):
     """What makes two runs for one close "the same result": the status, the signal fields and the failed checks."""
     return hashlib.sha256(canonical({"status": status, "signal": signal,
                                      "failed_checks": failed_checks or []}).encode()).hexdigest()
+
+
+NFCI_CARRY = "NFCI carried forward"
+
+
+def context_of(record):
+    """What the owner is told beside the signal, as it decides "the same result": the D11 prompt, the top-risk
+    score text and the NFCI carry warning."""
+    context = record.get("context") or {}
+    return {"d11_prompt": context.get("d11_prompt"), "top_risk_score_text": context.get("top_risk_score_text"),
+            "nfci_carry_warning": [w for w in record.get("warnings") or [] if str(w).startswith(NFCI_CARRY)]}
 
 
 def utc_now():
@@ -192,8 +217,32 @@ def effective_runs(records, mode=LIVE):
     return {close: by_close[close][-1] for close in sorted(by_close)}
 
 
+def latest_write_time(close):
+    """The latest time a live record for a close can be written by daily_run.py. The run reports on the last
+    session before its run date (the date on the machine's clock), so the last run date for a close is the
+    next session. That date ends at 12:00 UTC the day after at the latest (UTC-12)."""
+    import pandas as pd
+    day = pd.Timestamp(close)
+    following = [d for d in sessions(str((day + pd.Timedelta(days=1)).date()),
+                                     str((day + pd.Timedelta(days=15)).date()))]
+    end = datetime.date.fromisoformat(following[0]) + datetime.timedelta(days=1)
+    return datetime.datetime(end.year, end.month, end.day, 12, 0, tzinfo=datetime.timezone.utc)
+
+
+def number_problem(value, name, low=None, high=None, optional=False):
+    """None when value is a number in range (or None and optional); otherwise the problem in words."""
+    if value is None and optional:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or \
+            value in (float("inf"), float("-inf")):
+        return f"{name} {value!r} is not a number"
+    if (low is not None and value < low) or (high is not None and value > high):
+        return f"{name} {value!r} is not between {low} and {high}"
+    return None
+
+
 def content_problems(records):
-    """What is wrong with the records as a history: order, duplicates, pointers. (Gaps: gap_problems.)"""
+    """What is wrong with the records as a history: order, duplicates, pointers, values. (Gaps: gap_problems.)"""
     problems = []
     by_seq = {r.get("seq"): r for r in records}
     last_time = None
@@ -211,6 +260,20 @@ def content_problems(records):
             problems.append(f"{where}: written at {r['time_utc']}, before the record ahead of it; the lines "
                             f"are out of order")
         last_time = when
+        if kind == FAILED_RERUN:
+            mode, close = r.get("run_mode"), r.get("close")
+            before = seen.get((mode, close))
+            points = r.get("leaves_in_place") or {}
+            if r.get("status") not in NOT_A_SIGNAL:
+                problems.append(f"{where}: a failed re-run with status {r.get('status')!r}")
+            if before is None or not before.get("signal") or points.get("seq") != before["seq"] \
+                    or points.get("hash") != before["hash"]:
+                problems.append(f"{where}: the failed re-run does not point at the record with a signal that "
+                                f"counts for the {mode} close of {close}")
+            elif mode == LIVE and when > latest_write_time(close):
+                problems.append(f"{where}: written at {r['time_utc']}, after the last day a run can report on "
+                                f"the close of {close}")
+            continue
         if kind in RUN_TYPES:
             mode, close, status = r.get("run_mode"), r.get("close"), r.get("status")
             if mode not in (LIVE, REPLAY) or status not in STATUSES:
@@ -230,6 +293,9 @@ def content_problems(records):
                 if when < close_time(day):
                     problems.append(f"{where}: written at {r['time_utc']}, before the close of {close}; a "
                                     f"record cannot be for a close that has not happened")
+                elif sessions(close, close) and when > latest_write_time(close):
+                    problems.append(f"{where}: written at {r['time_utc']}, after the last day a daily run can "
+                                    f"report on the close of {close}; daily_run.py cannot have written it")
             if kind == RUN:
                 if key in seen:
                     problems.append(f"{where}: a second run record for the {mode} close of {close} (the first "
@@ -265,8 +331,17 @@ def content_problems(records):
                     problems.append(f"{where}: {day_key} {day} is before the close {target['close']} of its run")
                 if day > when.date():
                     problems.append(f"{where}: {day_key} {day} is after the day the record was written")
+                if not sessions(str(day), str(day)):
+                    problems.append(f"{where}: {day_key} {day} is not a session of the calendar")
             except LedgerError as e:
                 problems.append(f"{where}: {e}")
+            name = "exposure_after_pct" if kind == FILL else "exposure_pct"
+            checks = [number_problem(r.get(name), name, 0, MAX_EXPOSURE_PCT)]
+            if kind == FILL:
+                checks += [number_problem(r.get(k), k, optional=True) or
+                           (f"{k} {r.get(k)!r} is not a positive number" if r.get(k) is not None and r.get(k) <= 0
+                            else None) for k in ("price", "shares", "account_value_usd")]
+            problems += [f"{where}: {p}" for p in checks if p]
             if kind == OVERRIDE and not str(r.get("reason") or "").strip():
                 problems.append(f"{where}: the override has no reason")
     return problems
@@ -306,35 +381,70 @@ def committed_text(path):
     return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else None
 
 
-def verify(path=DEFAULT_PATH, as_of=None, committed=None, gaps=True):
+def pushed_text(path):
+    """(name, text) of the file in the upstream branch as last fetched (for example origin/<branch>), or None
+    when there is no upstream or it does not hold the file."""
+    folder = os.path.dirname(os.path.abspath(path))
+    try:
+        top = subprocess.run(["git", "-C", folder, "rev-parse", "--show-toplevel"], capture_output=True,
+                             text=True, timeout=20)
+        if top.returncode != 0:
+            return None
+        root = top.stdout.strip()
+        name = subprocess.run(["git", "-C", root, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"],
+                              capture_output=True, text=True, timeout=20)
+        if name.returncode != 0:
+            return None
+        rel = os.path.relpath(os.path.realpath(path), os.path.realpath(root)).replace(os.sep, "/")
+        r = subprocess.run(["git", "-C", root, "show", f"@{{upstream}}:{rel}"], capture_output=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (name.stdout.strip(), r.stdout.decode("utf-8", "replace")) if r.returncode == 0 else None
+
+
+def is_live_ledger(path):
+    """True when path is live/ledger.jsonl of this repository, by any path to it (a link included)."""
+    return os.path.realpath(path) == os.path.realpath(DEFAULT_PATH)
+
+
+def verify(path=DEFAULT_PATH, as_of=None, committed=None, gaps=True, pushed=None):
     """Every problem found, as plain sentences. An empty list: the ledger is whole.
     gaps=False leaves out the sessions without a record (daily_run.py reports those apart: a missed day must
     not stop the next run).
 
     as_of: a date. Sessions up to the last one closed before it must have a live record (finds lines cut off
-    the end). committed: the text of the file in the last git commit; the file on disk must start with it."""
+    the end). committed: the text of the file in the last git commit; the file on disk must start with it.
+    pushed: (name, text) of the file in the upstream branch; one of it and the file on disk must start with
+    the other. In live/ledger.jsonl itself a replay record is a problem."""
     try:
         records, problems = chain_problems(path)
     except LedgerError as e:
         return [str(e)]
     if not problems:                                       # a broken chain makes the history checks meaningless
         problems += content_problems(records)
+        if is_live_ledger(path):
+            problems += [f"record {r.get('seq')}: a {r.get('run_mode')} record in the live ledger; a replay "
+                         f"is never written to live/ledger.jsonl" for r in records
+                         if r.get("type") in RUN_TYPES + [FAILED_RERUN] and r.get("run_mode") != LIVE]
         if gaps:
             problems += gap_problems(records, as_of)
-    if committed:
+    if committed or pushed:
         _, text = read_lines(path)
-        if not text.startswith(committed):
-            problems.append("the file on disk does not start with the file in the last git commit: committed "
-                            "lines were changed or removed")
+    if committed and not text.startswith(committed):
+        problems.append("the file on disk does not start with the file in the last git commit: committed "
+                        "lines were changed or removed")
+    if pushed and pushed[1] and not (text.startswith(pushed[1]) or pushed[1].startswith(text)):
+        problems.append(f"the file on disk and the file in {pushed[0]} (as last fetched) differ in a line both "
+                        f"hold: pushed lines were changed or removed, or another session wrote the same place")
     return problems
 
 
 # ------------------------------------------------------------------ writing
-def append(path, body, when=None):
-    """Add one record to the end of the file and return it. body: the record without schema, seq, time_utc,
-    prev_hash and hash. The chain is checked first; nothing is added to a damaged ledger."""
+@contextlib.contextmanager
+def locked(path):
+    """The ledger file open for appending, under an exclusive lock that is held until the block ends. Every
+    write, and every decision that depends on what is on file, happens inside it."""
     import fcntl
-    when = utc_now() if when is None else when
     try:
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         handle = open(path, "a", encoding="utf-8", newline="")
@@ -342,41 +452,67 @@ def append(path, body, when=None):
         raise LedgerError(f"the ledger {path} cannot be written ({type(e).__name__}: {e})")
     with handle:
         fcntl.flock(handle, fcntl.LOCK_EX)
-        records = read(path)                               # raises on a damaged chain
-        if records and when < parse_time(records[-1]["time_utc"]):
-            raise LedgerError(f"the new record is timed {time_text(when)}, before the last record on file "
-                              f"({records[-1]['time_utc']}); the clock is wrong")
-        record = dict(body)
-        record.update(schema=SCHEMA, seq=len(records), time_utc=time_text(when),
-                      prev_hash=records[-1]["hash"] if records else GENESIS)
-        record["hash"] = record_hash(record)
-        try:
-            line = canonical(record)
-        except ValueError as e:
-            raise LedgerError(f"the record cannot be written as JSON ({e})")
-        try:
-            handle.write(line + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        except OSError as e:
-            raise LedgerError(f"the ledger {path} cannot be written ({type(e).__name__}: {e})")
+        yield handle
+
+
+def _write(handle, path, records, body, when):
+    """Write one record after `records` (the file as read under the lock) and return it."""
+    if records and when < parse_time(records[-1]["time_utc"]):
+        raise LedgerError(f"the new record is timed {time_text(when)}, before the last record on file "
+                          f"({records[-1]['time_utc']}); the clock is wrong")
+    record = dict(body)
+    record.update(schema=SCHEMA, seq=len(records), time_utc=time_text(when),
+                  prev_hash=records[-1]["hash"] if records else GENESIS)
+    record["hash"] = record_hash(record)
+    try:
+        line = canonical(record)
+    except ValueError as e:
+        raise LedgerError(f"the record cannot be written as JSON ({e})")
+    try:
+        handle.write(line + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+    except OSError as e:
+        raise LedgerError(f"the ledger {path} cannot be written ({type(e).__name__}: {e})")
     return record
 
 
+def append(path, body, when=None):
+    """Add one record to the end of the file and return it. body: the record without schema, seq, time_utc,
+    prev_hash and hash. The chain is checked first; nothing is added to a damaged ledger."""
+    when = utc_now() if when is None else when
+    with locked(path) as handle:
+        return _write(handle, path, read(path), body, when)       # read raises on a damaged chain
+
+
+CONTEXT_KEYS = ["d11_prompt", "top_risk_score_text", "nfci_carry_warning"]
+
+
 def signal_changes(before, after):
-    """The signal fields that differ between two run records, as {field: [before, after]}."""
+    """The signal fields, the status and the context fields that differ between two run records, as
+    {field: [before, after]}."""
     a, b = before.get("signal") or {}, after.get("signal") or {}
     changed = {k: [a.get(k), b.get(k)] for k in sorted(set(a) | set(b)) if a.get(k) != b.get(k)}
     if before.get("status") != after.get("status"):
         changed["status"] = [before.get("status"), after.get("status")]
+    x, y = context_of(before), context_of(after)
+    changed.update({k: [x[k], y[k]] for k in CONTEXT_KEYS if x[k] != y[k]})
     return changed
+
+
+def same_result(before, body):
+    return before.get("fingerprint") == body["fingerprint"] and context_of(before) == context_of(body)
 
 
 def record_run(path, body, when=None):
     """Record one daily run. Returns (action, record):
-      "appended"    the first record for this close
-      "unchanged"   the close has a record with the same result; nothing was written (record: the one on file)
-      "correction"  the close has a record with another result; a correction was added, the first one stays
+      "appended"      the first record for this close
+      "unchanged"     the close has a record with the same result; nothing was written (record: the one on file)
+      "correction"    the close has a record with another result; a correction was added, the first one stays
+      "failed_rerun"  this run has no signal (no_signal or error) and the record of the close has one; the
+                      signal on file stays in force and this run is kept beside it
+    "The same result": the same status, signal, failed checks and context (context_of). The decision is taken
+    under the lock of the file, with the file as it is then, so two runs at once cannot both add a record.
     body needs run_mode, close, status, signal (None unless the run printed a target) and failed_checks."""
     for key in ("run_mode", "close", "status"):
         if key not in body:
@@ -394,20 +530,33 @@ def record_run(path, body, when=None):
             raise LedgerError(f"{close} is not a session of the calendar")
     body = dict(body, close=close)
     body["fingerprint"] = fingerprint(body["status"], body.get("signal"), body.get("failed_checks"))
-    records = read(path)
-    on_file = effective_runs(records, body["run_mode"])
-    before = on_file.get(close)
-    if before is None:
-        newer = [c for c in on_file if c > close]
-        if newer and body["run_mode"] == LIVE:
-            raise LedgerError(f"a live record for the close of {newer[-1]} is on file; a first record for the "
-                              f"earlier close of {close} cannot be added after it")
-        return "appended", append(path, dict(body, type=RUN), when)
-    if before.get("fingerprint") == body["fingerprint"]:
-        return "unchanged", before
-    body.update(type=CORRECTION, corrects={"seq": before["seq"], "hash": before["hash"]},
-                previous_status=before["status"], changed=signal_changes(before, body))
-    return "correction", append(path, body, when)
+    with locked(path) as handle:
+        records = read(path)
+        on_file = effective_runs(records, body["run_mode"])
+        before = on_file.get(close)
+        if before is None:
+            newer = [c for c in on_file if c > close]
+            if newer and body["run_mode"] == LIVE:
+                raise LedgerError(f"a live record for the close of {newer[-1]} is on file; a first record for "
+                                  f"the earlier close of {close} cannot be added after it")
+        if body["run_mode"] == LIVE and when > latest_write_time(close):
+            raise LedgerError(f"at {time_text(when)} a daily run no longer reports on the close of {close}; a "
+                              f"live record for it cannot be written now")
+        if before is None:
+            return "appended", _write(handle, path, records, dict(body, type=RUN), when)
+        if same_result(before, body):
+            return "unchanged", before
+        if before.get("signal") and body["status"] in NOT_A_SIGNAL:
+            since = [r for r in records if r.get("type") == FAILED_RERUN and r.get("run_mode") == body["run_mode"]
+                     and r.get("close") == close and r["seq"] > before["seq"]]
+            if since and since[-1].get("fingerprint") == body["fingerprint"]:
+                return "unchanged", since[-1]
+            body.update(type=FAILED_RERUN, leaves_in_place={"seq": before["seq"], "hash": before["hash"]},
+                        status_on_file=before["status"])
+            return "failed_rerun", _write(handle, path, records, body, when)
+        body.update(type=CORRECTION, corrects={"seq": before["seq"], "hash": before["hash"]},
+                    previous_status=before["status"], changed=signal_changes(before, body))
+        return "correction", _write(handle, path, records, body, when)
 
 
 def find_run(records, close, mode=LIVE):
@@ -513,6 +662,61 @@ def last_good(records, before_close=None, mode=LIVE):
     good = [r for c, r in effective_runs(records, mode).items()
             if r.get("signal") and (before_close is None or c < before_close)]
     return good[-1] if good else None
+
+
+def position_check(records, close, mode=LIVE):
+    """Whether the order of the record of `close` starts from a position the owner was told to hold.
+
+    The order "from X% to Y%" starts from the model's position after this close (X). The owner holds what the
+    ledger last told them: the target of the last good close before this one, which the order of that close
+    reached one close later. When a session between the two had no good record (a missed day, a no_signal or
+    an error), the model moved on without the owner, and X can be a position the owner was never told to take.
+    A fill dated after that last good close is the owner's own position and is used instead (a hand override
+    is a decision, not a position; as in the live return, its fill counts). Returns None when there is nothing
+    to compare (no signal, or no earlier good close), else a dict:
+      confirmed      True when the owner's expected position equals X
+      expected_pct   the position the owner should hold by the ledger, and its source
+      model_pct      X
+      not_told       the sessions after the last good close and before this one (no good record)"""
+    runs = effective_runs(records, mode)
+    record = runs.get(close)
+    if record is None or not record.get("signal"):
+        return None
+    good = [c for c, r in runs.items() if c < close and r.get("signal")]
+    if not good:
+        return None
+    last = good[-1]
+    expected, source = runs[last]["signal"]["target_exposure_pct"], f"the target of the close of {last}"
+    run_seqs = {r["seq"] for r in records if r.get("type") in RUN_TYPES and r.get("run_mode") == mode}
+    # a fill dated after the last good close is the owner's own position (a fill on that close carried out the
+    # order before it). Hand overrides are decisions, not positions: as in the live return, the fill counts
+    fills = sorted((r["trade_date"], r["seq"], r["exposure_after_pct"]) for r in records
+                   if r.get("type") == FILL and r.get("run_seq") in run_seqs and last < r["trade_date"] <= close)
+    if fills:
+        expected, source = fills[-1][2], f"the fill dated {fills[-1][0]} (record {fills[-1][1]})"
+    model = record["signal"]["position_to_hold_pct"]
+    not_told = sessions(last, close)[1:-1]
+    return {"confirmed": expected == model, "expected_pct": expected, "expected_source": source,
+            "model_pct": model, "last_good_close": last, "not_told": not_told}
+
+
+def fill_check(records, close, mode=LIVE):
+    """The newest fill up to `close`, against the model's position on the same session. The live return
+    follows the newest fill until the next one (daily_returns), so a fill that was not entered after a trade
+    keeps the return on the old position. None when there is no fill, else a dict with "differs"."""
+    record = effective_runs(records, mode).get(close)
+    if record is None or not record.get("signal"):
+        return None
+    run_seqs = {r["seq"] for r in records if r.get("type") in RUN_TYPES and r.get("run_mode") == mode}
+    fills = sorted((r["trade_date"], r["seq"], r["exposure_after_pct"]) for r in records
+                   if r.get("type") == FILL and r.get("run_seq") in run_seqs and r["trade_date"] <= close)
+    if not fills:
+        return None
+    day, seq, exposure = fills[-1]
+    signal = record["signal"]
+    model = signal["position_to_hold_pct"] if day == close else signal.get("held_today_pct")
+    return {"differs": model is not None and exposure != model, "fill_pct": exposure, "fill_date": day,
+            "fill_seq": seq, "model_pct": model}
 
 
 def summary(records, mode=LIVE):
@@ -711,11 +915,17 @@ def main(argv=None, when=None):
     try:
         if a.command == "verify":
             as_of = str(when.date()) if a.as_of is None else str(parse_day(a.as_of, "--as-of"))
-            problems = verify(a.ledger, as_of=as_of, committed=None if a.no_git else committed_text(a.ledger))
-            records, _ = chain_problems(a.ledger)
-            print(json.dumps({"ledger": a.ledger, "ok": not problems, "records": len(records), "as_of": as_of,
-                              "problems": problems}, indent=1))
-            return 0 if not problems else 1
+            problems = verify(a.ledger, as_of=as_of, committed=None if a.no_git else committed_text(a.ledger),
+                              pushed=None if a.no_git else pushed_text(a.ledger), gaps=False)
+            records, chain = chain_problems(a.ledger)
+            gaps = [] if chain else gap_problems(records, as_of)
+            print(json.dumps({"ledger": a.ledger, "ok": not problems and not gaps, "records": len(records),
+                              "as_of": as_of, "problems": problems + gaps,
+                              "damage": problems, "gaps": gaps,
+                              "note": "damage: the file is not what ledger.py wrote, or the history is not "
+                                      "possible. gaps: sessions without a live record (missed days); they "
+                                      "stay for good and do not stop the next run"}, indent=1))
+            return 0 if not problems and not gaps else 1
         if a.command == "status":
             records = read(a.ledger)
             print(json.dumps({"ledger": a.ledger, "summary": summary(records),

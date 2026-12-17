@@ -62,7 +62,7 @@ cat /tmp/daily_run.txt
 ### 4. Read the result
 
 ```
-python -c "import json; o = json.load(open('/tmp/daily_run.json')); print(json.dumps({k: o.get(k) for k in ['status', 'close', 'run_time_utc', 'position_to_hold_pct', 'target_exposure_pct', 'order_for_next_close', 'instruction', 'failed_checks', 'alerts', 'consecutive_no_signal', 'top_risk', 'warnings', 'ledger', 'message']}, indent=1))"
+python -c "import json; o = json.load(open('/tmp/daily_run.json')); print(json.dumps({k: o.get(k) for k in ['status', 'close', 'run_time_utc', 'position_to_hold_pct', 'target_exposure_pct', 'order_for_next_close', 'instruction', 'failed_checks', 'alerts', 'consecutive_no_signal', 'top_risk', 'warnings', 'ledger', 'position_check', 'message']}, indent=1))"
 ```
 
 Read these fields and nothing else for the decision:
@@ -71,7 +71,8 @@ Read these fields and nothing else for the decision:
 - `close`: the close the run is for. It must be the last session that has closed. If it is an older day, say so in the notification.
 - `position_to_hold_pct`, `target_exposure_pct`, `order_for_next_close`: only there when `status` is `ok`.
 - `alerts`: a list of `{kind, text}`. Each one goes to the owner, word for word.
-- `ledger.action`: `appended`, `unchanged`, `correction` or `nothing written`.
+- If `alerts` holds `position_unconfirmed`, the model's order starts from a position the ledger never told the owner to take (after a missed day or a no-signal day). Then do not pass on `position_to_hold_pct` or `order_for_next_close` on their own. The message and the `order` alert give the target only: "move from what you really hold to" the target. Say plainly that the owner must check what they hold.
+- `ledger.action`: `appended`, `unchanged`, `correction`, `failed_rerun` or `nothing written`.
 - `top_risk`: the score as "x/7 (y/8)". If the text says "not evaluated", the first figure is a lower bound. Say so when the first figure is 2, because a prompt at 3 could be missed (card Q-38).
 - `warnings`: pass on a line that starts with "NFCI carried forward" (card Q-39; the field behind it is `tracker.data_checks.nfci_carried_forward`).
 
@@ -81,7 +82,10 @@ Read these fields and nothing else for the decision:
 python ledger.py verify
 ```
 
-`"ok": true` means the file is whole. If it says `"ok": false`, put every line of `problems` in the notification. A problem that reads "sessions ... have no live record" means a day was missed; it cannot be repaired and does not stop you. Any other problem: do not commit. Go to "If something breaks".
+`"ok": true` means the file is whole and no day was missed. If it says `"ok": false`, look at `damage` and `gaps`.
+
+- `gaps` lists missed days ("sessions ... have no live record"). A missed day stays in the list for good. It does not stop you. Put it in the notification once as a plain line. It is not urgent by itself: the daily run raises the alert `ledger_gap` only for a day missed since the previous record.
+- `damage` not empty: do not commit. Put every line in the notification. Go to "If something breaks".
 
 ### 6. Save the ledger
 
@@ -100,7 +104,16 @@ git push origin claude/fervent-wright-ohfkgj
 ```
 
 - Commit only `live/ledger.jsonl`. Nothing else.
-- If the push is refused, do not force it and do not rebase. Stop and tell the owner. The record is still in this session's file; a second session may have written at the same time.
+- If the push is refused because the branch moved (someone pushed while the run was going), bring in their commits once and push again:
+
+```
+git pull --rebase origin claude/fervent-wright-ohfkgj
+python ledger.py verify
+git push origin claude/fervent-wright-ohfkgj
+```
+
+- Do this once only. If the pull reports a conflict in `live/ledger.jsonl`, a second session wrote the ledger at the same time: run `git rebase --abort`, do not force, stop and tell the owner. If `verify` then shows `damage`, do not push; stop and tell the owner. If the second push is refused too, stop and tell the owner.
+- Never force a push. A cloud session is thrown away at its end, so a record that was not pushed is lost, and the close cannot be recorded later. Say so in the notification when the push failed.
 
 ### 7. Tell the owner
 
@@ -112,7 +125,7 @@ Always include:
 2. Every alert: its `kind` and its `text`, word for word.
 3. Whether the ledger was committed and pushed.
 
-Mark the notification as urgent when `alerts` holds any of these kinds: `order`, `target_changed`, `no_signal`, `no_signal_repeated`, `correction`, `ledger_verify_failed`, `ledger_gap`, `d11_prompt`, `drawdown_warning`, `drawdown_pause`, `trailing_spy`.
+Mark the notification as urgent when `alerts` holds any of these kinds: `order`, `target_changed`, `no_signal`, `no_signal_repeated`, `correction`, `failed_rerun`, `position_unconfirmed`, `fill_differs`, `ledger_verify_failed`, `ledger_gap`, `d11_prompt`, `drawdown_warning`, `drawdown_pause`, `trailing_spy`.
 
 What the kinds mean is in `docs/LIVE-OPERATIONS.md`, section "The alerts".
 

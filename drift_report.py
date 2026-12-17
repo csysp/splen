@@ -212,9 +212,19 @@ def figures(records, month, market, mode=L.LIVE, start=None, resamples=RESAMPLES
                 "overrides": sum(keep(r["date"]) for r in hand(L.OVERRIDE))}
 
     last_close = max(runs) if runs else None
-    gaps = []
+    # sessions without a record: from the first close on record to the last close on record or, for the live
+    # record, to the last session closed before the report day (inside the month), whichever is later. A day
+    # that was missed stays missed: daily_run.py reports only on the last session that has closed, and the
+    # ledger takes no first record for a close older than one on file.
+    gaps, gaps_to, recordable = [], last_close, []
     if runs:
-        gaps = [d for d in L.sessions(min(runs), last_close) if d not in set(runs)]
+        if mode == L.LIVE and today is not None:
+            import weekly_watch as WW
+            closed = str(WW.last_session(pd.Timestamp(str(today)), False).date())
+            gaps_to = max(last_close, min(closed, last_day))
+            # the one close a live run on the report day still reports on, when it is after the newest record
+            recordable = [closed] if closed > last_close and closed <= last_day else []
+        gaps = [d for d in L.sessions(min(runs), gaps_to) if d not in set(runs)]
     performance = L.performance(upto, mode, start)
     daily = L.daily_returns(upto, mode, start)
     month_return = None
@@ -232,7 +242,8 @@ def figures(records, month, market, mode=L.LIVE, start=None, resamples=RESAMPLES
            "not_live": None if mode == L.LIVE else "These are replay records. This is not the live record.",
            "record": {"since_start": counts(lambda day: True), "in_month": counts(in_month),
                       "first_close": min(runs) if runs else None, "last_close": last_close,
-                      "sessions_without_a_record": gaps,
+                      "sessions_without_a_record": gaps, "gaps_checked_to": gaps_to,
+                      "still_recordable_on_the_report_day": [d for d in recordable if d in gaps],
                       "ledger_records": len(records), "head_hash": records[-1]["hash"] if records else L.GENESIS},
            "live_return": {"since_start": performance, "in_month": month_return, "sessions": sessions},
            "expected_range": None, "parity": None, "data_note": None}
@@ -242,6 +253,11 @@ def figures(records, month, market, mode=L.LIVE, start=None, resamples=RESAMPLES
         out["data_note"] = "the backtest could not be run again: the data folder could not be read"
     else:
         out["parity"] = parity(upto, market, mode, start)
+        # what the backtest run again gives on the sessions without a record: the orders nobody was told about
+        frame = market.frame
+        out["parity"]["backtest_on_sessions_without_a_record"] = [
+            {"date": d, "backtest_target_pct": round(float(frame["target"].loc[pd.Timestamp(d)]) * 100)}
+            for d in gaps if pd.Timestamp(d) in frame.index]
         if sessions >= MIN_SESSIONS_FOR_RANGE and performance is not None:
             realistic = performance.get("realistic_account") or {}
             live_values = {
@@ -295,7 +311,7 @@ def figures(records, month, market, mode=L.LIVE, start=None, resamples=RESAMPLES
                      "drawdown_now_pct": drawdown, "worst_drawdown_pct": worst,
                      "realistic_account_worst_drawdown_pct": realistic.get("max_drawdown_pct"),
                      "pause_line_pct": L.DRAWDOWN_PAUSE_PCT,
-                     "reached": bool(worst is not None and worst <= L.DRAWDOWN_PAUSE_PCT)}}
+                     "reached": bool(worst is not None and worst < L.DRAWDOWN_PAUSE_PCT)}}
 
     # the lists
     out["lists"] = {
@@ -363,8 +379,15 @@ def body_lines(f, level="##"):
                   ["Hand overrides", month["overrides"], since["overrides"]],
                   ["Fills entered", month["fills"], since["fills"]]])
     gaps = record["sessions_without_a_record"]
-    out += ["", "Sessions without a record between the first and the last close: " +
-            (f"{len(gaps)} ({', '.join(gaps[:10])}{' ...' if len(gaps) > 10 else ''})." if gaps else "none."), ""]
+    out += ["", f"Sessions without a record from the first close on record to "
+                f"{day_words(record['gaps_checked_to'])}: " +
+            (f"{len(gaps)} ({', '.join(gaps[:10])}{' ...' if len(gaps) > 10 else ''}). No daily run was recorded "
+             f"for {'it' if len(gaps) == 1 else 'them'}. A missed close cannot be added later: the daily run "
+             f"reports only on the last session that has closed, and the ledger takes no first record for a close "
+             f"older than one on file. So this gap stays in the record" +
+             (f", except {', '.join(record.get('still_recordable_on_the_report_day') or [])}: a live run on the "
+              f"report day (UTC) still reports on that close, and only that day." if
+              record.get("still_recordable_on_the_report_day") else ".") if gaps else "none."), ""]
 
     perf, sessions = f["live_return"]["since_start"], f["live_return"]["sessions"]
     out += [f"{level} 2. " + ("The live return" if f["run_mode"] == L.LIVE else "The return of the replay (not live)"), ""]
@@ -390,9 +413,9 @@ def body_lines(f, level="##"):
                       [f"SPY in {month_words(f['month'])}, %", num(m["spy_pct"], sign=True),
                        num(m["spy_after_withholding_pct"], sign=True)],
                       ["Value, US dollars", f"{perf['value_usd']:,.0f}", f"{real['value_usd']:,.0f}"]])
-        out += ["", f"Spec 4.8 account: {perf['rates']}.", "", f"Realistic account: {real['rates']}. A loan "
-                f"would be charged for {real['calendar_days']} calendar days over these {sessions} sessions, on the days the "
-                f"position is above 100%.", "",
+        out += ["", f"Spec 4.8 account: {perf['rates']}.", "", f"Realistic account: {real['rates']}. These {sessions} "
+                f"sessions span {real['calendar_days']} calendar days. On this account a loan (a position above "
+                f"100%) pays interest for every calendar day, so a weekend costs three days.", "",
                 "Neither is the broker's account. The broker's rates are not known yet (card Q-04).", ""]
 
     out += [f"{level} 3. Against the backtest's expected range", ""]
@@ -437,6 +460,14 @@ def body_lines(f, level="##"):
                           for m in par["mismatches"]])
             out += ["", "A mismatch means the backtest of today disagrees with what the tracker printed on the "
                     "day. The usual cause is data that was revised after the day. Each one needs a look.", ""]
+        missed = par.get("backtest_on_sessions_without_a_record") or []
+        if missed:
+            out += ["The backtest run again on the same data gives these targets on the sessions without a record. "
+                    "They are not live records and were not sent to anyone. Read them only as what the daily run "
+                    "would most likely have said:", ""]
+            out += table(["Session without a record", "Backtest target, %"],
+                         [[m["date"], m["backtest_target_pct"]] for m in missed])
+            out += [""]
         t = par["tracking"]
         if t is None:
             out += ["Tracking error: not worked out. There is no session of return that the backtest also has.", ""]
@@ -534,6 +565,19 @@ def render(f, made_on, command, code, data_dir, demo=None, demo_note=None):
         since = record["since_start"]
         par, lines = f["parity"], f["live_run_lines"]
         out += [f"- Closes on record: {since['closes_recorded']}. Sessions of return: {sessions}."]
+        gaps = record["sessions_without_a_record"]
+        if gaps:
+            out += [f"- **Sessions without a record: {len(gaps)}** ({', '.join(gaps[:10])}"
+                    f"{' ...' if len(gaps) > 10 else ''}). No daily run was recorded for "
+                    f"{'it' if len(gaps) == 1 else 'them'}. The gap stays in the record" +
+                    (f", except {', '.join(record['still_recordable_on_the_report_day'])}, which a live run on "
+                     f"the report day (UTC) can still record." if record.get("still_recordable_on_the_report_day")
+                     else ".")]
+        missed = [] if par is None else par.get("backtest_on_sessions_without_a_record") or []
+        if missed:
+            out += ["- On those sessions the backtest run again gives the targets " +
+                    ", ".join(f"{m['backtest_target_pct']}% ({m['date']})" for m in missed[:10]) +
+                    (" ..." if len(missed) > 10 else "") + ". Not live records: section 4."]
         if sessions == 0:
             out += ["- **There is too little to measure.** The record has no session of return yet. No return, "
                     "no range and no tracking error can be given. This is said plainly so that the empty tables "
@@ -640,6 +684,9 @@ def main(argv=None):
     except L.LedgerError as e:
         print(json.dumps({"report": "drift", "ok": False, "error": str(e)}, indent=1))
         return 1
+    except Exception as e:                                  # any other failure still ends in valid JSON (LIVE-05)
+        print(json.dumps({"report": "drift", "ok": False, "error": f"{type(e).__name__}: {e}"}, indent=1))
+        return 2
     print(json.dumps(f, indent=1, default=str, allow_nan=False))
     return status
 

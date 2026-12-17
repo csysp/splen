@@ -253,6 +253,15 @@ for each day k:
 - The tracker's rule run, cut at each of the 4 sessions, gives the backtest's target (50%). For the three sessions of 2009 this needs the NFCI rule from before Amendment 1, because no release as published exists before May 2011. The tracker replayed at each of the last 60 closes (18 September to 11 December 2026) gives the backtest's target on every one.
 - Section 10: the figures to reproduce are now 14.83% a year, −22.16% and $99,437.
 
+## Amendment 6 (17 December 2026): the NFCI carry is counted from the value's week
+
+Decided by the owner on 17 December 2026: "Count from value week" (card Q-39 in `.planning/OPEN-QUESTIONS.md`). The text below the amendment blocks is unchanged. Amendments 1 to 5 stay in force. This block corrects one "Built, not ruled" item of Amendment 4, as Amendment 5 says such a correction must.
+
+- **The ruling.** The 12 calendar days of the NFCI carry (Amendment 4, item Q-39) are counted from the Friday of the week the value describes to the date of the last close. That is the last week in the release in force at that close.
+- **This is how the code already counts** (`weekly_watch.nfci_carry`, field `week_age_days`; the limit is `NFCI_CARRY_MAX_DAYS = 12`). No code changes. No rule input, target or backtest figure changes.
+- **What it means.** Only the close of a Wednesday before a Thursday release carries a value, and that value is 12 days old. In a week the Chicago Fed skips, there is no signal from the Thursday close until the next release. The other reading, a count from the release date, is not the rule.
+- The rest of the Amendment 4 item stands: the lag of 5 days, the warning line, `data_checks.nfci_carried_forward`, and the reverse-repo limit of 1. The other "Built, not ruled" points of Amendment 4 stay as they are.
+
 ---
 
 ## 1. Summary of decisions

@@ -659,3 +659,139 @@ def test_no_session_yet_has_no_realistic_figures(path):
     assert p["sessions"] == 0 and p["realistic_account"] is None and p["return_pct"] == 0.0
     assert len(L.daily_returns(L.read(path))["table"]) == 0
     assert L.daily_returns([]) is None
+
+
+# ------------------------------------------------------------------ review fixes of 17 December 2026
+def test_two_runs_for_one_close_at_the_same_moment_cannot_both_add_a_run_record(path, monkeypatch):
+    """F1. The decision (first record, unchanged or correction) is taken under the lock of the file. Each read
+    is slowed down so that two processes started together both read the file before either writes."""
+    import multiprocessing
+    import time
+    real = L.read
+
+    def slow(p=L.DEFAULT_PATH):
+        records = real(p)
+        time.sleep(0.4)
+        return records
+    monkeypatch.setattr(L, "read", slow)
+    context = multiprocessing.get_context("fork")
+    for targets, expected in [((100, 0), ["run", "correction"]), ((100, 100), ["run"])]:
+        if os.path.exists(path):
+            os.remove(path)
+        barrier = context.Barrier(2)
+
+        def child(target):
+            barrier.wait()
+            L.record_run(path, body("2026-12-14", target=target), after("2026-12-14"))
+        procs = [context.Process(target=child, args=(t,)) for t in targets]
+        for p in procs:
+            p.start()
+        for p in procs:
+            p.join(30)
+        assert [p.exitcode for p in procs] == [0, 0]
+        records = real(path)
+        assert [r["type"] for r in records] == expected
+        assert L.verify(path) == []
+
+
+def test_a_run_without_a_signal_never_takes_the_place_of_a_signal(path):
+    """F2. An error or no_signal re-run of a close whose record has a signal is kept apart (failed_rerun)."""
+    L.record_run(path, body("2026-12-14"), after("2026-12-14"))
+    action, rec = L.record_run(path, body("2026-12-14", status="error", checks=["the time limit passed"]),
+                               after("2026-12-14", 10))
+    assert action == "failed_rerun" and rec["type"] == "failed_rerun" and rec["leaves_in_place"]["seq"] == 0
+    records = L.read(path)
+    assert L.effective_runs(records)["2026-12-14"]["status"] == "ok"
+    assert L.last_good(records)["seq"] == 0 and L.consecutive_no_signal(records) == 0
+    # the same failure again adds nothing; another one is kept too
+    assert L.record_run(path, body("2026-12-14", status="error", checks=["the time limit passed"]),
+                        after("2026-12-14", 11))[0] == "unchanged"
+    assert L.record_run(path, body("2026-12-14", status="no_signal"), after("2026-12-14", 12))[0] == "failed_rerun"
+    assert L.verify(path) == [] and len(L.read(path)) == 3
+    # a failed run for a close with no signal on file is still a correction, as before
+    L.record_run(path, body("2026-12-15", status="no_signal"), after("2026-12-15"))
+    assert L.record_run(path, body("2026-12-15", status="error", checks=["x"]), after("2026-12-15", 10))[0] == "correction"
+
+
+def test_a_rerun_with_the_same_signal_and_another_context_is_a_correction(path):
+    """F3. The D11 prompt, the score text and the NFCI carry warning are part of "the same result"."""
+    L.record_run(path, body("2026-12-14"), after("2026-12-14"))
+    prompt = {"score": 3, "message": "Judgment prompt (spec D11): the top-risk score is 3."}
+    action, rec = L.record_run(path, body("2026-12-14", prompt=prompt), after("2026-12-14", 10))
+    assert action == "correction" and rec["context"]["d11_prompt"] == prompt
+    assert set(rec["changed"]) == {"d11_prompt", "top_risk_score_text"}
+    assert L.effective_runs(L.read(path))["2026-12-14"]["context"]["d11_prompt"] == prompt
+    warned = dict(body("2026-12-14", prompt=prompt), warnings=["NFCI carried forward: the release in force ..."])
+    action, rec = L.record_run(path, warned, after("2026-12-14", 11))
+    assert action == "correction" and list(rec["changed"]) == ["nfci_carry_warning"]
+    assert L.record_run(path, warned, after("2026-12-14", 12))[0] == "unchanged"
+    assert L.verify(path) == []
+
+
+def test_verify_rechecks_the_values_of_fills_and_overrides(week):
+    """F4. A fill written straight to the file with a correct chain but a value ledger.py would refuse."""
+    L.record_fill(week, "2026-12-15", "2026-12-16", 100, when=after("2026-12-18"))
+    records = L.read(week)
+    for field, value, found in [("exposure_after_pct", 1000, "is not between 0 and 300"),
+                                ("exposure_after_pct", "abc", "is not a number"),
+                                ("price", -5, "is not a positive number"),
+                                ("trade_date", "2026-12-19", "not a session")]:
+        forged = [dict(r) for r in records]
+        forged[-1][field] = value
+        write_lines(week, rechain(forged))
+        assert any(found in p for p in L.verify(week, as_of="2026-12-19")), (field, value)
+
+
+def test_verify_finds_a_back_filled_close_and_a_replay_in_the_live_ledger(path, monkeypatch):
+    """F4, F5. A first record for a missed close written later with a correct chain, and a replay record in
+    live/ledger.jsonl (reached by any path)."""
+    L.record_run(path, body("2026-12-14"), after("2026-12-14"))
+    with pytest.raises(L.LedgerError, match="no longer reports on the close of 2026-12-15"):
+        L.record_run(path, body("2026-12-15"), after("2026-12-16", 20))      # 17 December, 17:00 UTC
+    forged = L.read(path) + [dict(body("2026-12-15"), type="run", schema=1, time_utc="2026-12-17T17:00:00Z")]
+    write_lines(path, rechain(forged))
+    assert any("after the last day a daily run can report on the close of 2026-12-15" in p for p in L.verify(path))
+    write_lines(path, rechain(forged[:1]))
+    L.record_run(path, body("2026-12-11", mode="replay", status="replay"), after("2026-12-14"))
+    assert L.verify(path) == []                            # another file may hold replays
+    link = os.path.join(os.path.dirname(path), "link.jsonl")
+    os.symlink(path, link)
+    monkeypatch.setattr(L, "DEFAULT_PATH", path)
+    assert L.is_live_ledger(link)
+    assert any("a replay record in the live ledger" in p or "record in the live ledger" in p
+               for p in L.verify(link))
+
+
+def test_verify_compares_the_file_with_the_pushed_copy(week):
+    """F4. The pushed copy is an anchor outside the working copy: a pushed line that was changed is found."""
+    text = open(week).read()
+    assert L.verify(week, pushed=("origin/x", text)) == []
+    assert L.verify(week, pushed=("origin/x", text + "{}\n")) == []          # behind the remote: not damage
+    first = text.split("\n")[0]
+    assert any("differ in a line both hold" in p for p in L.verify(week, pushed=("origin/x", first[:-2] + "}\n")))
+
+
+def test_position_check_finds_a_position_the_owner_was_never_told(path):
+    """N1, N8. The 14th says 100%. The 15th is missed and its target is 0%. The 16th: position 0%, target 50%."""
+    L.record_run(path, body("2026-12-14", target=100, hold=100), after("2026-12-14"))
+    sixteenth = body("2026-12-16", target=50, hold=0, order="buy from 0% to 50%")
+    sixteenth["signal"]["held_today_pct"] = 100
+    L.record_run(path, sixteenth, after("2026-12-16"))
+    check = L.position_check(L.read(path), "2026-12-16")
+    assert check == {"confirmed": False, "expected_pct": 100, "expected_source": "the target of the close of 2026-12-14",
+                     "model_pct": 0, "last_good_close": "2026-12-14", "not_told": ["2026-12-15"]}
+    assert L.position_check(L.read(path), "2026-12-14") is None                # nothing before it
+    # a fill on the 16th at 0% is the owner's own position: confirmed; the fill matches the model
+    L.record_fill(path, "2026-12-14", "2026-12-16", 0, when=after("2026-12-16", 12))
+    assert L.position_check(L.read(path), "2026-12-16")["confirmed"]
+    assert L.fill_check(L.read(path), "2026-12-16")["differs"] is False
+    seventeenth = body("2026-12-17", target=50, hold=50)
+    seventeenth["signal"]["held_today_pct"] = 0
+    L.record_run(path, seventeenth, after("2026-12-17"))
+    assert L.position_check(L.read(path), "2026-12-17")["confirmed"]
+    assert L.fill_check(L.read(path), "2026-12-17")["differs"] is False      # held 0% today, the fill left 0%
+    eighteenth = body("2026-12-18", target=50, hold=50)
+    eighteenth["signal"]["held_today_pct"] = 50
+    L.record_run(path, eighteenth, after("2026-12-18"))
+    fill = L.fill_check(L.read(path), "2026-12-18")
+    assert fill["differs"] and fill["fill_pct"] == 0 and fill["model_pct"] == 50                # N8: a fill was not entered

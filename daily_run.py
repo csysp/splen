@@ -17,7 +17,8 @@ What it does, in this order:
   3. runs the tracker in this process: weekly_watch.main, the function behind "python weekly_watch.py".
      Nothing here decides exposure and no rule is copied. What the tracker prints is kept whole under "tracker".
   4. writes one record to the ledger. The same result for a close that is on file writes nothing. Another
-     result writes a "correction" and raises an alert.
+     result writes a "correction" and raises an alert. A run without a signal for a close whose record has
+     one writes a "failed_rerun", which leaves that record in force, and raises an alert.
   5. prints one JSON object on standard output and one plain sentence on standard error.
 
 Exit status: 0 only for "status": "ok". 1 for "no_signal". 2 for "error". 3 for a replay (not a signal).
@@ -37,13 +38,22 @@ list and notifies the owner. The kinds:
   no_signal            this run gave no signal, or ended in an error
   no_signal_repeated   two or more closes in a row without a signal
   correction           this close was on file with another result; a correction record was added
+  failed_rerun         this close has a signal on file and this run gave none; it was kept beside it and does
+                       not replace it
+  position_unconfirmed the model's position after this close is not the one the ledger last told the owner to
+                       hold (a session since the last good close had no good record). The order alert then
+                       gives the target only
+  fill_differs         the newest fill on file differs from the model's position (a fill may be missing)
   ledger_verify_failed the ledger is damaged; nothing was written
-  ledger_gap           sessions without a record (a day was missed)
+  ledger_gap           sessions since the previous record have no record (a day was missed). An old gap is
+                       not raised again; it stays in ledger.gaps and in python ledger.py verify
   d11_prompt           the judgment prompt of spec D11 is on. The owner decides; nothing is automatic
   drawdown_warning     the live drawdown is at -20% or worse
-  drawdown_pause       the live drawdown is at -30% or worse: the pause line of the live-run criteria
+  drawdown_pause       the live drawdown passes -30% (below it): the pause line of the live-run criteria
   trailing_spy         the live account trails SPY by more than 5 points over the last 252 sessions
   data_warning         the tracker printed a signal from an NFCI value that was carried forward
+The drawdown and trailing lines are measured on the spec 4.8 account (live_performance at the top level), not
+on live_performance.realistic_account.
 """
 import argparse
 import contextlib
@@ -56,6 +66,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 import pandas as pd
@@ -79,8 +90,9 @@ SIGNAL_KEYS = ["target_exposure_pct", "held_today_pct", "order_for_next_close", 
                "realized_vol_exit_level_pct"]
 
 
-class Timeout(Exception):
-    """A time limit of the run passed."""
+class Timeout(BaseException):
+    """A time limit of the run passed. A BaseException, so that no "except Exception" inside the tracker or the
+    download can catch it and turn the time limit into a no_signal: a time limit always ends the run as error."""
 
 
 # ------------------------------------------------------------------ time limits
@@ -139,20 +151,23 @@ def fetch(folder, use_factset, seconds):
     shown = [os.path.relpath(c, HERE) if c.startswith(HERE + os.sep) else c for c in cmd[1:]]
     out = {"ran": True, "command": " ".join(["python"] + shown),
            "exit_status": None, "timed_out": False, "ok": False}
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=HERE,
-                            start_new_session=True)
-    try:
-        text, _ = proc.communicate(timeout=seconds)
-        out["exit_status"] = proc.returncode
-    except subprocess.TimeoutExpired:
-        out["timed_out"] = True
-        text = ""
-    finally:
-        if proc.poll() is None:                            # stop the download this run started, and its curl
-            with contextlib.suppress(OSError):
-                os.killpg(proc.pid, signal.SIGKILL)
-            with contextlib.suppress(Exception):
-                proc.wait(timeout=10)
+    # the output goes to a file as it comes, so what the download printed before a time limit is kept
+    with tempfile.TemporaryFile(mode="w+", encoding="utf-8", errors="replace") as log:
+        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, cwd=HERE, start_new_session=True,
+                                env=dict(os.environ, PYTHONUNBUFFERED="1"))
+        try:
+            proc.wait(timeout=seconds)
+            out["exit_status"] = proc.returncode
+        except subprocess.TimeoutExpired:
+            out["timed_out"] = True
+        finally:
+            if proc.poll() is None:                        # stop the download this run started, and its curl
+                with contextlib.suppress(OSError):
+                    os.killpg(proc.pid, signal.SIGKILL)
+                with contextlib.suppress(Exception):
+                    proc.wait(timeout=10)
+        log.seek(0)
+        text = log.read()
     lines = [line for line in (text or "").splitlines() if line.strip()]
     out["ok"] = out["exit_status"] == 0
     out["factset_failed"] = any(line.startswith("FACTSET FAILED") for line in lines)
@@ -174,17 +189,33 @@ def run_tracker(folder, today=None, use_cboe=True, use_factset=True, now=None):
     return status, text.getvalue()
 
 
+def file_sha256(path):
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return "not on disk"
+
+
 def code_version():
-    """The git commit the code was run from, and whether tracked files other than the ledger differ from it."""
+    """The git commit the code was run from, how many tracked files other than the ledger differ from it, and
+    enough to tell which code ran when some do: the sha256 of "git diff HEAD" (the ledger left out) and the
+    sha256 of every changed or untracked .py file."""
     def git(*args):
         r = subprocess.run(["git", "-C", HERE] + list(args), capture_output=True, text=True, timeout=GIT_TIMEOUT)
         if r.returncode != 0:
             raise OSError(r.stderr.strip())
         return r.stdout
     try:
-        changed = [line for line in git("status", "--porcelain", "--untracked-files=no").splitlines()
-                   if not line.endswith("live/ledger.jsonl")]
-        return {"commit": git("rev-parse", "HEAD").strip(), "uncommitted_changes": len(changed)}
+        status = [line for line in git("status", "--porcelain", "--untracked-files=all").splitlines()
+                  if not line.endswith("live/ledger.jsonl")]
+        changed = [line for line in status if not line.startswith("??")]
+        diff = git("diff", "HEAD", "--", ".", ":(exclude)live/ledger.jsonl")
+        names = sorted({line[3:].split(" -> ")[-1].strip('"') for line in status})
+        return {"commit": git("rev-parse", "HEAD").strip(), "uncommitted_changes": len(changed),
+                "untracked_files": len(status) - len(changed),
+                "diff_sha256": hashlib.sha256(diff.encode()).hexdigest() if diff else None,
+                "changed_py_sha256": {n: file_sha256(os.path.join(HERE, n)) for n in names if n.endswith(".py")}}
     except (OSError, subprocess.SubprocessError) as e:
         return {"commit": "unknown", "uncommitted_changes": None, "note": f"git could not be asked ({e})"}
 
@@ -273,7 +304,32 @@ def build_record(status, mode, close, tracker, folder, records, fetched, problem
     return body
 
 
+def rerun_alerts(action, record):
+    """The alert of a run for a close that was already on file with another result."""
+    if record is None:
+        return []
+    close = record["close"]
+    if action == "correction":
+        changed = record.get("changed") or {}
+        loud = record.get("previous_status") == L.OK and any(k not in L.CONTEXT_KEYS for k in changed)
+        return [{"kind": "correction", "text":
+                 f"The close of {close} was already on file as record {record['corrects']['seq']} (status "
+                 f"{record.get('previous_status')}). This run gave another result; a correction was added and "
+                 f"the first record stays. Changed: "
+                 f"{', '.join(f'{k}: {a!r} to {b!r}' for k, (a, b) in changed.items()) or 'the failed checks'}."
+                 + (" THE EARLIER RECORD WAS A SIGNAL. Check which one was traded on." if loud else "")}]
+    if action == "failed_rerun":
+        return [{"kind": "failed_rerun", "text":
+                 f"THE CLOSE OF {close} ALREADY HAS A SIGNAL ON FILE (record {record['leaves_in_place']['seq']}, "
+                 f"status {record.get('status_on_file')}). This run for the same close gave no signal (status "
+                 f"{record['status']}). It was kept as its own record and does not replace the signal on file. "
+                 f"Read both records before acting."}]
+    return []
+
+
 def build_alerts(status, record, action, records, performance, problems, gaps):
+    """gaps: the sessions without a record since the previous record on file (new gaps only; an old gap is in
+    the output under ledger.gaps and in python ledger.py verify, but it is not an alert again)."""
     alerts = []
     add = lambda kind, text: alerts.append({"kind": kind, "text": text})
     close = None if record is None else record["close"]
@@ -285,14 +341,7 @@ def build_alerts(status, record, action, records, performance, problems, gaps):
     if count >= 2:
         add("no_signal_repeated", f"{count} closes in a row without a signal. The position has not been checked "
                                   f"against the rules since the last good close. Fix the data.")
-    if action == "correction":
-        changed = record.get("changed") or {}
-        loud = record.get("previous_status") == L.OK
-        add("correction", f"The close of {close} was already on file as record {record['corrects']['seq']} "
-                          f"(status {record.get('previous_status')}). This run gave another result; a correction "
-                          f"was added and the first record stays. Changed: "
-                          f"{', '.join(f'{k}: {a!r} to {b!r}' for k, (a, b) in changed.items()) or 'the failed checks'}."
-                          + (" THE EARLIER RECORD WAS A SIGNAL. Check which one was traded on." if loud else ""))
+    alerts += rerun_alerts(action, record)
     signal_block = None if record is None else record.get("signal")
     if signal_block is not None and status == L.OK:
         before = L.last_good(records, before_close=close)
@@ -300,25 +349,45 @@ def build_alerts(status, record, action, records, performance, problems, gaps):
             add("target_changed", f"The target changed from {before['signal']['target_exposure_pct']}% at the "
                                   f"close of {before['close']} to {signal_block['target_exposure_pct']}% at the "
                                   f"close of {close}.")
-        if signal_block["order_for_next_close"] != "none":
+        check = L.position_check(records, close)
+        target = signal_block["target_exposure_pct"]
+        if check is not None and not check["confirmed"]:
+            why = (f"the sessions after the last good close ({check['last_good_close']}) had no good record "
+                   f"({', '.join(check['not_told'])}), so the ledger never told you to take it" if check["not_told"]
+                   else "it is not the position the ledger has on file for you")
+            add("position_unconfirmed",
+                f"The model's position after the close of {close} is {check['model_pct']}%, but {why}. By the "
+                f"ledger you hold {check['expected_pct']}% ({check['expected_source']}). Check what you really "
+                f"hold.")
+            add("order", f"Order for the next close: move from what you really hold to {target}%. The model's "
+                         f"own order \"{signal_block['order_for_next_close']}\" starts from "
+                         f"{check['model_pct']}%, not from the position the ledger says you hold.")
+        elif signal_block["order_for_next_close"] != "none":
             add("order", f"Order for the next close: {signal_block['order_for_next_close']}.")
-        prompt = record["context"]["d11_prompt"]
+        fill = L.fill_check(records, close)
+        if fill is not None and fill["differs"]:
+            add("fill_differs", f"The newest fill on file ({fill['fill_date']}, record {fill['fill_seq']}) left "
+                                f"{fill['fill_pct']}%. The model's position for the close of {close} is "
+                                f"{fill['model_pct']}%. The live return follows the fill. If you traded since, "
+                                f"enter the fill: python ledger.py fill ...")
+        prompt = (record.get("context") or {}).get("d11_prompt")
         if prompt is not None:
             add("d11_prompt", prompt["message"] + " If you choose another exposure, record it: python ledger.py "
                                                   "override --close " + close + " --exposure PCT --reason \"...\"")
         for w in record.get("warnings") or []:
-            if w.startswith("NFCI carried forward"):
+            if w.startswith(L.NFCI_CARRY):
                 add("data_warning", w)
     if gaps:
-        add("ledger_gap", "The ledger has sessions without a record: " + "; ".join(gaps))
+        add("ledger_gap", "Sessions since the previous record have no record (a day was missed; its order was "
+                          "never sent): " + ", ".join(gaps) + ". A past close cannot be added later.")
     if performance is not None and performance.get("drawdown_pct") is not None:
         dd = performance["drawdown_pct"]
-        if dd <= L.DRAWDOWN_PAUSE_PCT:
-            add("drawdown_pause", f"The live drawdown is {dd:.1f}% ({performance['basis']}). The live-run criteria "
-                                  f"say: pause and review if the live drawdown passes -30%.")
+        if dd < L.DRAWDOWN_PAUSE_PCT:
+            add("drawdown_pause", f"The live drawdown is {dd:.1f}% ({performance['basis']}, spec 4.8 account). The "
+                                  f"live-run criteria say: pause and review if the live drawdown passes -30%.")
         elif dd <= L.DRAWDOWN_WARNING_PCT:
-            add("drawdown_warning", f"The live drawdown is {dd:.1f}% ({performance['basis']}). The pause line "
-                                    f"is -30%.")
+            add("drawdown_warning", f"The live drawdown is {dd:.1f}% ({performance['basis']}, spec 4.8 account). "
+                                    f"The pause line is -30%.")
         trail = performance.get("trailing_12_months")
         if trail is not None and trail["lead_points"] < -L.TRAIL_SPY_POINTS:
             add("trailing_spy", f"Over the last {trail['sessions']} sessions the live account made "
@@ -329,9 +398,20 @@ def build_alerts(status, record, action, records, performance, problems, gaps):
     return alerts
 
 
+def new_gaps(records, close, mode=L.LIVE):
+    """Sessions after the newest close on file before `close`, and before `close`, that have no record."""
+    earlier = [c for c in L.effective_runs(records, mode) if c < close]
+    return L.sessions(earlier[-1], close)[1:-1] if earlier else []
+
+
 def plain_message(out):
     close = out.get("close")
-    if out["status"] == L.OK:
+    check = out.get("position_check")
+    if out["status"] == L.OK and check is not None and not check["confirmed"]:
+        text = (f"Close of {close}: target {out['target_exposure_pct']}%. At the next close, move from what you "
+                f"really hold to {out['target_exposure_pct']}%. The model's position of {check['model_pct']}% is "
+                f"not the one the ledger told you to hold; check what you hold.")
+    elif out["status"] == L.OK:
         text = (f"Close of {close}: hold {out['position_to_hold_pct']}% after this close. Target "
                 f"{out['target_exposure_pct']}%. Order for the next close: {out['order_for_next_close']}.")
     elif out["status"] in L.NOT_A_SIGNAL:
@@ -400,6 +480,7 @@ def failed(out, state, ledger_path, reason, when, is_ledger_error=False):
         out["ledger"].update(seq=record["seq"], hash=record["hash"])
     alerts = [a for a in out.get("alerts", []) if a["kind"] in ("ledger_verify_failed", "ledger_gap")]
     out["alerts"] = alerts + [{"kind": "no_signal", "text": f"The daily run failed. {INSTRUCTION} Reason: {reason}"}]
+    out["alerts"] += rerun_alerts(action, record)
     if record is not None and state["mode"] == L.LIVE:
         count = L.consecutive_no_signal(state["records"])
         out["consecutive_no_signal"] = count
@@ -411,7 +492,7 @@ def failed(out, state, ledger_path, reason, when, is_ledger_error=False):
 def _run(out, state, folder, ledger_path, skip_fetch, use_cboe, use_factset, today, now, when, clock,
          fetch_timeout, tracker_timeout):
     mode = out["run_mode"]
-    if mode == L.REPLAY and ledger_path == os.path.abspath(L.DEFAULT_PATH):
+    if mode == L.REPLAY and L.is_live_ledger(ledger_path):
         raise L.LedgerError("a replay (--today) is not written to the live ledger; give another file with --ledger")
 
     # 1. the ledger must be whole before anything is added to it
@@ -489,10 +570,13 @@ def _run(out, state, folder, ledger_path, skip_fetch, use_cboe, use_factset, tod
         out["not_a_signal"] = tracker.get("not_a_signal")
     gaps = L.gap_problems(records, as_of=str(run_date.date())) if mode == L.LIVE else []
     out["ledger"]["gaps"] = gaps
+    fresh = new_gaps(records, close) if mode == L.LIVE else []
+    out["ledger"]["new_gaps"] = fresh
+    out["position_check"] = L.position_check(records, close, mode) if status == L.OK else None
     performance = L.performance(records, mode)
     out["live_performance"] = performance
     out["consecutive_no_signal"] = L.consecutive_no_signal(records, mode)
-    out["alerts"] = build_alerts(status, record, action, records, performance, problems, gaps) \
+    out["alerts"] = build_alerts(status, record, action, records, performance, problems, fresh) \
         if mode == L.LIVE else []
     out["ledger_summary"] = L.summary(records, mode)
     out["tracker"] = tracker

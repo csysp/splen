@@ -39,7 +39,8 @@ Timing in one line: signal at the close of day t, trade at the close of day t+1.
 | `failed_checks` | Only when there is no signal: each failed check in plain words |
 | `alerts` | A list of `{kind, text}`. Empty on a quiet day |
 | `consecutive_no_signal` | Closes in a row without a signal, counted from the ledger |
-| `ledger` | What was written: `appended`, `unchanged`, `correction` or `nothing written`, and the result of the check |
+| `ledger` | What was written: `appended`, `unchanged`, `correction`, `failed_rerun` or `nothing written`, and the result of the check. `gaps` lists every session without a record; `new_gaps` only those since the previous record |
+| `position_check` | Whether the order starts from the position the ledger last told the owner to hold (see `position_unconfirmed`) |
 | `live_performance` | The live return since 14 December 2026 (see below) |
 | `fetch` | The download command, its exit status and its last lines |
 | `tracker` | Everything the tracker printed, unchanged |
@@ -64,15 +65,18 @@ The code sends nothing. It puts the alerts in the output. The scheduled session 
 | Kind | When | What to do |
 | --- | --- | --- |
 | `target_changed` | The target differs from the target of the last good close on file | Read the order. It may come one close later than the change |
-| `order` | The order for the next close is not "none" | Trade at the next close. Then enter the fill |
+| `order` | The order for the next close is not "none", or the position is not confirmed | Trade at the next close. Then enter the fill. When `position_unconfirmed` is there too, the text gives the target only: move from what you really hold to the target |
+| `position_unconfirmed` | The model's position after this close is not the one the ledger last told the owner to hold. This happens after a missed day, a no-signal day or an error: the model moved on, the owner was told nothing or told to hold. A fill dated after the last good close counts as the owner's position | Check what you really hold. The model's order "from X%" may start from a position you never took |
+| `fill_differs` | The newest fill on file differs from the model's position on the same session | If you traded since, enter the fill. The live return follows the newest fill until the next one |
 | `no_signal` | This run gave no signal, or ended in an error | Hold. Do not trade. See the next section |
 | `no_signal_repeated` | Two or more closes in a row without a signal | The position has not been checked against the rules since the last good close. Fix the data today |
-| `correction` | This close was already on file with another result | Read both records. If the first one was a signal, check which one was traded on |
+| `correction` | This close was already on file with another result: another status, signal or failed checks, or another D11 prompt, top-risk score text or NFCI carry warning | Read both records. If the signal changed, check which one was traded on |
+| `failed_rerun` | This close already has a signal on file, and this run gave none (no_signal or error) | The run was kept as its own record. It does not replace the signal on file. Read both records before acting |
 | `ledger_verify_failed` | The ledger is damaged. Nothing was written | Run `python ledger.py verify`. Restore the file from git. Do not edit it by hand |
-| `ledger_gap` | A session has no record: a day was missed | Nothing can be added for a past close. The gap stays in the record |
+| `ledger_gap` | A session since the previous record has no record: a day was missed. An older gap is not raised again; it stays in `ledger.gaps` and in `python ledger.py verify` | Nothing can be added for a past close. The gap stays in the record. Its order was never sent: see `position_unconfirmed` |
 | `d11_prompt` | The target is 200% and the top-risk score is 3 or more of 7 | The owner decides. Nothing is automatic. If another exposure is chosen, enter an override |
 | `drawdown_warning` | The live drawdown is at −20% or worse | An early warning. The pause line is −30% |
-| `drawdown_pause` | The live drawdown is at −30% or worse | The live-run criteria say: pause and review |
+| `drawdown_pause` | The live drawdown passes −30% (is below it). At exactly −30.0% the alert is still `drawdown_warning` | The live-run criteria say: pause and review |
 | `trailing_spy` | Over the last 252 sessions the account is more than 5 points behind SPY | The live-run criteria say: revisit the rules if there was no crash. The owner judges that |
 | `data_warning` | The signal was printed from an NFCI value that was carried forward | Allowed for one close (card Q-39). No action |
 
@@ -97,12 +101,13 @@ Two closes in a row without a signal raise `no_signal_repeated`. The count is ta
 
 `live/ledger.jsonl` is a text file in the repository. Each line is one record. Only `ledger.py` writes it. A line is never changed and never removed.
 
-Four kinds of record:
+Five kinds of record:
 
 | `type` | Written by | What it is |
 | --- | --- | --- |
 | `run` | `daily_run.py` | One daily run for one close |
 | `correction` | `daily_run.py` | A later run for a close that is on file, with another result. It points at the record it corrects |
+| `failed_rerun` | `daily_run.py` | A later run without a signal for a close whose record has a signal. It points at that record (`leaves_in_place`) and does not replace it |
 | `fill` | the owner, by hand | What was really traded. It points at a run |
 | `override` | the owner, by hand | A hand-set exposure and its reason. It points at a run |
 
@@ -117,15 +122,17 @@ A `run` record holds:
 - `market`: SPY's return and fed funds for each session since the last good close, with the position the model held. The live return is worked out from these rows.
 - `paper_value_usd`: the dollar value of the tracker's paper run at this close.
 - `rules`: every threshold and window in force (`strategy.Params()`).
-- `code_version`: the git commit the code ran from, and how many tracked files differed from it.
+- `code_version`: the git commit the code ran from, how many tracked files differed from it, and when some did: the SHA-256 of `git diff HEAD` (`diff_sha256`) and of each changed or untracked `.py` file (`changed_py_sha256`). Records written before 17 December 2026 have the count only.
 - `fetch`: the download command and how it ended.
 - `tracker`: everything the tracker printed, and `tracker_sha256`, the hash of that text.
-- `fingerprint`: a hash of the status, the signal and the failed checks. Two runs with the same fingerprint are "the same result".
+- `fingerprint`: a hash of the status, the signal and the failed checks. "The same result" is the same fingerprint and the same context the owner is told about: the D11 prompt, the top-risk score text and the NFCI carry warning.
 
 Running the same close twice is safe:
 
 - The same result writes nothing.
 - Another result writes a `correction`. The first record stays. The output carries the alert `correction`.
+- A run without a signal for a close whose record has a signal writes a `failed_rerun`. The signal on file stays the result of the close. The output carries the alert `failed_rerun`.
+- The choice between these is made under the lock of the file, after it is read again. Two runs at the same moment cannot both add a first record.
 
 A replay (`--today` with a past date) is refused for `live/ledger.jsonl`. It needs another file: `--ledger <file>`.
 
@@ -136,28 +143,34 @@ python ledger.py verify
 python ledger.py status
 ```
 
-`verify` prints `"ok": true` and exit status 0 when the file is whole. Otherwise it lists every problem and the exit status is 1. It checks:
+`verify` prints `"ok": true` and exit status 0 when the file is whole and no session is missing. Otherwise the exit status is 1. `problems` lists everything. `damage` lists what is not a missed day; `gaps` lists the missed days. A gap stays for good, so after one missed day `ok` stays false. Only `damage` means the file itself is wrong. It checks:
 
 - Each line is the exact text the ledger writes, and matches its own hash.
 - `seq` counts 0, 1, 2 and each `prev_hash` matches the line before.
-- Times never go back. A live record is never written before its close.
+- Times never go back. A live record is never written before its close, nor after the last day a daily run can report on that close (12:00 UTC the day after the next session).
 - Each live close has one `run` record. A later record for it must be a `correction` that points at the newest record of that close. Closes are in date order. Each close is a session of the calendar.
-- A fill or an override points at a run that is on file and ahead of it. An override has a reason.
+- A fill or an override points at a run that is on file and ahead of it. Its date is a session. Its exposure is a number from 0 to 300. A fill's price, shares and account value are empty or positive numbers. An override has a reason.
+- `live/ledger.jsonl` holds no replay record, whatever path it is reached by.
 - Every session from the first live close to the last session before today has a record (`--as-of` sets another day).
-- The file on disk starts with the file in the last git commit. `--no-git` skips this.
+- The file on disk starts with the file in the last git commit. The file on disk and the file in the upstream branch as last fetched (for example `origin/<branch>`) agree on every line both hold. `--no-git` skips both.
 
 What each kind of damage looks like:
 
 | Damage | What `verify` says |
 | --- | --- |
 | A line was edited | "the record does not match its own hash" |
-| A line was edited and its hash recomputed | "prev_hash does not match the record before it" on the next line |
+| A line was edited and its hash recomputed | "prev_hash does not match the record before it" on the next line. Not found when it is the last line, or when every later line was re-hashed too, unless the line was already committed or pushed |
 | A line was removed or moved | "seq is 3, expected 2" and "prev_hash does not match" |
 | The file was cut inside a line | "the file does not end with a line break" and "not a JSON record" |
 | Whole lines were cut off the end | "sessions ... have no live record", and "does not start with the file in the last git commit" |
 | A second run record for one close | "a second run record for the live close of ..." |
 
-One limit: lines cut off the end leave a whole chain behind. Only the calendar check and the git check find them. So the ledger is committed and pushed after every run.
+Limits, stated plainly:
+
+- Lines cut off the end leave a whole chain behind. Only the calendar check and the git checks find them. So the ledger is committed and pushed after every run.
+- `verify` cannot tell a forged line from a real one when the forger wrote it with a correct hash and chain and plausible values. The checks above catch a fill with an impossible value, a replay in the live file, and a first record for a missed close written on a later day with the true time. A forged last line with a back-dated time is not caught by the file alone.
+- The git checks only cover lines that were committed (and pushed). The anchor outside this machine is the pushed history of the branch; a rewrite of pushed lines needs a force push, which the task prompts forbid. Protecting the branch against force pushes is a setting of the repository host, for the owner.
+- "A missed day cannot be made up" holds for writes through `ledger.py` and `daily_run.py`. It is a rule of the code, not something the file can prove.
 
 `status` prints a summary: how many records, the first and last close, closes by status, corrections, fills, overrides, closes in a row without a signal, and the live return.
 
@@ -202,11 +215,11 @@ An override records a decision. It does not change the live return. The live ret
 - **The position.** Where a fill was recorded, the position is the exposure after the newest fill traded before that session. Otherwise it is the model's position: the target of two closes earlier.
 - **`basis`** says which: `model`, `fills`, or `mixed` with the count of sessions from fills.
 - **`realistic_account`** gives the same sessions and the same positions under the "realistic account" of Phase 4 (`honest.REALISTIC`, the account of criterion C8), reset to the held position every day. Margin interest is fed funds plus 2.5 points and is charged on calendar days over 360. So a loan carried over a weekend pays three days. Cash earns fed funds less 0.15 points. A trade costs 5 basis points. 15% of each dividend is withheld. SPY is shown after the same withholding. The code is `honest.account_return`; no formula is written twice.
-- The alerts on the drawdown and on trailing SPY read the spec 4.8 figures at the top level, not `realistic_account`.
+- The alerts on the drawdown and on trailing SPY read the spec 4.8 figures at the top level, not `realistic_account`. The alert text says "spec 4.8 account". The realistic account pays more margin interest, so its drawdown can be deeper. The owner can read it in `live_performance.realistic_account`.
 - **`sessions_left_out`** names sessions whose figures are not in the ledger. They are not in the return.
 - **`drawdown_pct`** is the fall from the highest value since the start. **`trailing_12_months`** is there once 252 sessions are on file.
 
-The start value is $97,588 (the first live run, see below). That figure leaves out dividends, because the tracker's price files are read as price closes. The same paper run with dividends gives $98,329 at the 14 December close (`strategy.build` on the refreshed folder, run from a scratch script on 15 December 2026; `python paper.py` gives the same series on `data/`, which ends on 11 December at $99,437). The percentages of the live return do not depend on the start value. Which dollar figure the owner wants as the start is an open point.
+The start value is $97,588 (`python ledger.py status`, field `start_value_usd`, read on 17 December 2026). That figure is the tracker's paper run, which leaves out dividends: the tracker's price files are read as price closes. The returns after the start use SPY's total return. So the start value and the returns after it are on different bases. A paper value with dividends for the 14 December close was worked out once, from a scratch script ($98,329); no command in the repository prints it, so it is not a checked figure. `python paper.py` (total return, on `data/`, which ends on 11 December) prints a portfolio of $99,437 for the week ending 11 December (run on 17 December 2026). Neither figure is for the 14 December close. The percentages of the live return do not depend on the start value. Which dollar figure the owner wants as the start is an open point (until then $97,588 is the agreed working value).
 
 The tests hold both accounts against arithmetic written out by hand, for a week with a position change, a dividend and a weekend (`tests/test_ledger.py`).
 
@@ -225,13 +238,14 @@ What this is not: it is not the broker's account. The margin rate and the commis
 - `weekly_log_row` gives the values for one row of the Weekly log in the owner's doc. The script does not touch the doc.
 - `daily_run_needed` is true when the last closed session has no good record. The Saturday session then runs `python daily_run.py` once and makes the recap again.
 - `alerts` has the same form as in the daily run, plus `override` and `daily_run_needed`.
-- Exit status 0: the recap was made. Exit status 2: the ledger is damaged; the output is still valid JSON.
+- Exit status 0: the recap was made. Exit status 2: the ledger is damaged (alert `ledger_verify_failed`) or something else failed (alert `recap_failed`); the output is still valid JSON and says "Hold the current position. Do not trade on old data."
+- The start close (14 December 2026) is the base of the live return, not a session of it. A closed session after it with no record is listed in `sessions_without_a_record` and in `week_return.sessions_not_in_the_return`, and the message says the day was missed.
 
 ## The monthly drift report
 
 `python drift_report.py --month YYYY-MM` writes `.planning/live/DRIFT-YYYY-MM.md` and prints the same figures as JSON. It holds:
 
-1. **The record.** Closes by status, corrections, fills, hand overrides, sessions without a record. For the month and since the start.
+1. **The record.** Closes by status, corrections, fills, hand overrides, sessions without a record. For the month and since the start. For the live record, sessions without a record are counted up to the last session closed before the report day (inside the month), so a run that stopped is shown and not hidden.
 2. **The live return**, from the ledger, on the spec 4.8 account and on the realistic account.
 3. **The backtest's expected range** for the same number of sessions. The method is the stationary bootstrap of Phase 5. The report calls the functions of `robust_bootstrap.py` (`joint_table`, `stationary_indices`, `period_rng`) on the backtest run again that day, with the same seed and the same five mean block lengths (10, 21, 63, 126, 252 sessions). Each resampled path is cut to its first N sessions, N being the live sessions. The report gives the 5th, 25th, 50th, 75th and 95th percentile of the return, of SPY's return, of the lead and of the worst drawdown, and says whether the live figure is inside the widest 5th-to-95th band. A range is not a test: about one month in ten falls outside such a band by chance.
 4. **Parity.** The backtest is run again on the same dates. The live target must equal the backtest's target on every recorded close. Each mismatch is listed. The tracking error is the live daily return less the backtest's on the same sessions.
@@ -240,7 +254,7 @@ What this is not: it is not the broker's account. The margin rate and the commis
 
 Options: `--data-dir D` runs the backtest on another folder. `--out FILE` writes another file. `--demo-ledger FILE` adds an appendix that runs the same code on a replay ledger; the appendix is headed "NOT LIVE". `--mode replay --ledger FILE` makes the whole report from a replay ledger and says so in its title.
 
-The first report is `.planning/live/DRIFT-2026-12.md`, made on 15 December 2026. The ledger held one live record, so the report says plainly that there is too little to measure: no return, no range, no tracking error. Parity was checked for that one close: live target 100%, backtest target 100%. Its appendix shows the method on a replay of 51 sessions (1 October to 11 December 2026), labelled as not live.
+The first report is `.planning/live/DRIFT-2026-12.md`, made on 17 December 2026. The ledger held one live record, so the report says plainly that there is too little to measure: no return, no range, no tracking error. It names the two sessions that had no record on 17 December, 15 and 16 December 2026. 15 December is lost for good. 16 December could still be recorded by a live run on 17 December (UTC) only; once a later close is on file it is lost too. Parity was checked for that one close. Its appendix shows the method on a replay of 51 sessions (1 October to 11 December 2026), labelled as not live. The report's own text gives the command and the figures.
 
 ## The task prompts
 
@@ -248,6 +262,38 @@ The first report is `.planning/live/DRIFT-2026-12.md`, made on 15 December 2026.
 - `SATURDAY_TASK_PROMPT.md` is the instruction for the Saturday session. It runs `python weekly_recap.py`. It runs the daily run only when the last closed session has no good record. On the first Saturday of a month it also makes the drift report.
 - Both list what the session must never do: trade, edit a rule, get around a `no_signal`, edit the ledger by hand, print a key, or run a copy of the tracker.
 - **No scheduled task was created or changed.** The owner's Saturday task is in the owner's account, outside the repository. It is reported to carry its own copy of the `weekly_watch.py` logic. A copy skips the stale-data protocol: it has no fetch times, no session calendar and none of the checks added since 13 December 2026, so it can print a target from old data and nothing says so. The prompt tells the session to run the repository's code and to ignore any code in its older instructions. Switching the task to this prompt is the owner's step.
+
+## Dry run of the two task prompts
+
+Run on 17 December 2026 by hand, not by a scheduled task. Each prompt's commands were run in order, in a scratch clone of the repository (`git clone` of the local repository, then the working tree of that day copied in and committed inside the clone). Three changes from the prompts as written: the `/tmp/` files went to a scratch folder; the push was not run (the clone's push address was switched off); and the clone's `origin` was the local repository. The scripts and logs are in the session's scratch folder, not in the repository. Nothing from the clones was copied back: the ledger of the repository still holds one live record.
+
+**Daily prompt, clone A, `data/` empty at the start (the cloud case).**
+
+| Step | What happened |
+| --- | --- |
+| 1. Get the branch | `git fetch`, `git checkout`, `git pull --ff-only`: exit status 0 each ("Already up to date") |
+| 2. Python | `ok` |
+| 3. `python daily_run.py` | Exit status 0 after 3,080 seconds (51 minutes 20 seconds). The download into the empty folder took 2,792 seconds (`fetch.seconds` of the record), most of it the first FactSet download. The rest is the tracker, mostly its Cboe files. Well inside the 75-minute limit, but a first download is slow |
+| 3. The message | "Close of 2026-12-16: hold 0% after this close. Target 50%. Order for the next close: buy from 0% to 50%. Alerts: target_changed, order, ledger_gap." |
+| 4. Read the result | `status` ok, `close` 2026-12-16, three alerts: `target_changed` (100% on 14 December to 50% on 16 December), `order` ("buy from 0% to 50%"), `ledger_gap` (15 December has no record). Top-risk "0/7 (0/8)". No NFCI carry warning |
+| 5. `python ledger.py verify` | `"ok": false`, exit status 1, one problem: "1 sessions between 2026-12-14 and 2026-12-16 have no live record: 2026-12-15". That is the missed day the prompt says to carry on after |
+| 6. Save the ledger | `git status --porcelain` showed the ledger changed. `git add live/ledger.jsonl` and `git commit -m "Ledger: daily run for the close of 2026-12-16"`: exit status 0, 1 file changed, 1 line added. Push not run |
+
+What the record says about the missed day: the tracker's re-entry list has "cancelled 2026-12-15". The re-entry of 30 November was cancelled by a new 20-day low on 15 December, the target fell to 0% that day, and the order "sell from 100% to 0%" was due at the close of 16 December. No run gave that order to anyone. On 16 December one stress flag fewer was on (finance off) and the target became 50%. The backtest run again on the data of that download gives the same two targets (0% on 15 December, 50% on 16 December). This record exists only in the scratch clone.
+
+**Saturday prompt, clone B, `data/` copied from clone A, run on Thursday 17 December** (so "the week" is 14 to 18 December, with two sessions still to come).
+
+| Step | What happened |
+| --- | --- |
+| 1, 2 | As in clone A: exit status 0, `ok` |
+| 3. `python ledger.py verify` | `"ok": false`, exit status 1: "2 sessions between 2026-12-14 and 2026-12-16 have no live record: 2026-12-15, 2026-12-16". A missed day: carry on |
+| 4. `python weekly_recap.py` | Exit status 0, 135 words. It reported 14 December (100%), "No record for 15 Dec, 16 Dec: days were missed", alerts `ledger_gap` and `daily_run_needed` ("the close of 2026-12-16 has no record") |
+| 5. `python daily_run.py` | Exit status 0 after 841 seconds; the refresh of the copied folder took 552 seconds. Same result as clone A: close of 16 December, hold 0%, target 50%, order "buy from 0% to 50%", alerts `target_changed`, `order`, `ledger_gap`. Verify: only the gap of 15 December. Ledger committed in the clone; push not run |
+| 4, again | Exit status 0, 128 words: "At the close of 16 Dec: hold 0%, target 50%, order for the next close: buy from 0% to 50%. ... Target changes: 16 Dec 100% to 50%. No record for 15 Dec: a day was missed. Week: strategy -0.18%, SPY -0.18% (model)." With the FactSet line and "Top-risk score 0/7 (0/8)". `daily_run_needed` false |
+| 6. Drift report | Run as a test, though 17 December is not the first Saturday of a month. The download was skipped, as the prompt says, because step 5 ran. `python drift_report.py --month 2026-12`: exit status 0; the whole step, git included, took 13 seconds by the log's clock. `git add` and `git commit` of `.planning/live/DRIFT-2026-12.md` in the clone: exit status 0. Push not run. That report read the clone's ledger (2 records), not the repository's |
+| 7, 8 | Not run: no tool for the owner's doc and no notification channel in a dry run. The values the row and the notification would carry are in the recap's output |
+
+What the dry run does not show: a run by the scheduler, a push to the real branch (and what happens when two sessions push at once), a notification, a first Saturday of a month, and a run soon after midnight UTC.
 
 ## The first live run
 
